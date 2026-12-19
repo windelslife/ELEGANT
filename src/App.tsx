@@ -42,8 +42,32 @@ type PublicCampaign = { slug: string; title: string; summary: string; descriptio
 type PublicPartner = { id: string; name: string; description: string | null; websiteUrl: string | null; logoUrl: string; sortOrder: number };
 type PublicPartnerShowcase = { eyebrow: string; headline: string; description: string; direction: 'LEFT' | 'RIGHT'; speedSeconds: number; layout: 'CAROUSEL' | 'GRID' };
 type PublicPartnerShowcaseData = { showcase: PublicPartnerShowcase | null; partners: PublicPartner[] };
+type PublicEvent = { slug: string; title: string; summary: string | null; description: string | null; location: string | null; address: string | null; startsAt: string; endsAt: string | null; registrationUrl: string | null; imageUrl: string | null; publishedAt: string | null };
+type PublicGalleryImage = { id: string; imageUrl: string; altText: string; caption: string | null; sortOrder: number };
+type PublicImpactMetric = { key: string; label: string; value: string; unit: string | null; periodStart: string | null; periodEnd: string | null; sourceReference: string; verifiedAt: string | null };
+type PublicImpactReport = { id: string; title: string; reportingYear: number; fileUrl: string; reviewedAt: string | null; publishedAt: string | null };
+type PublicImpactData = { metrics: PublicImpactMetric[]; reports: PublicImpactReport[] };
 type PublicNavGroup = { title: string; links: PageLink[] };
-type PublicSiteSettings = { announcement?: string; contactEmail?: string; brand?: { palette?: string; tagline?: string }; navigation?: { main?: PublicNavGroup[]; footer?: PublicNavGroup[] } };
+type AnnouncementBarConfig = {
+  enabled: boolean;
+  label: string;
+  messages: string[];
+  textColor: string;
+  backgroundColor: string;
+  direction: 'left' | 'right';
+  durationSeconds: number;
+  heightPx: number;
+  ctaEnabled: boolean;
+  ctaText: string;
+  ctaLink: string;
+  startsAt: string | null;
+  endsAt: string | null;
+  effectiveEnabled?: boolean;
+};
+
+const announcementColorHex: Record<string, string> = { forest: '#123C2E', gold: '#D6B56D', ivory: '#F8F5EE', white: '#FFFFFF' };
+
+type PublicSiteSettings = { announcement?: string; contactEmail?: string; newsletterKicker?: string; newsletterTitle?: string; newsletterDescription?: string; newsletterConsent?: string; announcementBar?: AnnouncementBarConfig | null; brand?: { palette?: string; tagline?: string }; navigation?: { main?: PublicNavGroup[]; footer?: PublicNavGroup[] } };
 
 const currencyLocales: Record<Currency, string> = {
   NGN: 'en-NG', USD: 'en-US', GBP: 'en-GB', EUR: 'en-IE', CAD: 'en-CA',
@@ -72,7 +96,48 @@ function Brand({ inverse = false }: { inverse?: boolean }) {
   );
 }
 
-function AnnouncementBar({ message }: { message?: string }) {
+function AnnouncementBar({ message, bar }: { message?: string; bar?: AnnouncementBarConfig | null }) {
+  const animated = Boolean(bar && (bar.effectiveEnabled ?? bar.enabled));
+  if (animated && bar) {
+    const background = announcementColorHex[bar.backgroundColor] || '#123C2E';
+    const color = announcementColorHex[bar.textColor] || '#F8F5EE';
+    const items = bar.messages.length ? bar.messages : ['Humanity Begins with Compassion.'];
+    const starColor = bar.backgroundColor === 'gold' ? (bar.textColor === 'forest' ? '#123C2E' : '#F8F5EE') : '#D6B56D';
+    const trackGroup = (
+      <div className="announcement-group">
+        {items.map((item, index) => (
+          <span className="announcement-item" key={`${index}-${item}`}>
+            <span className="announcement-star" aria-hidden="true" style={{ color: starColor }}>✦</span>
+            {item}
+          </span>
+        ))}
+      </div>
+    );
+    return (
+      <div
+        className="announcement-bar announcement-bar-animated"
+        style={{ background, color, height: bar.heightPx, minHeight: bar.heightPx }}
+        aria-label={`EVFC announcements: ${items.join('. ')}`}
+      >
+        <span className="announcement-label">{bar.label}</span>
+        <div className="announcement-viewport">
+          <div
+            className="announcement-track"
+            aria-hidden="true"
+            style={{ animationDuration: `${bar.durationSeconds}s`, animationDirection: bar.direction === 'right' ? 'reverse' : 'normal' }}
+          >
+            {trackGroup}
+            {trackGroup}
+          </div>
+        </div>
+        {bar.ctaEnabled && bar.ctaText.trim() && bar.ctaLink
+          ? <a className="announcement-cta" href={bar.ctaLink}>{bar.ctaText.trim()} <ArrowRight size={12} strokeWidth={2.2} /></a>
+          : null}
+      </div>
+    );
+  }
+  // Animated bar disabled: fall back to the legacy static message, or hide completely when none is set.
+  if (bar && !message) return null;
   return (
     <div className="announcement-bar">
       <div className="announcement-inner">
@@ -181,13 +246,21 @@ const defaultFooterNavigation: PublicNavGroup[] = [
   { title: 'TAKE PART', links: [{ label: 'Donate', href: '/donate' }, { label: 'Volunteer', href: '/volunteer' }, { label: 'Become a partner', href: '/partners' }, { label: 'Fundraise for EVFC', href: '/fundraise' }, { label: 'Events', href: '/events' }, { label: 'Donation policy', href: '/donation-policy' }, { label: 'Donor portal', href: '/donor' }] },
 ];
 
-function SiteFooter({ contactEmail, footerGroups = defaultFooterNavigation, tagline }: { contactEmail?: string; footerGroups?: PublicNavGroup[]; tagline?: string }) {
+function SiteFooter({ contactEmail, footerGroups = defaultFooterNavigation, tagline, newsletter }: { contactEmail?: string; footerGroups?: PublicNavGroup[]; tagline?: string; newsletter?: { kicker?: string; title?: string; description?: string; consent?: string } }) {
+  const kicker = newsletter?.kicker?.trim() || 'STAY CONNECTED WITH EVFC';
+  const title = newsletter?.title?.trim() || 'Updates with Purpose.';
+  const description = newsletter?.description?.trim() || 'Receive our latest news, programme updates, inspiring stories, and opportunities to make a difference in the lives of others.';
+  const consent = newsletter?.consent?.trim() || 'I agree to receive email updates from EVFC. I understand that I can unsubscribe at any time.';
   return (
     <>
-      <section className="footer-newsletter">
+      <section className="footer-newsletter" aria-labelledby="newsletter-heading">
         <div className="newsletter-inner page-container">
-          <div><span className="newsletter-kicker">STAY CONNECTED WITH EVFC</span><h2>Updates with purpose.</h2><p>Our news, programme updates and ways to take part will be shared here.</p></div>
-          <div className="newsletter-form newsletter-status" role="status"><span>EMAIL UPDATES ARE NOT OPEN YET</span><small>We will publish our official sign-up when it is ready.</small></div>
+          <div className="newsletter-intro">
+            <span className="newsletter-kicker"><span className="newsletter-kicker-line" aria-hidden="true" />{kicker}</span>
+            <h2 id="newsletter-heading">{title}</h2>
+            <p className="newsletter-description">{description}</p>
+          </div>
+          <NewsletterForm consentText={consent} />
         </div>
       </section>
       <footer className="site-footer">
@@ -208,12 +281,19 @@ function SiteShell({ children }: { children: ReactNode }) {
   const isPrivateOrTransactionPage = pathname === '/donor' || pathname.startsWith('/donation/');
   const isLeadershipRoute = pathname === '/leadership' || pathname.startsWith('/leadership/');
   const leadershipSlug = pathname.startsWith('/leadership/') ? pathname.slice('/leadership/'.length) : '';
+  const isEventsRoute = pathname === '/events' || pathname.startsWith('/events/');
+  const eventSlug = pathname.startsWith('/events/') ? pathname.slice('/events/'.length) : '';
   const [cmsPage, setCmsPage] = useState<PublicCmsPage | null>(null);
   const [cmsStories, setCmsStories] = useState<PublicCmsStory[]>([]);
   const [cmsPosts, setCmsPosts] = useState<PublicCmsPost[]>([]);
   const [cmsArticle, setCmsArticle] = useState<PublicCmsPost | null>(null);
   const [cmsCampaigns, setCmsCampaigns] = useState<PublicCampaign[]>([]);
   const [partnerShowcase, setPartnerShowcase] = useState<PublicPartnerShowcaseData | null>(null);
+  const [impactData, setImpactData] = useState<PublicImpactData | null>(null);
+  const [eventsData, setEventsData] = useState<PublicEvent[] | null>(null);
+  const [galleryData, setGalleryData] = useState<PublicGalleryImage[] | null>(null);
+  const [eventDetail, setEventDetail] = useState<PublicEvent | null>(null);
+  const [eventDetailLoaded, setEventDetailLoaded] = useState(false);
   const [leadershipData, setLeadershipData] = useState<PublicLeadershipData | null>(null);
   const [leadershipMember, setLeadershipMember] = useState<PublicTeamMember | null>(null);
   const [leadershipProfileLoaded, setLeadershipProfileLoaded] = useState(false);
@@ -227,6 +307,11 @@ function SiteShell({ children }: { children: ReactNode }) {
     setCmsArticle(null);
     setCmsCampaigns([]);
     setPartnerShowcase(null);
+    setImpactData(null);
+    setEventsData(null);
+    setEventDetail(null);
+    setEventDetailLoaded(false);
+    setGalleryData(null);
     setLeadershipData(null);
     setLeadershipMember(null);
     setLeadershipProfileLoaded(false);
@@ -235,7 +320,7 @@ function SiteShell({ children }: { children: ReactNode }) {
         .then((response) => response.ok ? response.json() as Promise<{ settings: PublicSiteSettings }> : null)
         .then((payload) => { if (active && payload) setSettings(payload.settings || {}); })
         .catch(() => undefined);
-      const pageRequest = !isPrivateOrTransactionPage && !isLeadershipRoute
+      const pageRequest = !isPrivateOrTransactionPage && !isLeadershipRoute && !isEventsRoute
         ? fetch(`/api/content/pages/${encodeURIComponent(slug)}`, { cache: 'no-store' })
           .then((response) => response.ok ? response.json() as Promise<{ page: PublicCmsPage }> : null)
           .then((payload) => { if (active && payload?.page) setCmsPage(payload.page); })
@@ -278,25 +363,49 @@ function SiteShell({ children }: { children: ReactNode }) {
           .then((payload) => { if (active && payload) setLeadershipData(payload); })
           .catch(() => undefined)
         : Promise.resolve();
+      const impactRequest = pathname === '/impact'
+        ? fetch('/api/content/impact', { cache: 'no-store' })
+          .then((response) => response.ok ? response.json() as Promise<PublicImpactData> : null)
+          .then((payload) => { if (active && payload) setImpactData(payload); })
+          .catch(() => undefined)
+        : Promise.resolve();
+      const eventsRequest = pathname === '/events'
+        ? fetch('/api/content/events', { cache: 'no-store' })
+          .then((response) => response.ok ? response.json() as Promise<{ events: PublicEvent[] }> : null)
+          .then((payload) => { if (active && payload) setEventsData(payload.events || []); })
+          .catch(() => undefined)
+        : Promise.resolve();
+      const eventDetailRequest = eventSlug
+        ? fetch(`/api/content/events/${encodeURIComponent(eventSlug)}`, { cache: 'no-store' })
+          .then((response) => response.ok ? response.json() as Promise<{ event: PublicEvent }> : null)
+          .then((payload) => { if (active) { setEventDetail(payload?.event || null); setEventDetailLoaded(true); } })
+          .catch(() => { if (active) setEventDetailLoaded(true); })
+        : Promise.resolve();
+      const galleryRequest = pathname === '/gallery'
+        ? fetch('/api/content/gallery', { cache: 'no-store' })
+          .then((response) => response.ok ? response.json() as Promise<{ images: PublicGalleryImage[] }> : null)
+          .then((payload) => { if (active && payload) setGalleryData(payload.images || []); })
+          .catch(() => undefined)
+        : Promise.resolve();
       const leadershipMemberRequest = leadershipSlug
         ? fetch(`/api/content/leadership/${encodeURIComponent(leadershipSlug)}`, { cache: 'no-store' })
           .then((response) => response.ok ? response.json() as Promise<{ member: PublicTeamMember }> : null)
           .then((payload) => { if (active) { setLeadershipMember(payload?.member || null); setLeadershipProfileLoaded(true); } })
           .catch(() => { if (active) setLeadershipProfileLoaded(true); })
         : Promise.resolve();
-      await Promise.all([settingsRequest, pageRequest, storiesRequest, postsRequest, articleRequest, campaignsRequest, partnersRequest, leadershipRequest, leadershipMemberRequest]);
+      await Promise.all([settingsRequest, pageRequest, storiesRequest, postsRequest, articleRequest, campaignsRequest, partnersRequest, leadershipRequest, leadershipMemberRequest, impactRequest, eventsRequest, eventDetailRequest, galleryRequest]);
     };
     void load();
     return () => { active = false; };
-  }, [isLeadershipRoute, isPrivateOrTransactionPage, leadershipSlug, pathname, slug]);
+  }, [isLeadershipRoute, isPrivateOrTransactionPage, leadershipSlug, isEventsRoute, eventSlug, pathname, slug]);
 
   return (
     <div className="public-site" data-theme={settings.brand?.palette || 'forest'}>
       <a className="skip-link" href="#main-content">Skip to content</a>
-      <AnnouncementBar message={settings.announcement} />
+      <AnnouncementBar message={settings.announcement} bar={settings.announcementBar} />
       <SiteHeader navigation={settings.navigation?.main || defaultMainNavigation} />
-      {cmsPage ? pathname === '/' ? <CmsHomePage page={cmsPage} partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : <CmsPublicPage page={cmsPage} /> : cmsArticle ? <CmsPostArticle post={cmsArticle} /> : pathname === '/stories' && cmsStories.length ? <CmsStoriesPage stories={cmsStories} /> : pathname === '/campaigns' && cmsCampaigns.length ? <CmsCampaignsPage campaigns={cmsCampaigns} /> : pathname === '/news' && cmsPosts.length ? <CmsPostsPage posts={cmsPosts} /> : pathname === '/' ? <HomePage partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : pathname === '/leadership' ? <LeadershipDirectoryPage data={leadershipData} /> : pathname.startsWith('/leadership/') ? leadershipProfileLoaded ? leadershipMember ? <LeadershipProfilePage member={leadershipMember} /> : <LeadershipNotFound /> : <LeadershipProfileLoading /> : children}
-      <SiteFooter contactEmail={settings.contactEmail} footerGroups={settings.navigation?.footer || defaultFooterNavigation} tagline={settings.brand?.tagline} />
+      {cmsPage ? pathname === '/' ? <CmsHomePage page={cmsPage} partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : <CmsPublicPage page={cmsPage} /> : cmsArticle ? <CmsPostArticle post={cmsArticle} /> : pathname === '/stories' && cmsStories.length ? <CmsStoriesPage stories={cmsStories} /> : pathname === '/campaigns' && cmsCampaigns.length ? <CmsCampaignsPage campaigns={cmsCampaigns} /> : pathname === '/news' && cmsPosts.length ? <CmsPostsPage posts={cmsPosts} /> : pathname === '/' ? <HomePage partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : pathname === '/leadership' ? <LeadershipDirectoryPage data={leadershipData} /> : pathname === '/impact' ? <ImpactPage impact={impactData} /> : pathname === '/events' ? <EventsPage events={eventsData} /> : pathname.startsWith('/events/') ? eventDetailLoaded ? eventDetail ? <EventDetailPage event={eventDetail} /> : <EventNotFound /> : <EventDetailLoading /> : pathname === '/gallery' ? <GalleryPage images={galleryData} /> : pathname.startsWith('/leadership/') ? leadershipProfileLoaded ? leadershipMember ? <LeadershipProfilePage member={leadershipMember} /> : <LeadershipNotFound /> : <LeadershipProfileLoading /> : children}
+      <SiteFooter contactEmail={settings.contactEmail} footerGroups={settings.navigation?.footer || defaultFooterNavigation} tagline={settings.brand?.tagline} newsletter={{ kicker: settings.newsletterKicker, title: settings.newsletterTitle, description: settings.newsletterDescription, consent: settings.newsletterConsent }} />
     </div>
   );
 }
@@ -309,7 +418,7 @@ function CmsHomePage({ page, partnerShowcase, leadership, news }: { page: Public
     const description = document.querySelector<HTMLMetaElement>('meta[name="description"]');
     if (description) description.content = page.metaDescription || introduction;
   }, [introduction, page]);
-  return <main id="main-content" className="cms-home-page"><section className="cms-home-hero"><div className="page-container"><p className="eyebrow eyebrow-light"><span className="eyebrow-line" /> ELEGANT VISION FOUNDATION &amp; CHARITY</p><h1>{title}</h1><p>{introduction}</p><div className="hero-actions"><a className="button button-gold" href="/donate">Be part of the change <ArrowUpRight size={16} /></a><a className="button button-outline-light" href="/about">Discover EVFC <ArrowRight size={15} /></a></div></div></section><section className="page-section"><div className="page-container cms-public-content">{page.content.sections?.map((section, index) => <CmsSection key={`${page.slug}-${index}`} section={section} fallbackTitle={page.title} />)}</div></section><LeadershipShowcaseSection data={leadership} /><PartnerShowcaseSection data={partnerShowcase} /><HomepageNewsSection posts={news} /></main>;
+  return <main id="main-content" className="cms-home-page"><section className="cms-home-hero"><div className="page-container"><p className="eyebrow eyebrow-light"><span className="eyebrow-line" /> ELEGANT VISION FOUNDATION &amp; CHARITY</p><h1>{title}</h1><p>{introduction}</p><div className="hero-actions"><a className="button button-gold" href="/donate">Be part of the change <ArrowUpRight size={16} /></a><a className="button button-outline-light" href="/about">Discover EVFC <ArrowRight size={15} /></a></div></div></section><section className="page-section"><div className="page-container cms-public-content">{page.content.sections?.map((section, index) => <CmsSection key={`${page.slug}-${index}`} section={section} fallbackTitle={page.title} />)}</div></section><PartnerShowcaseSection data={partnerShowcase} /><LeadershipShowcaseSection data={leadership} /><HomepageNewsSection posts={news} /></main>;
 }
 
 function PartnerShowcaseSection({ data }: { data: PublicPartnerShowcaseData | null }) {
@@ -439,6 +548,35 @@ function formatPublicCampaignTarget(amountMinor: string, currency: string) {
   catch { return `${currency} ${amount.toFixed(2)}`; }
 }
 
+type PaymentProviderOption = {
+  id: string;
+  label: string;
+  blurb: string;
+  state: string;
+  mode: string | null;
+  currencies: string[];
+  recurring: boolean;
+  checkoutHosts: string[];
+};
+
+const providerSuggestionPriority: Record<string, string[]> = {
+  NGN: ['FLUTTERWAVE', 'PAYSTACK', 'STRIPE', 'PAYPAL'],
+  USD: ['STRIPE', 'PAYPAL', 'FLUTTERWAVE', 'PAYSTACK'],
+  GBP: ['STRIPE', 'PAYPAL', 'FLUTTERWAVE', 'PAYSTACK'],
+  EUR: ['STRIPE', 'PAYPAL', 'FLUTTERWAVE', 'PAYSTACK'],
+  CAD: ['STRIPE', 'PAYPAL', 'PAYSTACK', 'FLUTTERWAVE'],
+};
+
+function suggestPaymentProvider(available: string[], currency: string): string {
+  const priority = providerSuggestionPriority[currency] ?? providerSuggestionPriority.USD;
+  for (const provider of priority) if (available.includes(provider)) return provider;
+  return available[0] ?? '';
+}
+
+function providerLogoClass(providerId: string) {
+  return `provider-logo provider-logo-${providerId.toLowerCase()}`;
+}
+
 function DonationForm({ compact = false }: { compact?: boolean }) {
   const [frequency, setFrequency] = useState<Frequency>('once');
   const [currency, setCurrency] = useState<Currency>('NGN');
@@ -451,7 +589,8 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
   const [donorPhone, setDonorPhone] = useState('');
   const [notice, setNotice] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [paymentConfig, setPaymentConfig] = useState<{ paymentsEnabled: boolean; supportedCurrencies: Currency[]; recurringEnabled: boolean } | null>(null);
+  const [selectedProvider, setSelectedProvider] = useState('');
+  const [paymentConfig, setPaymentConfig] = useState<{ paymentsEnabled: boolean; supportedCurrencies: Currency[]; recurringEnabled: boolean; providers?: PaymentProviderOption[] } | null>(null);
   const amount = selectedAmount ?? Number(customAmount);
   const amountIsValid = Number.isFinite(amount) && amount > 0;
 
@@ -460,15 +599,23 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
     fetch('/api/payments/config', { cache: 'no-store' })
       .then(async (response) => {
         if (!response.ok) throw new Error('PAYMENT_STATUS_UNAVAILABLE');
-        return await response.json() as { paymentsEnabled: boolean; supportedCurrencies: Currency[]; recurringEnabled: boolean };
+        return await response.json() as { paymentsEnabled: boolean; supportedCurrencies: Currency[]; recurringEnabled: boolean; providers?: PaymentProviderOption[] };
       })
       .then((config) => { if (active) setPaymentConfig(config); })
-      .catch(() => { if (active) setPaymentConfig({ paymentsEnabled: false, supportedCurrencies: [], recurringEnabled: false }); });
+      .catch(() => { if (active) setPaymentConfig({ paymentsEnabled: false, supportedCurrencies: [], recurringEnabled: false, providers: [] }); });
     return () => { active = false; };
   }, []);
 
   const paymentReadyForCurrency = paymentConfig?.paymentsEnabled === true && paymentConfig.supportedCurrencies.includes(currency);
-  const canSubmit = paymentReadyForCurrency && amountIsValid && !isSubmitting && (frequency === 'once' || paymentConfig?.recurringEnabled === true);
+  const availableProviders = (paymentConfig?.providers ?? []).filter((provider) =>
+    (provider.state === 'SANDBOX' || provider.state === 'LIVE')
+    && provider.currencies.includes(currency)
+    && (frequency === 'once' || provider.recurring));
+  const effectiveProvider = availableProviders.some((provider) => provider.id === selectedProvider)
+    ? selectedProvider
+    : suggestPaymentProvider(availableProviders.map((provider) => provider.id), currency);
+  const providerOption = availableProviders.find((provider) => provider.id === effectiveProvider) ?? null;
+  const canSubmit = paymentReadyForCurrency && amountIsValid && !isSubmitting && Boolean(providerOption) && (frequency === 'once' || paymentConfig?.recurringEnabled === true);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -482,6 +629,10 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
       setNotice('Monthly giving is not currently available. No gift has been submitted.');
       return;
     }
+    if (!providerOption) {
+      setNotice('No payment method is available for this currency. No gift or contact information has been submitted.');
+      return;
+    }
 
     setIsSubmitting(true);
     let donationRequestStarted = false;
@@ -491,7 +642,7 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
         setNotice('We could not check online giving availability. No gift or contact information has been submitted.');
         return;
       }
-      const config = await configResponse.json() as { paymentsEnabled: boolean; supportedCurrencies: Currency[]; recurringEnabled: boolean };
+      const config = await configResponse.json() as { paymentsEnabled: boolean; supportedCurrencies: Currency[]; recurringEnabled: boolean; providers?: PaymentProviderOption[] };
       setPaymentConfig(config);
       if (!config.paymentsEnabled) {
         setNotice('Online giving is currently unavailable. No gift or contact information has been submitted.');
@@ -505,6 +656,11 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
         setNotice(`${currency} giving is not available through the current payment account. No gift has been submitted.`);
         return;
       }
+      const currentProvider = config.providers?.find((provider) => provider.id === effectiveProvider);
+      if (!currentProvider || !['SANDBOX', 'LIVE'].includes(currentProvider.state)) {
+        setNotice('The selected payment method is not available. No gift or contact information has been submitted.');
+        return;
+      }
       const designation = cause.startsWith('Education') ? 'education' : cause.startsWith('Health') ? 'health' : cause.startsWith('Community') || cause.startsWith('Women') ? 'community' : 'general';
       donationRequestStarted = true;
       const paymentResponse = await fetch('/api/donations', {
@@ -512,13 +668,15 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           amount, currency, frequency, designation,
+          provider: currentProvider.id,
           donor: { email: donorEmail, name: anonymous ? undefined : donorName, phone: donorPhone || undefined, anonymous },
         }),
       });
       const payload = await paymentResponse.json() as { checkoutUrl?: string; message?: string; error?: string };
       if (paymentResponse.ok && payload.checkoutUrl) {
         const checkout = new URL(payload.checkoutUrl);
-        if (checkout.protocol === 'https:' && checkout.hostname === 'checkout.paystack.com') {
+        const hostAllowed = currentProvider.checkoutHosts.some((host) => checkout.hostname === host || checkout.hostname.endsWith(`.${host}`));
+        if (checkout.protocol === 'https:' && hostAllowed) {
           window.location.assign(checkout.toString());
           return;
         }
@@ -546,6 +704,29 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
             <button type="button" className={frequency === 'monthly' ? 'selected' : ''} aria-pressed={frequency === 'monthly'} disabled={!paymentConfig?.recurringEnabled} onClick={() => setFrequency('monthly')}>Monthly <span className="frequency-spark">{paymentConfig?.recurringEnabled ? '✳' : 'Not available'}</span></button>
           </div>
           <div className="donation-field-row"><label className="field-label" htmlFor={compact ? 'home-currency' : 'page-currency'}>Currency</label><div className="select-wrap currency-select-wrap"><select id={compact ? 'home-currency' : 'page-currency'} value={currency} onChange={(event) => changeCurrency(event.target.value as Currency)}><option value="NGN" disabled={paymentConfig?.paymentsEnabled === true && !paymentConfig.supportedCurrencies.includes('NGN')}>NGN · Nigerian naira</option><option value="USD" disabled={paymentConfig?.paymentsEnabled === true && !paymentConfig.supportedCurrencies.includes('USD')}>USD · US dollar</option><option value="GBP" disabled={paymentConfig?.paymentsEnabled === true && !paymentConfig.supportedCurrencies.includes('GBP')}>GBP · British pound</option><option value="EUR" disabled={paymentConfig?.paymentsEnabled === true && !paymentConfig.supportedCurrencies.includes('EUR')}>EUR · Euro</option><option value="CAD" disabled={paymentConfig?.paymentsEnabled === true && !paymentConfig.supportedCurrencies.includes('CAD')}>CAD · Canadian dollar</option></select><ChevronDown size={15} aria-hidden="true" /></div></div>
+          {paymentReadyForCurrency && availableProviders.length > 0 && (
+            <fieldset className="provider-picker">
+              <legend className="field-label">Payment method</legend>
+              <div className="provider-options" role="radiogroup" aria-label="Payment method">
+                {availableProviders.map((provider) => (
+                  <label key={provider.id} className={`provider-option${effectiveProvider === provider.id ? ' is-selected' : ''}`}>
+                    <input type="radio" name="payment-provider" value={provider.id} checked={effectiveProvider === provider.id} onChange={() => { setSelectedProvider(provider.id); setNotice(''); }} />
+                    <span className={providerLogoClass(provider.id)} aria-hidden="true">{provider.label}</span>
+                    <span className="provider-option-copy">
+                      <strong>{provider.label}</strong>
+                      <span>{provider.blurb}</span>
+                    </span>
+                    {provider.mode === 'sandbox' && <span className="provider-mode-tag">TEST MODE</span>}
+                  </label>
+                ))}
+              </div>
+              <p className="amount-note" role="status">
+                {availableProviders.length > 1
+                  ? `Recommended for ${currency} giving: ${providerOption?.label}. You may choose a different method.`
+                  : `You will confirm your gift through ${providerOption?.label} checkout.`}
+              </p>
+            </fieldset>
+          )}
           <div className="amount-grid" aria-label="Choose a gift amount">{suggestedAmounts[currency].map((value) => <button key={value} type="button" className={`amount-option${selectedAmount === value ? ' is-selected' : ''}`} aria-pressed={selectedAmount === value} onClick={() => { setSelectedAmount(value); setCustomAmount(''); setNotice(''); }}>{formatCurrency(value, currency)}</button>)}</div>
           <label className="field-label custom-label" htmlFor={compact ? 'home-custom-amount' : 'page-custom-amount'}>Or enter a custom amount</label>
           <div className="custom-amount-wrap"><span>{currency}</span><input id={compact ? 'home-custom-amount' : 'page-custom-amount'} type="number" min="1" step={currency === 'NGN' ? '1' : '0.01'} inputMode="decimal" placeholder="Enter amount" value={customAmount} onChange={(event) => { setCustomAmount(event.target.value); setSelectedAmount(null); setNotice(''); }} aria-describedby={compact ? 'home-amount-note' : 'page-amount-note'} /></div>
@@ -556,7 +737,7 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
                 ? 'Online giving is currently unavailable. No payment or contact information will be submitted.'
                 : !paymentReadyForCurrency
                   ? `${currency} giving is not available. Choose an accepted currency: ${paymentConfig.supportedCurrencies.join(', ')}.`
-                  : 'You will confirm your gift through secure Paystack checkout. Card details are entered only on Paystack, not on EVFC’s website.'}
+                  : `You will confirm your gift through secure ${providerOption?.label ?? 'payment'} checkout. Card details are entered only on ${providerOption?.label ?? 'the payment provider’s'} checkout, not on EVFC’s website.`}
           </p>
           <label className="field-label cause-label" htmlFor={compact ? 'home-cause' : 'page-cause'}>Which priority area interests you most?</label>
           <div className="select-wrap"><select id={compact ? 'home-cause' : 'page-cause'} value={cause} onChange={(event) => { setCause(event.target.value); setNotice(''); }}><option>General support</option><option>Education &amp; opportunity</option><option>Health &amp; wellbeing</option><option>Women &amp; youth empowerment</option><option>Community &amp; social support</option></select><ChevronDown size={15} aria-hidden="true" /></div>
@@ -576,8 +757,8 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
             {isSubmitting ? 'Checking payment options…' : paymentConfig === null ? 'Checking online giving…' : !paymentConfig.paymentsEnabled ? 'Online giving unavailable' : !paymentReadyForCurrency ? 'Currency not available' : frequency === 'monthly' && !paymentConfig.recurringEnabled ? 'Monthly giving unavailable' : 'Continue to secure checkout'} <ArrowRight size={17} />
           </button>
           {notice && <p className="donation-status-message" role="status">{notice}</p>}
-          <p className="form-footnote"><LockKeyhole size={13} /> When online giving is available, card details are entered only on Paystack’s checkout, never on this website.</p>
-          <p className="donation-privacy-note">When giving is available, EVFC receives your name (unless you choose anonymity), email, optional phone, gift amount, currency and area preference to set up and record the transaction. Paystack receives the information needed to process checkout. <a href="/privacy">Read our privacy notice status</a>.</p>
+          <p className="form-footnote"><LockKeyhole size={13} /> When online giving is available, card details are entered only on the selected payment provider’s checkout ({providerOption?.label ?? 'e.g. Flutterwave, PayPal, Stripe or Paystack'}), never on this website.</p>
+          <p className="donation-privacy-note">When giving is available, EVFC receives your name (unless you choose anonymity), email, optional phone, gift amount, currency and area preference to set up and record the transaction. {providerOption?.label ?? 'The selected payment provider'} receives the information needed to process checkout. <a href="/privacy">Read our privacy notice status</a>.</p>
         </form>
       </div>
     </>
@@ -640,6 +821,8 @@ function HomePage({ partnerShowcase = null, leadership = null, news = [] }: { pa
 
       <section className="impact-section"><div className="impact-orb impact-orb-one" aria-hidden="true" /><div className="impact-orb impact-orb-two" aria-hidden="true" /><div className="impact-layout page-container"><div className="impact-copy"><p className="eyebrow eyebrow-light"><span className="eyebrow-line" /> TRUST, TRANSPARENCY &amp; ACCOUNTABILITY</p><h2>Trust is built in <em>the details.</em></h2><p>Accountability is part of our work. We are committed to publishing information supported by records, explaining what the figures mean and updating our reporting as it is reviewed.</p><div className="impact-signature"><span className="signature-mark"><ShieldCheck size={19} /></span><span>Our commitment: <strong>truth before totals.</strong></span></div><a href="/impact" className="impact-page-link">Visit our impact &amp; accountability page <ArrowRight size={15} /></a></div><div className="transparency-panel"><div className="transparency-head"><span>THE EVFC STANDARD</span><span className="status-pill"><i /> PUBLIC REPORTS NOT YET PUBLISHED</span></div><div className="transparency-row"><span className="transparency-icon"><FileText size={18} /></span><div><h3>Financial reporting</h3><p>We will publish reviewed financial reports and explain how gifts are allocated.</p></div><span className="pending-tag">NOT YET PUBLISHED</span></div><div className="transparency-row"><span className="transparency-icon"><BookOpen size={18} /></span><div><h3>Programmes &amp; outcomes</h3><p>Our updates will describe confirmed goals, locations, activities and outcomes.</p></div><span className="pending-tag">NOT YET PUBLISHED</span></div><div className="transparency-row"><span className="transparency-icon"><UsersRound size={18} /></span><div><h3>Governance &amp; safeguarding</h3><p>We will publish approved governance and safeguarding information as it is confirmed.</p></div><span className="pending-tag">NOT YET PUBLISHED</span></div><div className="transparency-foot"><span>Clear records. Dignified storytelling. Accountable action.</span><ArrowUpRight size={16} /></div></div></div></section>
 
+      <PartnerShowcaseSection data={partnerShowcase} />
+
       <section className="video-section section-pad" id="home-videos" aria-labelledby="home-videos-title">
         <div className="page-container video-layout">
           <div className="video-copy">
@@ -664,8 +847,6 @@ function HomePage({ partnerShowcase = null, leadership = null, news = [] }: { pa
       </section>
 
       <LeadershipShowcaseSection data={leadership} />
-
-      <PartnerShowcaseSection data={partnerShowcase} />
 
       <section className="stories-section section-pad"><div className="stories-layout page-container"><div className="stories-copy"><p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> STORIES OF HOPE</p><h2>Every story deserves to be told <em>with care.</em></h2><p>Human stories are never marketing props. When EVFC shares a story, it should be accurate, consent-led and centred on the strength and agency of the people who live it.</p><a className="text-link" href="/stories">Visit stories of hope <ArrowUpRight size={16} /></a></div><div className="story-feature"><div className="story-image-wrap"><img src="https://images.unsplash.com/photo-1469571486292-0ba58a3f068b?auto=format&fit=crop&w=1100&q=85" alt="Illustrative image of people joining hands in a circle" loading="lazy" /><span className="story-image-tag"><span /> ILLUSTRATIVE IMAGE</span><span className="story-number">01</span></div><div className="story-feature-copy"><div><span className="coming-label">A NOTE ON OUR STORIES</span><h3>People first. Always.</h3></div><p>Verified stories will appear here when there is something meaningful to share — and permission to share it.</p><ArrowUpRight className="story-arrow" size={20} /></div></div></div></section>
 
@@ -919,7 +1100,7 @@ function DonatePage() {
             <h2>Give with confidence.<br /><em>Know what happens next.</em></h2>
             <p>Our priorities include education, health, women and youth empowerment, and social support. A gift through this form supports EVFC’s broader work; your priority selection records an interest, not a restriction to a specific programme or project. Review any published campaign terms before giving.</p>
             <div className="donate-promise-list">
-              <div><span><Check size={14} /></span><p>Secure Paystack checkout when online giving is available</p></div>
+              <div><span><Check size={14} /></span><p>Secure hosted checkout through your chosen payment provider when online giving is available</p></div>
               <div><span><Check size={14} /></span><p>Provider verification before a payment is shown as successful</p></div>
               <div><span><Check size={14} /></span><p>Card details are never entered or stored on this website</p></div>
             </div>
@@ -933,7 +1114,17 @@ function DonatePage() {
     </main>
   );
 }
-function ImpactPage() {
+const impactDateFormat = new Intl.DateTimeFormat('en-NG', { dateStyle: 'medium', timeZone: 'UTC' });
+const impactDateLabel = (iso: string | null) => (iso ? impactDateFormat.format(new Date(`${iso}T00:00:00Z`)) : '');
+
+function ImpactPage({ impact = null }: { impact?: PublicImpactData | null }) {
+  const metrics = impact?.metrics || [];
+  const reports = impact?.reports || [];
+  const formatMetricValue = (metric: PublicImpactMetric) => {
+    const numeric = Number(metric.value);
+    const formatted = Number.isFinite(numeric) ? new Intl.NumberFormat('en-NG', { maximumFractionDigits: 4 }).format(numeric) : metric.value;
+    return `${formatted}${metric.unit === '%' ? '%' : metric.unit ? ` ${metric.unit}` : ''}`;
+  };
   return (
     <main id="main-content" className="inner-page">
       <PageHero kicker="IMPACT & ACCOUNTABILITY" crumb="Impact" title={<>Trust is built <em>with evidence.</em></>} description="We are committed to reporting progress with evidence, context and candour. Figures are published only when the underlying records have been verified and approved." />
@@ -941,14 +1132,30 @@ function ImpactPage() {
         <div className="page-container">
           <div className="impact-intro-grid">
             <div><p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> OUR REPORTING COMMITMENT</p><h2>We will not fill the gaps <em>with estimates.</em></h2></div>
-            <p>We do not currently publish verified totals for people reached, projects completed, communities served or active volunteers. We will add figures when reliable records are available and their meaning can be explained clearly.</p>
+            <p>{metrics.length ? 'Each figure below is backed by a verified source record and an approved verification date. Where a figure is not yet published, it is because the supporting records are not yet ready — never because of an estimate.' : 'We do not currently publish verified totals for people reached, projects completed, communities served or active volunteers. We will add figures when reliable records are available and their meaning can be explained clearly.'}</p>
           </div>
           <div className="impact-stat-grid">
-            <article><span>PEOPLE SUPPORTED</span><strong>—</strong><p>Figure not yet published</p></article>
-            <article><span>PROJECTS COMPLETED</span><strong>—</strong><p>Figure not yet published</p></article>
-            <article><span>COMMUNITIES REACHED</span><strong>—</strong><p>Figure not yet published</p></article>
-            <article><span>ACTIVE VOLUNTEERS</span><strong>—</strong><p>Figure not yet published</p></article>
+            {metrics.length
+              ? metrics.map((metric) => <article key={metric.key}><span>{metric.label.toUpperCase()}</span><strong>{formatMetricValue(metric)}</strong><p>{metric.periodStart && metric.periodEnd ? `${impactDateLabel(metric.periodStart)} – ${impactDateLabel(metric.periodEnd)}` : `Verified ${impactDateLabel(metric.verifiedAt)}`}</p></article>)
+              : <>
+                <article><span>PEOPLE SUPPORTED</span><strong>—</strong><p>Figure not yet published</p></article>
+                <article><span>PROJECTS COMPLETED</span><strong>—</strong><p>Figure not yet published</p></article>
+                <article><span>COMMUNITIES REACHED</span><strong>—</strong><p>Figure not yet published</p></article>
+                <article><span>ACTIVE VOLUNTEERS</span><strong>—</strong><p>Figure not yet published</p></article>
+              </>}
           </div>
+          {reports.length > 0 && <>
+            <h2 className="section-subheading">Published reports</h2>
+            <div className="transparency-library">
+              {reports.map((report) => (
+                <article key={report.id}>
+                  <span className="library-icon"><FileText size={18} /></span>
+                  <div><h3>{report.title}</h3><p>Reporting year {report.reportingYear}{report.reviewedAt ? ` · Reviewed ${impactDateLabel(report.reviewedAt)}` : ''}</p></div>
+                  <a className="library-download" href={report.fileUrl} target="_blank" rel="noopener noreferrer">VIEW REPORT <ArrowUpRight size={13} /></a>
+                </article>
+              ))}
+            </div>
+          </>}
           <h2 className="section-subheading">Our transparency library</h2>
           <div className="transparency-library">
             <article><span className="library-icon"><FileText size={18} /></span><div><h3>Annual &amp; financial reporting</h3><p>We will publish reviewed reports and explain how resources are allocated.</p></div><span className="pending-tag-dark">NOT YET PUBLISHED</span></article>
@@ -1194,9 +1401,9 @@ function VolunteerPage() {
               <div><Check size={15} /> Named supervision and ongoing support</div>
               <div><Check size={15} /> Secure and respectful handling of applicant information</div>
             </div>
-            <StatusNote>Volunteer recruitment is not currently open through this website. We will publish confirmed opportunities and the official application route before inviting applications.</StatusNote>
+            <StatusNote>Formal recruitment is not open yet — registering your interest is not an application. Our team reviews every submission before confirmed roles are published.</StatusNote>
           </div>
-          <PreviewInterestForm mode="volunteer" />
+          <InterestForm mode="volunteer" />
         </div>
       </section>
     </main>
@@ -1216,9 +1423,9 @@ function PartnersPage() {
             <div className="partner-types">
               <span>Community collaboration</span><span>Institutional partnership</span><span>Corporate social impact</span><span>Campaign sponsorship</span>
             </div>
-            <StatusNote>EVFC has no open partnership call on this page at present. No affiliation, endorsement or agreement is implied by this list of possible collaboration areas.</StatusNote>
+            <StatusNote>EVFC has no open partnership call on this page at present. No affiliation, endorsement or agreement is implied by this list of possible collaboration areas. Enquiries are reviewed by our team and do not create any partnership.</StatusNote>
           </div>
-          <PreviewInterestForm mode="partner" />
+          <InterestForm mode="partner" />
         </div>
       </section>
     </main>
@@ -1248,20 +1455,102 @@ function FundraisePage() {
   );
 }
 
-function EventsPage() {
+const eventDayBadge = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-NG', { day: '2-digit', timeZone: 'UTC' });
+const eventMonthBadge = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-NG', { month: 'short', timeZone: 'UTC' });
+const eventDateLabel = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-NG', { dateStyle: 'medium', timeZone: 'UTC' });
+const eventTimeLabel = (iso: string) => new Date(iso).toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
+const eventWhenLabel = (event: PublicEvent) => event.endsAt && event.endsAt.slice(0, 10) !== event.startsAt.slice(0, 10)
+  ? `${eventDateLabel(event.startsAt)} – ${eventDateLabel(event.endsAt)}`
+  : `${eventDateLabel(event.startsAt)}, ${eventTimeLabel(event.startsAt)}${event.endsAt ? ` – ${eventTimeLabel(event.endsAt)}` : ''}`;
+
+function EventCard({ event }: { event: PublicEvent }) {
+  return (
+    <article className="event-card">
+      <div className="event-date-badge"><strong>{eventDayBadge(event.startsAt)}</strong><span>{eventMonthBadge(event.startsAt)}</span></div>
+      <div className="event-card-body">
+        <p className="event-card-meta">{eventWhenLabel(event)}{event.location ? ` · ${event.location}` : ''}</p>
+        <h3>{event.title}</h3>
+        {event.summary && <p className="event-card-summary">{event.summary}</p>}
+        <div className="event-card-actions">
+          <a className="text-link" href={`/events/${event.slug}`}>Event details <ArrowUpRight size={14} /></a>
+          {event.registrationUrl && <a className="button button-dark" href={event.registrationUrl} target="_blank" rel="noopener noreferrer">Register <ArrowUpRight size={14} /></a>}
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function EventsPage({ events = null }: { events?: PublicEvent[] | null }) {
+  const list = events || [];
+  const now = Date.now();
+  const upcoming = list.filter((event) => Date.parse(event.endsAt ?? event.startsAt) >= now).sort((left, right) => Date.parse(left.startsAt) - Date.parse(right.startsAt));
+  const past = list.filter((event) => Date.parse(event.endsAt ?? event.startsAt) < now).sort((left, right) => Date.parse(right.startsAt) - Date.parse(left.startsAt));
   return (
     <main id="main-content" className="inner-page">
       <PageHero kicker="EVFC EVENTS" crumb="Events" title={<>Come together with <em>purpose.</em></>} description="We aim to create space for learning, connection and practical action in support of stronger communities." />
       <section className="page-section">
         <div className="page-container">
+          {!list.length ? (
+            <div className="empty-state-panel">
+              <span className="empty-state-icon"><CalendarDays size={25} /></span>
+              <span className="proposal-label proposal-label-green">EVENTS &amp; GATHERINGS</span>
+              <h2>No confirmed EVFC events are listed here yet.</h2>
+              <p>We will publish event dates, venues, registration details and accessibility information once each gathering is confirmed.</p>
+              <a className="button button-dark" href="/contact">Contact EVFC <ArrowRight size={16} /></a>
+            </div>
+          ) : (
+            <>
+              {upcoming.length > 0 && <div className="event-section"><h2 className="section-subheading">Upcoming events</h2><div className="event-list">{upcoming.map((event) => <EventCard key={event.slug} event={event} />)}</div></div>}
+              {past.length > 0 && <div className="event-section"><h2 className="section-subheading">Past events</h2><div className="event-list event-list-past">{past.map((event) => <EventCard key={event.slug} event={event} />)}</div></div>}
+              {!upcoming.length && <div className="event-section"><div className="empty-state-panel"><span className="empty-state-icon"><CalendarDays size={25} /></span><span className="proposal-label proposal-label-green">EVENTS &amp; GATHERINGS</span><h2>No upcoming events are confirmed yet.</h2><p>New dates will be published here once each gathering is confirmed. Past events are listed below.</p><a className="button button-dark" href="/contact">Contact EVFC <ArrowRight size={16} /></a></div></div>}
+            </>
+          )}
+          <div className="events-guidance"><span><MapPin size={17} /></span><p>Every event notice will include location and access information.</p><span><CalendarDays size={17} /></span><p>Dates and registration details will be shared only after confirmation.</p></div>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function EventDetailPage({ event }: { event: PublicEvent }) {
+  return (
+    <main id="main-content" className="inner-page">
+      <PageHero kicker="EVFC EVENTS" crumb="Events" title={event.title} description={event.summary || 'Confirmed event details from EVFC.'} />
+      <section className="page-section">
+        <div className="page-container event-detail">
+          <div className="event-detail-meta">
+            <div><span>DATE &amp; TIME</span><strong>{eventWhenLabel(event)}</strong></div>
+            <div><span>LOCATION</span><strong>{event.location || 'To be confirmed'}</strong></div>
+            {event.address && <div><span>ADDRESS &amp; ACCESS</span><strong>{event.address}</strong></div>}
+            {event.registrationUrl && <div><span>REGISTRATION</span><strong><a href={event.registrationUrl} target="_blank" rel="noopener noreferrer">Register for this event <ArrowUpRight size={13} /></a></strong></div>}
+          </div>
+          {event.description && <div className="event-detail-body">{event.description}</div>}
+          <div className="event-detail-footer">
+            <a className="text-link" href="/events"><ArrowRight size={14} /> Back to all events</a>
+            {event.registrationUrl && <a className="button button-dark" href={event.registrationUrl} target="_blank" rel="noopener noreferrer">Register <ArrowUpRight size={14} /></a>}
+          </div>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function EventDetailLoading() {
+  return <main id="main-content" className="inner-page"><section className="page-section"><div className="page-container"><div className="empty-state-panel"><span className="empty-state-icon"><CalendarDays size={25} /></span><h2>Loading event…</h2></div></div></section></main>;
+}
+
+function EventNotFound() {
+  return (
+    <main id="main-content" className="inner-page">
+      <section className="page-section">
+        <div className="page-container">
           <div className="empty-state-panel">
             <span className="empty-state-icon"><CalendarDays size={25} /></span>
-            <span className="proposal-label proposal-label-green">EVENTS &amp; GATHERINGS</span>
-            <h2>No confirmed EVFC events are listed here yet.</h2>
-            <p>We will publish event dates, venues, registration details and accessibility information once each gathering is confirmed.</p>
-            <a className="button button-dark" href="/contact">Contact EVFC <ArrowRight size={16} /></a>
+            <span className="proposal-label proposal-label-green">EVENTS</span>
+            <h2>This event could not be found.</h2>
+            <p>It may have been unpublished, or the address may be incorrect. All confirmed events are listed on the events page.</p>
+            <a className="button button-dark" href="/events">See all events <ArrowRight size={16} /></a>
           </div>
-          <div className="events-guidance"><span><MapPin size={17} /></span><p>Every event notice will include location and access information.</p><span><CalendarDays size={17} /></span><p>Dates and registration details will be shared only after confirmation.</p></div>
         </div>
       </section>
     </main>
@@ -1301,15 +1590,25 @@ const galleryImages = [
   { url: 'https://images.unsplash.com/photo-1469571486292-0ba58a3f068b?auto=format&fit=crop&w=1000&q=85', alt: 'Illustrative image of people joining hands', label: 'Care in community' },
 ];
 
-function GalleryPage() {
+function GalleryPage({ images = null }: { images?: PublicGalleryImage[] | null }) {
+  const list = images || [];
   return (
     <main id="main-content" className="inner-page">
       <PageHero kicker="EVFC GALLERY" crumb="Gallery" title={<>A visual space for <em>careful storytelling.</em></>} description="We believe images should honour people, reflect their context and be shared only with informed consent." />
       <section className="page-section">
         <div className="page-container">
-          <div className="gallery-notice"><Sparkles size={19} /><p><strong>Illustrative photography.</strong> The images on this page are stock photographs. They do not depict EVFC programmes, participants or partner communities.</p></div>
-          <div className="gallery-grid">{galleryImages.map((image, index) => <figure className={`gallery-tile gallery-tile-${index + 1}`} key={image.url}><img src={image.url} alt={image.alt} loading="lazy" /><figcaption><span>ILLUSTRATIVE · {String(index + 1).padStart(2, '0')}</span><strong>{image.label}</strong></figcaption></figure>)}</div>
-          <StatusNote>We will publish EVFC photography with accurate captions, appropriate context and documented consent.</StatusNote>
+          {list.length ? (
+            <>
+              <div className="gallery-grid">{list.map((image, index) => <figure className="gallery-tile" key={image.id}><img src={image.imageUrl} alt={image.altText} loading="lazy" /><figcaption><span>EVFC PHOTOGRAPHY · {String(index + 1).padStart(2, '0')}</span><strong>{image.caption || image.altText}</strong></figcaption></figure>)}</div>
+              <StatusNote>These photographs are published with accurate captions, appropriate context and documented consent.</StatusNote>
+            </>
+          ) : (
+            <>
+              <div className="gallery-notice"><Sparkles size={19} /><p><strong>Illustrative photography.</strong> The images on this page are stock photographs. They do not depict EVFC programmes, participants or partner communities.</p></div>
+              <div className="gallery-grid">{galleryImages.map((image, index) => <figure className={`gallery-tile gallery-tile-${index + 1}`} key={image.url}><img src={image.url} alt={image.alt} loading="lazy" /><figcaption><span>ILLUSTRATIVE · {String(index + 1).padStart(2, '0')}</span><strong>{image.label}</strong></figcaption></figure>)}</div>
+              <StatusNote>We will publish EVFC photography with accurate captions, appropriate context and documented consent.</StatusNote>
+            </>
+          )}
         </div>
       </section>
     </main>
@@ -1319,7 +1618,7 @@ function GalleryPage() {
 function ContactPage() {
   return (
     <main id="main-content" className="inner-page">
-      <PageHero kicker="CONTACT EVFC" crumb="Contact" title={<>A conversation begins <em>with listening.</em></>} description="We publish contact details in the site footer once they are confirmed. The contact form on this page is not currently available." />
+      <PageHero kicker="CONTACT EVFC" crumb="Contact" title={<>A conversation begins <em>with listening.</em></>} description="Send the team a message below. Official contact details are published here once they are confirmed." />
       <section className="page-section">
         <div className="page-container contact-page-grid">
           <div className="contact-info-panel">
@@ -1331,7 +1630,7 @@ function ContactPage() {
             <div className="contact-detail-pending"><span><MapPin size={18} /></span><div><strong>Office</strong><p>Location details to be published when confirmed</p></div></div>
             <StatusNote>We publish official contact details only after they have been confirmed.</StatusNote>
           </div>
-          <PreviewInterestForm mode="contact" />
+          <InterestForm mode="contact" />
         </div>
       </section>
     </main>
@@ -1351,10 +1650,10 @@ function PolicyPage({ policy }: { policy: 'privacy' | 'safeguarding' | 'donation
       ? ['Who is responsible for safeguarding and reporting concerns', 'How we protect children and adults at risk', 'How we obtain consent and use images safely']
       : ['Which payment methods and giving types are accepted', 'How refunds, cancellations and failed payments are handled', 'How currencies, fees and designated gifts are treated'];
   const currentNotice = policy === 'privacy'
-    ? 'The contact, volunteer, partner and email-update sections on this website do not have submission forms. When online giving is enabled, details entered into the donation form are sent to EVFC to set up and record the gift; information needed to process checkout is sent to Paystack, where card details are entered rather than on this website. Staff and donor sign-in are enabled only after required database, site-origin and email-delivery settings are configured; donor sign-in uses a one-time email link. This notice is not a complete privacy policy and does not yet set out approved retention periods or data-rights procedures.'
+    ? 'The contact, volunteer, partner and email-update sections on this website do not have submission forms. When online giving is enabled, details entered into the donation form are sent to EVFC to set up and record the gift; information needed to process checkout is sent to the selected payment provider (for example Flutterwave, PayPal, Stripe or Paystack), where card details are entered rather than on this website. Staff and donor sign-in are enabled only after required database, site-origin and email-delivery settings are configured; donor sign-in uses a one-time email link. This notice is not a complete privacy policy and does not yet set out approved retention periods or data-rights procedures.'
     : policy === 'safeguarding'
       ? 'No dedicated safeguarding reporting form or contact is published on this website. Volunteer recruitment is not open here, and the volunteer and partner pages do not collect applications. If someone is in immediate danger, contact local emergency services or an appropriate local safeguarding authority.'
-      : 'When online giving is enabled, this website supports one-time Paystack checkout only; recurring gifts are not enabled. Card details are entered on Paystack, not on this website. This site does not issue donation receipts or submit refund requests. Check any published campaign terms before giving.';
+      : 'When online giving is enabled, this website supports one-time hosted checkout through the enabled payment providers; recurring gifts appear only where a provider supports them. Card details are entered on the payment provider’s checkout, not on this website. Confirmed gifts receive a receipt number, and email receipts are sent when delivery is configured. Refunds are performed in the provider dashboard and synced to this site after server-side verification. Check any published campaign terms before giving.';
   const policyName = policy === 'privacy' ? 'privacy notice' : policy === 'safeguarding' ? 'safeguarding policy' : 'donation terms';
   return (
     <main id="main-content" className="inner-page">
@@ -1377,7 +1676,7 @@ function PolicyPage({ policy }: { policy: 'privacy' | 'safeguarding' | 'donation
 function DonationResultPage({ cancelled = false }: { cancelled?: boolean }) {
   const reference = new URLSearchParams(window.location.search).get('reference') || '';
   const [state, setState] = useState<'loading' | 'confirmed' | 'pending' | 'failed' | 'refunded' | 'cancelled' | 'unavailable'>('loading');
-  const [result, setResult] = useState<{ reference: string; status: string; currency: Currency; amountMinor: string; designation: string } | null>(null);
+  const [result, setResult] = useState<{ reference: string; status: string; currency: Currency; amountMinor: string; designation: string; provider?: string | null; receiptNumber?: string | null } | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -1389,7 +1688,7 @@ function DonationResultPage({ cancelled = false }: { cancelled?: boolean }) {
       .then(async (response) => {
         const payload = await response.json();
         if (!response.ok) throw new Error(payload.message || 'Verification is not available.');
-        return payload as { reference: string; status: string; currency: Currency; amountMinor: string; designation: string };
+        return payload as { reference: string; status: string; currency: Currency; amountMinor: string; designation: string; provider?: string | null; receiptNumber?: string | null };
       })
       .then((payload) => {
         if (!active) return;
@@ -1403,30 +1702,71 @@ function DonationResultPage({ cancelled = false }: { cancelled?: boolean }) {
   const title = state === 'confirmed' ? <>Your gift is <em>confirmed.</em></> : state === 'refunded' ? <>Your gift was <em>refunded.</em></> : state === 'cancelled' ? <>You can return <em>whenever you’re ready.</em></> : state === 'failed' ? <>Payment was not <em>confirmed.</em></> : state === 'pending' || state === 'loading' ? <>Checking your <em>gift status.</em></> : <>We couldn’t verify <em>that payment.</em></>;
   const description = state === 'confirmed' ? 'The payment provider has confirmed this transaction. Thank you for your generosity.' : state === 'refunded' ? 'Our payment records show this gift as refunded. For help, use the current public contact details in the site footer.' : state === 'cancelled' ? 'No payment confirmation was received. You can return to the giving page if you would like to try again.' : state === 'failed' ? 'The payment provider did not confirm this transaction. If you believe this is an error, check with your payment provider before retrying.' : state === 'pending' || state === 'loading' ? 'We are checking the payment directly with the provider. Please wait before trying again.' : 'This page cannot confirm a payment unless the server can verify it with the payment provider.';
   const amountMajor = result ? Number(result.amountMinor) / 100 : 0;
-  return <main id="main-content" className="inner-page donation-result-page"><PageHero kicker="DONATION STATUS" crumb="Donation status" title={title} description={description} /><section className="page-section"><div className="page-container donation-result-wrap"><div className={`donation-result-card result-${state}`}><span className="result-icon">{state === 'confirmed' ? <Check size={24} /> : state === 'loading' || state === 'pending' ? <Wallet size={24} /> : <CircleHelp size={24} />}</span><p className="proposal-label proposal-label-green">{state === 'confirmed' ? 'PAYMENT CONFIRMED BY PROVIDER' : state === 'refunded' ? 'REFUND RECORDED' : state === 'loading' ? 'VERIFYING WITH PROVIDER' : state === 'pending' ? 'PAYMENT IS STILL PENDING' : state === 'cancelled' ? 'CHECKOUT NOT COMPLETED' : 'STATUS NOT CONFIRMED'}</p><h2>{state === 'confirmed' ? 'Thank you for your generosity.' : state === 'refunded' ? 'The refunded status is recorded.' : state === 'loading' ? 'Please wait while we verify.' : state === 'pending' ? 'Your payment is still processing.' : state === 'cancelled' ? 'No charge has been confirmed.' : 'No successful payment is recorded.'}</h2><p>{state === 'confirmed' ? 'Your payment is confirmed. Online receipts are not issued by this page; please keep the reference above for your records.' : state === 'refunded' ? 'This refund status was verified against the EVFC payment record.' : state === 'loading' ? 'This page will show success only after a server-side provider verification.' : state === 'pending' ? 'Do not submit another payment while the provider is still processing this one.' : state === 'cancelled' ? 'You may return to the donation page if you still want to give.' : 'No payment details or card information are shown on this page.'}</p>{result && <div className="result-summary"><div><span>Reference</span><strong>{result.reference}</strong></div><div><span>Status</span><strong>{result.status}</strong></div>{state === 'confirmed' && <div><span>Confirmed gift</span><strong>{formatCurrency(amountMajor, result.currency)}</strong></div>}</div>}{state === 'pending' && <button className="button button-dark" type="button" onClick={() => setAttempt((value) => value + 1)}>Check again <ArrowRight size={15} /></button>}{state === 'unavailable' && reference && <button className="button button-dark" type="button" onClick={() => setAttempt((value) => value + 1)}>Retry verification <ArrowRight size={15} /></button>}<div className="result-links"><a href="/donate">Return to giving <ArrowRight size={14} /></a><a href="/">EVFC home <ArrowUpRight size={14} /></a></div></div></div></section></main>;
+  return <main id="main-content" className="inner-page donation-result-page"><PageHero kicker="DONATION STATUS" crumb="Donation status" title={title} description={description} /><section className="page-section"><div className="page-container donation-result-wrap"><div className={`donation-result-card result-${state}`}><span className="result-icon">{state === 'confirmed' ? <Check size={24} /> : state === 'loading' || state === 'pending' ? <Wallet size={24} /> : <CircleHelp size={24} />}</span><p className="proposal-label proposal-label-green">{state === 'confirmed' ? 'PAYMENT CONFIRMED BY PROVIDER' : state === 'refunded' ? 'REFUND RECORDED' : state === 'loading' ? 'VERIFYING WITH PROVIDER' : state === 'pending' ? 'PAYMENT IS STILL PENDING' : state === 'cancelled' ? 'CHECKOUT NOT COMPLETED' : 'STATUS NOT CONFIRMED'}</p><h2>{state === 'confirmed' ? 'Thank you for your generosity.' : state === 'refunded' ? 'The refunded status is recorded.' : state === 'loading' ? 'Please wait while we verify.' : state === 'pending' ? 'Your payment is still processing.' : state === 'cancelled' ? 'No charge has been confirmed.' : 'No successful payment is recorded.'}</h2><p>{state === 'confirmed' ? 'Your payment is confirmed. A receipt has been emailed to the donor email address when delivery is configured; keep the reference and receipt number above for your records.' : state === 'refunded' ? 'This refund status was verified against the EVFC payment record.' : state === 'loading' ? 'This page will show success only after a server-side provider verification.' : state === 'pending' ? 'Do not submit another payment while the provider is still processing this one.' : state === 'cancelled' ? 'You may return to the donation page if you still want to give.' : 'No payment details or card information are shown on this page.'}</p>{result && <div className="result-summary"><div><span>Reference</span><strong>{result.reference}</strong></div><div><span>Status</span><strong>{result.status}</strong></div>{state === 'confirmed' && <div><span>Confirmed gift</span><strong>{formatCurrency(amountMajor, result.currency)}</strong></div>}{state === 'confirmed' && result.provider && <div><span>Paid via</span><strong>{result.provider}</strong></div>}{state === 'confirmed' && result.receiptNumber && <div><span>Receipt</span><strong>{result.receiptNumber}</strong></div>}</div>}{state === 'pending' && <button className="button button-dark" type="button" onClick={() => setAttempt((value) => value + 1)}>Check again <ArrowRight size={15} /></button>}{state === 'unavailable' && reference && <button className="button button-dark" type="button" onClick={() => setAttempt((value) => value + 1)}>Retry verification <ArrowRight size={15} /></button>}<div className="result-links"><a href="/donate">Return to giving <ArrowRight size={14} /></a><a href="/">EVFC home <ArrowUpRight size={14} /></a></div></div></div></section></main>;
 }
 
-function PreviewInterestForm({ mode }: { mode: 'volunteer' | 'partner' | 'contact' }) {
+type InterestMode = 'volunteer' | 'partner' | 'contact';
+
+const interestEndpoints: Record<InterestMode, string> = { volunteer: '/api/volunteers', partner: '/api/partnerships', contact: '/api/contact' };
+
+function InterestForm({ mode }: { mode: InterestMode }) {
+  const [phase, setPhase] = useState<'idle' | 'sending' | 'done'>('idle');
+  const [error, setError] = useState('');
   const content = {
     volunteer: {
       label: 'VOLUNTEER WITH EVFC',
-      title: 'Volunteer opportunities',
-      description: 'We will publish current roles, expectations and safeguarding requirements before applications open.',
-      status: 'Recruitment is not currently open through this website. No personal information is collected here.',
+      title: 'Register your interest',
+      description: 'Formal recruitment opens in stages. Share your details and our team will review them before confirmed roles are published.',
+      submit: 'Send my interest',
+      consent: 'I agree that EVFC may store these details to review my interest in volunteering.',
+      privacy: 'Registering interest is not an application. Details are reviewed by the EVFC team and are never published or sold.',
+      success: 'Thank you — your interest has been recorded. Our team will review it before recruitment opens.',
     },
     partner: {
       label: 'WORK WITH EVFC',
-      title: 'Partnership enquiries',
-      description: 'We will share confirmed opportunities for collaboration and explain how to express interest.',
-      status: 'No partnership call is listed on this page. No personal information is collected here.',
+      title: 'Partnership enquiry',
+      description: 'Tell us about your organisation and the kind of collaboration you have in mind. Every enquiry is reviewed by our team.',
+      submit: 'Send enquiry',
+      consent: 'I agree that EVFC may store these details to review my partnership enquiry.',
+      privacy: 'Sending an enquiry creates no affiliation, endorsement or agreement. Nothing from this form is published.',
+      success: 'Thank you — your enquiry has been received and will be reviewed by the EVFC team.',
     },
     contact: {
       label: 'CONTACT EVFC',
-      title: 'Contact information',
-      description: 'Please check the site footer for our current public email address.',
-      status: 'Our contact form is not currently available. No personal information is collected here.',
+      title: 'Send a message',
+      description: 'Write to the EVFC team below. Published contact details appear on this page once they are confirmed.',
+      submit: 'Send message',
+      consent: 'I agree that EVFC may store these details to respond to my message.',
+      privacy: 'Messages are stored securely and read only by the EVFC team.',
+      success: 'Thank you — your message has been received. The EVFC team will review it.',
     },
   }[mode];
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (phase === 'sending') return;
+    const form = event.currentTarget;
+    setPhase('sending');
+    setError('');
+    const entries = Object.fromEntries(new FormData(form).entries());
+    try {
+      const response = await fetch(interestEndpoints[mode], {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...entries,
+          consent: entries.consent === 'on',
+          website: typeof entries.website === 'string' ? entries.website : '',
+        }),
+      });
+      if (!response.ok) throw new Error('submission failed');
+      setPhase('done');
+    } catch {
+      setPhase('idle');
+      setError('We could not send that just now. Please check your connection and try again.');
+    }
+  };
+
   return (
     <section className="interest-form-card" aria-label={content.title}>
       <div className="interest-form-heading">
@@ -1434,8 +1774,176 @@ function PreviewInterestForm({ mode }: { mode: 'volunteer' | 'partner' | 'contac
         <h2>{content.title}</h2>
         <p>{content.description}</p>
       </div>
-      <div className="interest-form-notice" role="status"><LockKeyhole size={15} />{content.status}</div>
+      {phase === 'done'
+        ? <div className="interest-form-notice interest-form-success" role="status"><Check size={15} />{content.success}</div>
+        : <>
+          <form onSubmit={submit}>
+            <div className="interest-form-grid">
+              {mode === 'contact' && <>
+                <label>Full name<input name="fullName" required minLength={2} maxLength={160} autoComplete="name" /></label>
+                <label>Email address<input name="email" type="email" required maxLength={254} autoComplete="email" /></label>
+                <label className="interest-form-wide">Topic<select name="topic" required defaultValue="">
+                  <option value="" disabled>Select a topic</option>
+                  <option>General enquiry</option>
+                  <option>Donations &amp; giving</option>
+                  <option>Volunteering</option>
+                  <option>Partnerships</option>
+                  <option>Media &amp; stories</option>
+                  <option>Other</option>
+                </select></label>
+                <label className="interest-form-wide">Message<textarea name="message" required minLength={10} maxLength={5000} rows={4} placeholder="How can we help?" /></label>
+              </>}
+              {mode === 'volunteer' && <>
+                <label>Full name<input name="fullName" required minLength={2} maxLength={160} autoComplete="name" /></label>
+                <label>Email address<input name="email" type="email" required maxLength={254} autoComplete="email" /></label>
+                <label>Phone (optional)<input name="phone" type="tel" maxLength={32} autoComplete="tel" placeholder="+234…" /></label>
+                <label>Location (optional)<input name="location" maxLength={160} autoComplete="address-level2" placeholder="City or region" /></label>
+                <label>Area of interest<select name="interestArea" required defaultValue="">
+                  <option value="" disabled>Choose an area</option>
+                  <option>Education &amp; child development</option>
+                  <option>Health awareness</option>
+                  <option>Women &amp; youth empowerment</option>
+                  <option>Social support</option>
+                  <option>Events &amp; logistics</option>
+                  <option>Skills &amp; professional support</option>
+                </select></label>
+                <label>Availability (optional)<input name="availability" maxLength={160} placeholder="Weekdays, weekends, project-based…" /></label>
+                <label className="interest-form-wide">Skills or experience (optional)<textarea name="skills" maxLength={4000} rows={3} placeholder="Tell us what you can bring." /></label>
+              </>}
+              {mode === 'partner' && <>
+                <label>Organisation<input name="organization" required minLength={2} maxLength={180} autoComplete="organization" /></label>
+                <label>Contact name<input name="contactName" required minLength={2} maxLength={160} autoComplete="name" /></label>
+                <label>Email address<input name="email" type="email" required maxLength={254} autoComplete="email" /></label>
+                <label>Partnership type<select name="partnershipType" required defaultValue="">
+                  <option value="" disabled>Choose a type</option>
+                  <option>Community collaboration</option>
+                  <option>Institutional partnership</option>
+                  <option>Corporate social impact</option>
+                  <option>Campaign sponsorship</option>
+                  <option>Other</option>
+                </select></label>
+                <label className="interest-form-wide">Message<textarea name="message" required minLength={10} maxLength={5000} rows={4} placeholder="Describe your organisation and the collaboration you have in mind." /></label>
+              </>}
+              <label className="interest-consent interest-form-wide"><input type="checkbox" name="consent" required /><span>{content.consent}</span></label>
+              <input type="text" name="website" className="interest-honeypot" tabIndex={-1} autoComplete="off" aria-hidden="true" />
+            </div>
+            {error && <p className="interest-form-error" role="alert">{error}</p>}
+            <button className="button button-dark" type="submit" disabled={phase === 'sending'}>{phase === 'sending' ? 'Sending…' : content.submit} <ArrowRight size={15} /></button>
+          </form>
+          <div className="interest-form-notice"><LockKeyhole size={15} />{content.privacy}</div>
+        </>}
     </section>
+  );
+}
+
+function NewsletterForm({ consentText }: { consentText: string }) {
+  const [phase, setPhase] = useState<'idle' | 'sending' | 'done'>('idle');
+  const [error, setError] = useState('');
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (phase === 'sending') return;
+    const form = event.currentTarget;
+    const email = String(new FormData(form).get('email') || '').trim();
+    const consent = new FormData(form).get('consent') === 'on';
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    if (!consent) {
+      setError('Please confirm your consent to receive email updates.');
+      return;
+    }
+    setPhase('sending');
+    setError('');
+    const entries = Object.fromEntries(new FormData(form).entries());
+    try {
+      const response = await fetch('/api/newsletter', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email,
+          consent,
+          source: 'footer_form',
+          consentText,
+          website: typeof entries.website === 'string' ? entries.website : '',
+        }),
+      });
+      if (!response.ok) throw new Error('subscription failed');
+      setPhase('done');
+    } catch {
+      setPhase('idle');
+      setError('We could not complete that just now. Please try again.');
+    }
+  };
+  if (phase === 'done') {
+    return (
+      <div className="newsletter-form newsletter-success" role="status">
+        <span className="newsletter-success-icon" aria-hidden="true"><Check size={18} /></span>
+        <div className="newsletter-success-copy">
+          <strong>You’re on the list.</strong>
+          <p>Thank you — EVFC updates will arrive in your inbox. You can unsubscribe at any time using the link in every email.</p>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="newsletter-form">
+      <form onSubmit={submit} noValidate>
+        <div className="newsletter-row">
+          <label className="sr-only" htmlFor="footer-newsletter-email">Email address</label>
+          <input id="footer-newsletter-email" type="email" name="email" required maxLength={254} placeholder="Your email address" autoComplete="email" inputMode="email" />
+          <button className="button newsletter-submit" type="submit" disabled={phase === 'sending'}>
+            {phase === 'sending' ? 'Joining…' : 'Subscribe'} <ArrowRight size={15} />
+          </button>
+        </div>
+        <label className="newsletter-consent">
+          <input type="checkbox" name="consent" required />
+          <span className="newsletter-consent-text">{consentText} <a href="/privacy">Privacy notice</a>.</span>
+        </label>
+        <input type="text" name="website" className="interest-honeypot" tabIndex={-1} autoComplete="off" aria-hidden="true" />
+        {error && <p className="newsletter-error" role="alert">{error}</p>}
+      </form>
+    </div>
+  );
+}
+
+function NewsletterTokenPage({ kind }: { kind: 'confirm' | 'unsubscribe' }) {
+  const token = new URLSearchParams(window.location.search).get('token') || '';
+  const [state, setState] = useState<'checking' | 'done' | 'error'>('checking');
+  const [message, setMessage] = useState('');
+  useEffect(() => {
+    if (!/^[0-9a-f]{48}$/i.test(token)) { setState('error'); setMessage('This link is invalid or incomplete.'); return; }
+    let active = true;
+    fetch(`/api/newsletter/${kind === 'confirm' ? 'confirm' : 'unsubscribe'}?token=${encodeURIComponent(token)}`, { cache: 'no-store' })
+      .then(async (response) => {
+        if (!response.ok) throw new Error('request failed');
+        const payload = await response.json() as { confirmed?: boolean; unsubscribed?: boolean };
+        if (!active) return;
+        setState('done');
+        setMessage(kind === 'confirm'
+          ? (payload.confirmed ? 'Your subscription is confirmed. EVFC updates will now arrive in your inbox.' : 'This subscription is no longer active. You can subscribe again from any page on this site.')
+          : 'You have been unsubscribed. You will not receive further EVFC email updates unless you subscribe again.');
+      })
+      .catch(() => { if (active) { setState('error'); setMessage('This link could not be processed right now. Please try again shortly.'); } });
+    return () => { active = false; };
+  }, [kind, token]);
+  const title = kind === 'confirm' ? <>Newsletter <em>confirmed.</em></> : <>You’ve been <em>unsubscribed.</em></>;
+  const description = state === 'checking' ? 'Checking your secure link…' : message;
+  return (
+    <main id="main-content" className="inner-page">
+      <PageHero kicker="NEWSLETTER" crumb={kind === 'confirm' ? 'Confirm subscription' : 'Unsubscribe'} title={title} description={description} />
+      <section className="page-section">
+        <div className="page-container newsletter-token-card">
+          {state === 'checking' && <p role="status">Checking your secure link…</p>}
+          {state === 'done' && <><span className="newsletter-success-icon" aria-hidden="true"><Check size={18} /></span><p>{message}</p></>}
+          {state === 'error' && <p role="alert">{message}</p>}
+          <div className="page-cta-row">
+            <a className="button button-dark" href="/">EVFC home <ArrowRight size={15} /></a>
+            <a className="text-link" href="/donate">Visit the giving page <ArrowUpRight size={14} /></a>
+          </div>
+        </div>
+      </section>
+    </main>
   );
 }
 function EmptyPage() {
@@ -1464,6 +1972,8 @@ function App() {
     '/events': 'Events — EVFC',
     '/news': 'News & Articles — EVFC',
     '/gallery': 'Gallery — EVFC',
+    '/newsletter/unsubscribe': 'Unsubscribe — EVFC newsletter',
+    '/newsletter/confirm': 'Confirm subscription — EVFC newsletter',
     '/contact': 'Contact — EVFC',
     '/donor': 'Donor Portal — EVFC',
     '/admin': 'Staff Sign-in — EVFC',
@@ -1479,7 +1989,7 @@ function App() {
     '/mission': 'Our mission and vision centre on dignity, wellbeing and meaningful opportunity for children, families and communities.',
     '/what-we-do': 'Explore EVFC’s priorities and learn how programme scope, availability and results will be published when confirmed.',
     '/causes': 'Explore EVFC’s priorities and learn how programme scope, availability and results will be published when confirmed.',
-    '/donate': 'Check current online-giving availability. One-time Paystack checkout is offered only when the required payment configuration is ready.',
+    '/donate': 'Check current online-giving availability. Hosted checkout is offered through the enabled payment providers only when the required payment configuration is ready.',
     '/impact': 'See EVFC’s reporting commitments and the current publication status of verified impact figures and reports.',
     '/standing-for-justice': 'Read EVFC’s advocacy position on human dignity, fairness and due process. This page is not legal advice or casework.',
     '/projects': 'Review EVFC’s project directory and publication status. Confirmed project profiles will be added when approved for publication.',
@@ -1493,6 +2003,8 @@ function App() {
     '/events': 'Find confirmed EVFC event dates and access information when they are published.',
     '/news': 'Read EVFC announcements and verified updates when articles are published.',
     '/gallery': 'View illustrative stock photography and EVFC’s standards for consent, captions and context.',
+    '/newsletter/unsubscribe': 'Unsubscribe from EVFC email updates using your secure personal link.',
+    '/newsletter/confirm': 'Confirm your EVFC newsletter subscription with your secure link.',
     '/contact': 'Check the site footer for current public contact details. The website contact form is not currently available.',
     '/privacy': 'Read the current website data disclosures and publication status of EVFC’s full privacy notice.',
     '/safeguarding': 'Read the current safeguarding disclosures and publication status of EVFC’s full policy and reporting contact.',
@@ -1524,6 +2036,8 @@ function App() {
   if (pathname === '/what-we-do' || pathname === '/causes') return <SiteShell><CausesPage /></SiteShell>;
   if (pathname.startsWith('/causes/')) return <SiteShell><CauseDetailPage slug={pathname.split('/').filter(Boolean).at(-1) || ''} /></SiteShell>;
   if (pathname === '/donate') return <SiteShell><DonatePage /></SiteShell>;
+  if (pathname === '/newsletter/unsubscribe') return <SiteShell><NewsletterTokenPage kind="unsubscribe" /></SiteShell>;
+  if (pathname === '/newsletter/confirm') return <SiteShell><NewsletterTokenPage kind="confirm" /></SiteShell>;
   if (pathname === '/donation/thank-you') return <SiteShell><DonationResultPage /></SiteShell>;
   if (pathname === '/donation/cancelled') return <SiteShell><DonationResultPage cancelled /></SiteShell>;
   if (pathname === '/impact') return <SiteShell><ImpactPage /></SiteShell>;
@@ -1538,6 +2052,7 @@ function App() {
   if (pathname.startsWith('/leadership/')) return <SiteShell><LeadershipProfileLoading /></SiteShell>;
   if (pathname === '/fundraise') return <SiteShell><FundraisePage /></SiteShell>;
   if (pathname === '/events') return <SiteShell><EventsPage /></SiteShell>;
+  if (pathname.startsWith('/events/')) return <SiteShell><EventDetailLoading /></SiteShell>;
   if (pathname === '/news') return <SiteShell><NewsPage /></SiteShell>;
   if (pathname === '/gallery') return <SiteShell><GalleryPage /></SiteShell>;
   if (pathname === '/contact') return <SiteShell><ContactPage /></SiteShell>;

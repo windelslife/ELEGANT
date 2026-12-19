@@ -6,6 +6,8 @@ export type AdminPermission =
   | 'donations:read'
   | 'campaigns:manage'
   | 'content:manage'
+  | 'newsletter:manage'
+  | 'newsletter:export'
   | 'volunteers:manage'
   | 'team:manage'
   | 'audit:read';
@@ -16,6 +18,8 @@ const permissionRoles: Record<AdminPermission, readonly AdminRole[]> = {
   'donations:read': [AdminRole.SUPER_ADMIN, AdminRole.FINANCE_OFFICER, AdminRole.AUDITOR],
   'campaigns:manage': [AdminRole.SUPER_ADMIN, AdminRole.ADMINISTRATOR, AdminRole.CAMPAIGN_MANAGER],
   'content:manage': [AdminRole.SUPER_ADMIN, AdminRole.ADMINISTRATOR, AdminRole.CONTENT_EDITOR],
+  'newsletter:manage': [AdminRole.SUPER_ADMIN, AdminRole.ADMINISTRATOR, AdminRole.CONTENT_EDITOR],
+  'newsletter:export': [AdminRole.SUPER_ADMIN, AdminRole.ADMINISTRATOR],
   'volunteers:manage': [AdminRole.SUPER_ADMIN, AdminRole.ADMINISTRATOR, AdminRole.VOLUNTEER_COORDINATOR],
   'team:manage': [AdminRole.SUPER_ADMIN],
   'audit:read': [AdminRole.SUPER_ADMIN, AdminRole.AUDITOR],

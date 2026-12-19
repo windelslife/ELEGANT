@@ -10,6 +10,10 @@ import { hasTrustedOrigin } from './auth-security.js';
 import { cmsPermissionAllows } from './cms-rules.js';
 import { isSafePartnerLogoUrl, isSafePartnerWebsiteUrl, partnerContentSchema, partnerPublicContent, publicPartnerRecords, publicPartnerReferencesMedia, samePublishedPartner, samePublishedShowcase, showcaseContentSchema, showcasePublicContent, type PartnerContent } from './partner-rules.js';
 import { isSafeLinkedInUrl, isSafeSocialLink, isSafeTeamPortraitUrl, leadershipShowcaseContentSchema, leadershipShowcasePublicContent, publicTeamMembers, publicTeamMemberReferencesMedia, samePublishedLeadershipShowcase, samePublishedTeamMember, teamMemberContentSchema, teamMemberPublicContent, type LeadershipShowcaseContent, type LeadershipShowcaseFields, type TeamMemberContent } from './team-rules.js';
+import { impactMetricInputSchema, impactReportInputSchema, isSafeReportFileUrl, publicImpactMetrics, publicImpactReports, todayIsoDate } from './impact-rules.js';
+import { eventInputSchema, eventTimesConflict, isSafeEventImageUrl, isSafeEventUrl, publicEvents } from './event-rules.js';
+import { galleryImageInputSchema, isSafeGalleryImageUrl, publicGalleryImages } from './gallery-rules.js';
+import { announcementBarSchema, resolveAnnouncementBar } from './announcement-rules.js';
 
 export const adminStudioRouter = express.Router();
 export const publicStudioRouter = express.Router();
@@ -72,6 +76,10 @@ const categoryUpdateSchema = categorySchema.partial().strict().refine((body) => 
 const settingsSchema = z.object({
   announcement: z.string().trim().max(180),
   contactEmail: z.string().trim().max(254).refine((value) => value === '' || z.string().email().max(254).safeParse(value).success, 'Enter a valid email address or leave it blank.'),
+  newsletterKicker: z.string().trim().max(80).optional(),
+  newsletterTitle: z.string().trim().max(120).optional(),
+  newsletterDescription: z.string().trim().max(400).optional(),
+  newsletterConsent: z.string().trim().max(400).optional(),
 }).strict();
 const brandSchema = z.object({
   palette: z.enum(['forest', 'ocean', 'copper', 'sand']),
@@ -599,6 +607,425 @@ adminStudioRouter.delete('/partners/:id', requireTrustedMutation, requireCmsAcce
     });
     response.status(204).end();
   } catch { response.status(503).json({ error: 'CMS_PARTNER_DELETE_FAILED' }); }
+});
+
+const impactMetricCreateSchema = impactMetricInputSchema;
+const impactMetricUpdateSchema = impactMetricInputSchema.partial().extend({ status: z.nativeEnum(ContentStatus).optional() }).strict().refine((value) => Object.keys(value).length > 0, 'Provide at least one metric change.');
+const impactReportCreateSchema = impactReportInputSchema;
+const impactReportUpdateSchema = impactReportInputSchema.partial().extend({ status: z.nativeEnum(ContentStatus).optional() }).strict().refine((value) => Object.keys(value).length > 0, 'Provide at least one report change.');
+const impactDateOrNull = (value: string | null | undefined) => (value ? new Date(value) : null);
+const impactIso = (value: Date | null) => (value ? value.toISOString().slice(0, 10) : null);
+
+function impactUniqueViolation(error: unknown) {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+}
+
+adminStudioRouter.get('/impact', requireCmsAccess(CmsArea.IMPACT), async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const [metrics, reports] = await Promise.all([
+      database.impactMetric.findMany({ orderBy: [{ status: 'asc' }, { label: 'asc' }] }),
+      database.financialReport.findMany({ orderBy: [{ reportingYear: 'desc' }, { title: 'asc' }] }),
+    ]);
+    response.json({ metrics, reports });
+  } catch { response.status(503).json({ error: 'IMPACT_DATA_UNAVAILABLE' }); }
+});
+
+adminStudioRouter.post('/impact/metrics', requireTrustedMutation, requireCmsAccess(CmsArea.IMPACT), async (request, response) => {
+  const parsed = impactMetricCreateSchema.safeParse(request.body);
+  if (!parsed.success) { response.status(400).json({ error: 'INVALID_IMPACT_METRIC' }); return; }
+  const actor = currentAdmin(response)!;
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const metric = await database.$transaction(async (transaction) => {
+      const created = await transaction.impactMetric.create({
+        data: {
+          key: parsed.data.key,
+          label: parsed.data.label,
+          value: parsed.data.value,
+          unit: parsed.data.unit ?? null,
+          periodStart: impactDateOrNull(parsed.data.periodStart),
+          periodEnd: impactDateOrNull(parsed.data.periodEnd),
+          sourceReference: parsed.data.sourceReference,
+          verifiedAt: impactDateOrNull(parsed.data.verifiedAt),
+          status: ContentStatus.DRAFT,
+        },
+      });
+      await saveRevision(transaction, 'IMPACT_METRIC', created.id, { key: created.key, label: created.label, value: String(created.value), unit: created.unit, periodStart: impactIso(created.periodStart), periodEnd: impactIso(created.periodEnd), sourceReference: created.sourceReference, verifiedAt: impactIso(created.verifiedAt), status: created.status }, actor.id);
+      await recordAudit(transaction, actor.id, 'website.impact_metric.created', 'ImpactMetric', created.id, { key: created.key });
+      return created;
+    });
+    response.status(201).json({ metric });
+  } catch (error) {
+    if (impactUniqueViolation(error)) { response.status(409).json({ error: 'IMPACT_METRIC_KEY_EXISTS' }); return; }
+    response.status(503).json({ error: 'IMPACT_METRIC_CREATE_FAILED' });
+  }
+});
+
+adminStudioRouter.patch('/impact/metrics/:id', requireTrustedMutation, requireCmsAccess(CmsArea.IMPACT), async (request, response) => {
+  const id = routeId(request.params.id);
+  const parsed = impactMetricUpdateSchema.safeParse(request.body);
+  if (!validId(id) || !parsed.success) { response.status(400).json({ error: 'INVALID_IMPACT_METRIC_UPDATE' }); return; }
+  const actor = currentAdmin(response)!;
+  if (parsed.data.status !== undefined && !canAccessCms(actor, CmsArea.IMPACT, 'publish')) { response.status(403).json({ error: 'INSUFFICIENT_CMS_PERMISSION', area: CmsArea.IMPACT, access: 'publish' }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const metric = await database.$transaction(async (transaction) => {
+      const existing = await transaction.impactMetric.findUnique({ where: { id } });
+      if (!existing) return null;
+      const nextKey = parsed.data.key ?? existing.key;
+      const nextLabel = parsed.data.label ?? existing.label;
+      const nextValue = parsed.data.value ?? Number(String(existing.value));
+      const nextUnit = parsed.data.unit === undefined ? existing.unit : parsed.data.unit;
+      const nextPeriodStart = parsed.data.periodStart === undefined ? existing.periodStart : impactDateOrNull(parsed.data.periodStart);
+      const nextPeriodEnd = parsed.data.periodEnd === undefined ? existing.periodEnd : impactDateOrNull(parsed.data.periodEnd);
+      const nextSource = parsed.data.sourceReference ?? existing.sourceReference;
+      const nextVerifiedAt = parsed.data.verifiedAt === undefined ? existing.verifiedAt : impactDateOrNull(parsed.data.verifiedAt);
+      const status = parsed.data.status ?? existing.status;
+      const figureChanged = nextKey !== existing.key
+        || nextLabel !== existing.label
+        || Number(String(existing.value)) !== nextValue
+        || (nextUnit ?? null) !== (existing.unit ?? null)
+        || (nextPeriodStart?.toISOString() ?? null) !== (existing.periodStart?.toISOString() ?? null)
+        || (nextPeriodEnd?.toISOString() ?? null) !== (existing.periodEnd?.toISOString() ?? null)
+        || nextSource !== existing.sourceReference;
+      if (status === ContentStatus.PUBLISHED && !nextVerifiedAt) throw new CmsValidationError('IMPACT_METRIC_VERIFICATION_REQUIRED');
+      if (status === ContentStatus.PUBLISHED && figureChanged && (!nextVerifiedAt || impactIso(nextVerifiedAt)! < todayIsoDate())) throw new CmsValidationError('IMPACT_REVERIFICATION_REQUIRED');
+      const updated = await transaction.impactMetric.update({
+        where: { id },
+        data: { key: nextKey, label: nextLabel, value: nextValue, unit: nextUnit, periodStart: nextPeriodStart, periodEnd: nextPeriodEnd, sourceReference: nextSource, verifiedAt: nextVerifiedAt, status },
+      });
+      await saveRevision(transaction, 'IMPACT_METRIC', id, { key: updated.key, label: updated.label, value: String(updated.value), unit: updated.unit, periodStart: impactIso(updated.periodStart), periodEnd: impactIso(updated.periodEnd), sourceReference: updated.sourceReference, verifiedAt: impactIso(updated.verifiedAt), status: updated.status }, actor.id);
+      await recordAudit(transaction, actor.id, parsed.data.status === ContentStatus.PUBLISHED ? 'website.impact_metric.published' : parsed.data.status === ContentStatus.DRAFT ? 'website.impact_metric.unpublished' : 'website.impact_metric.updated', 'ImpactMetric', id, { key: updated.key, status: updated.status });
+      return updated;
+    });
+    if (!metric) { response.status(404).json({ error: 'IMPACT_METRIC_NOT_FOUND' }); return; }
+    response.json({ metric });
+  } catch (error) {
+    if (error instanceof CmsValidationError) { response.status(400).json({ error: error.message }); return; }
+    if (impactUniqueViolation(error)) { response.status(409).json({ error: 'IMPACT_METRIC_KEY_EXISTS' }); return; }
+    response.status(503).json({ error: 'IMPACT_METRIC_UPDATE_FAILED' });
+  }
+});
+
+adminStudioRouter.delete('/impact/metrics/:id', requireTrustedMutation, requireCmsAccess(CmsArea.IMPACT), async (request, response) => {
+  const id = routeId(request.params.id);
+  if (!validId(id)) { response.status(400).json({ error: 'INVALID_IMPACT_METRIC' }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  const actor = currentAdmin(response)!;
+  try {
+    const metric = await database.impactMetric.findUnique({ where: { id }, select: { key: true, status: true } });
+    if (!metric) { response.status(404).json({ error: 'IMPACT_METRIC_NOT_FOUND' }); return; }
+    if (metric.status === ContentStatus.PUBLISHED && !canAccessCms(actor, CmsArea.IMPACT, 'publish')) { response.status(403).json({ error: 'INSUFFICIENT_CMS_PERMISSION', area: CmsArea.IMPACT, access: 'publish' }); return; }
+    await database.$transaction(async (transaction) => {
+      await transaction.impactMetric.delete({ where: { id } });
+      await recordAudit(transaction, actor.id, 'website.impact_metric.deleted', 'ImpactMetric', id, { key: metric.key, priorStatus: metric.status });
+    });
+    response.status(204).end();
+  } catch { response.status(503).json({ error: 'IMPACT_METRIC_DELETE_FAILED' }); }
+});
+
+adminStudioRouter.post('/impact/reports', requireTrustedMutation, requireCmsAccess(CmsArea.IMPACT), async (request, response) => {
+  const parsed = impactReportCreateSchema.safeParse(request.body);
+  if (!parsed.success) { response.status(400).json({ error: 'INVALID_IMPACT_REPORT' }); return; }
+  if (!isSafeReportFileUrl(parsed.data.fileUrl)) { response.status(400).json({ error: 'IMPACT_REPORT_FILE_URL_NOT_ALLOWED' }); return; }
+  const actor = currentAdmin(response)!;
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const report = await database.$transaction(async (transaction) => {
+      const created = await transaction.financialReport.create({
+        data: {
+          title: parsed.data.title,
+          reportingYear: parsed.data.reportingYear,
+          fileUrl: parsed.data.fileUrl,
+          reviewedAt: impactDateOrNull(parsed.data.reviewedAt),
+          status: ContentStatus.DRAFT,
+        },
+      });
+      await saveRevision(transaction, 'IMPACT_REPORT', created.id, { title: created.title, reportingYear: created.reportingYear, fileUrl: created.fileUrl, reviewedAt: impactIso(created.reviewedAt), status: created.status }, actor.id);
+      await recordAudit(transaction, actor.id, 'website.impact_report.created', 'FinancialReport', created.id, { title: created.title, reportingYear: created.reportingYear });
+      return created;
+    });
+    response.status(201).json({ report });
+  } catch (error) {
+    if (impactUniqueViolation(error)) { response.status(409).json({ error: 'IMPACT_REPORT_EXISTS_FOR_YEAR' }); return; }
+    response.status(503).json({ error: 'IMPACT_REPORT_CREATE_FAILED' });
+  }
+});
+
+adminStudioRouter.patch('/impact/reports/:id', requireTrustedMutation, requireCmsAccess(CmsArea.IMPACT), async (request, response) => {
+  const id = routeId(request.params.id);
+  const parsed = impactReportUpdateSchema.safeParse(request.body);
+  if (!validId(id) || !parsed.success) { response.status(400).json({ error: 'INVALID_IMPACT_REPORT_UPDATE' }); return; }
+  if (parsed.data.fileUrl !== undefined && !isSafeReportFileUrl(parsed.data.fileUrl)) { response.status(400).json({ error: 'IMPACT_REPORT_FILE_URL_NOT_ALLOWED' }); return; }
+  const actor = currentAdmin(response)!;
+  if (parsed.data.status !== undefined && !canAccessCms(actor, CmsArea.IMPACT, 'publish')) { response.status(403).json({ error: 'INSUFFICIENT_CMS_PERMISSION', area: CmsArea.IMPACT, access: 'publish' }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const report = await database.$transaction(async (transaction) => {
+      const existing = await transaction.financialReport.findUnique({ where: { id } });
+      if (!existing) return null;
+      const nextTitle = parsed.data.title ?? existing.title;
+      const nextYear = parsed.data.reportingYear ?? existing.reportingYear;
+      const nextFileUrl = parsed.data.fileUrl ?? existing.fileUrl;
+      const nextReviewedAt = parsed.data.reviewedAt === undefined ? existing.reviewedAt : impactDateOrNull(parsed.data.reviewedAt);
+      const status = parsed.data.status ?? existing.status;
+      const figureChanged = nextTitle !== existing.title || nextYear !== existing.reportingYear || nextFileUrl !== existing.fileUrl;
+      if (status === ContentStatus.PUBLISHED && !nextReviewedAt) throw new CmsValidationError('IMPACT_REPORT_REVIEW_REQUIRED');
+      if (status === ContentStatus.PUBLISHED && figureChanged && (!nextReviewedAt || impactIso(nextReviewedAt)! < todayIsoDate())) throw new CmsValidationError('IMPACT_REVERIFICATION_REQUIRED');
+      const publishedAt = status === ContentStatus.PUBLISHED ? existing.publishedAt ?? new Date() : null;
+      const updated = await transaction.financialReport.update({
+        where: { id },
+        data: { title: nextTitle, reportingYear: nextYear, fileUrl: nextFileUrl, reviewedAt: nextReviewedAt, status, publishedAt },
+      });
+      await saveRevision(transaction, 'IMPACT_REPORT', id, { title: updated.title, reportingYear: updated.reportingYear, fileUrl: updated.fileUrl, reviewedAt: impactIso(updated.reviewedAt), status: updated.status }, actor.id);
+      await recordAudit(transaction, actor.id, parsed.data.status === ContentStatus.PUBLISHED ? 'website.impact_report.published' : parsed.data.status === ContentStatus.DRAFT ? 'website.impact_report.unpublished' : 'website.impact_report.updated', 'FinancialReport', id, { title: updated.title, status: updated.status });
+      return updated;
+    });
+    if (!report) { response.status(404).json({ error: 'IMPACT_REPORT_NOT_FOUND' }); return; }
+    response.json({ report });
+  } catch (error) {
+    if (error instanceof CmsValidationError) { response.status(400).json({ error: error.message }); return; }
+    if (impactUniqueViolation(error)) { response.status(409).json({ error: 'IMPACT_REPORT_EXISTS_FOR_YEAR' }); return; }
+    response.status(503).json({ error: 'IMPACT_REPORT_UPDATE_FAILED' });
+  }
+});
+
+adminStudioRouter.delete('/impact/reports/:id', requireTrustedMutation, requireCmsAccess(CmsArea.IMPACT), async (request, response) => {
+  const id = routeId(request.params.id);
+  if (!validId(id)) { response.status(400).json({ error: 'INVALID_IMPACT_REPORT' }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  const actor = currentAdmin(response)!;
+  try {
+    const report = await database.financialReport.findUnique({ where: { id }, select: { title: true, status: true } });
+    if (!report) { response.status(404).json({ error: 'IMPACT_REPORT_NOT_FOUND' }); return; }
+    if (report.status === ContentStatus.PUBLISHED && !canAccessCms(actor, CmsArea.IMPACT, 'publish')) { response.status(403).json({ error: 'INSUFFICIENT_CMS_PERMISSION', area: CmsArea.IMPACT, access: 'publish' }); return; }
+    await database.$transaction(async (transaction) => {
+      await transaction.financialReport.delete({ where: { id } });
+      await recordAudit(transaction, actor.id, 'website.impact_report.deleted', 'FinancialReport', id, { title: report.title, priorStatus: report.status });
+    });
+    response.status(204).end();
+  } catch { response.status(503).json({ error: 'IMPACT_REPORT_DELETE_FAILED' }); }
+});
+
+const eventCreateSchema = eventInputSchema;
+const eventUpdateSchema = eventInputSchema.partial().extend({ status: z.nativeEnum(ContentStatus).optional() }).strict().refine((value) => Object.keys(value).length > 0, 'Provide at least one event change.');
+const eventDateOrNull = (value: string | null | undefined) => (value ? new Date(value) : null);
+
+adminStudioRouter.get('/events', requireCmsAccess(CmsArea.EVENTS), async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const events = await database.event.findMany({ orderBy: { startsAt: 'desc' } });
+    response.json({ events });
+  } catch { response.status(503).json({ error: 'EVENTS_DATA_UNAVAILABLE' }); }
+});
+
+adminStudioRouter.post('/events', requireTrustedMutation, requireCmsAccess(CmsArea.EVENTS), async (request, response) => {
+  const parsed = eventCreateSchema.safeParse(request.body);
+  if (!parsed.success) { response.status(400).json({ error: 'INVALID_EVENT' }); return; }
+  if (eventTimesConflict(parsed.data.startsAt, parsed.data.endsAt)) { response.status(400).json({ error: 'EVENT_TIMES_CONFLICT' }); return; }
+  if (parsed.data.registrationUrl && !isSafeEventUrl(parsed.data.registrationUrl)) { response.status(400).json({ error: 'EVENT_REGISTRATION_URL_NOT_ALLOWED' }); return; }
+  if (!isSafeEventImageUrl(parsed.data.imageUrl)) { response.status(400).json({ error: 'EVENT_IMAGE_URL_NOT_ALLOWED' }); return; }
+  const actor = currentAdmin(response)!;
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const event = await database.$transaction(async (transaction) => {
+      const created = await transaction.event.create({
+        data: {
+          slug: parsed.data.slug,
+          title: parsed.data.title,
+          summary: parsed.data.summary ?? null,
+          description: parsed.data.description ?? null,
+          location: parsed.data.location ?? null,
+          address: parsed.data.address ?? null,
+          startsAt: new Date(parsed.data.startsAt),
+          endsAt: eventDateOrNull(parsed.data.endsAt),
+          registrationUrl: parsed.data.registrationUrl ?? null,
+          imageUrl: parsed.data.imageUrl ?? null,
+          status: ContentStatus.DRAFT,
+        },
+      });
+      await saveRevision(transaction, 'EVENT', created.id, { slug: created.slug, title: created.title, startsAt: created.startsAt.toISOString(), status: created.status }, actor.id);
+      await recordAudit(transaction, actor.id, 'website.event.created', 'Event', created.id, { slug: created.slug });
+      return created;
+    });
+    response.status(201).json({ event });
+  } catch (error) {
+    if (impactUniqueViolation(error)) { response.status(409).json({ error: 'EVENT_SLUG_EXISTS' }); return; }
+    response.status(503).json({ error: 'EVENT_CREATE_FAILED' });
+  }
+});
+
+adminStudioRouter.patch('/events/:id', requireTrustedMutation, requireCmsAccess(CmsArea.EVENTS), async (request, response) => {
+  const id = routeId(request.params.id);
+  const parsed = eventUpdateSchema.safeParse(request.body);
+  if (!validId(id) || !parsed.success) { response.status(400).json({ error: 'INVALID_EVENT_UPDATE' }); return; }
+  if (parsed.data.registrationUrl !== undefined && parsed.data.registrationUrl !== null && !isSafeEventUrl(parsed.data.registrationUrl)) { response.status(400).json({ error: 'EVENT_REGISTRATION_URL_NOT_ALLOWED' }); return; }
+  if (parsed.data.imageUrl !== undefined && !isSafeEventImageUrl(parsed.data.imageUrl)) { response.status(400).json({ error: 'EVENT_IMAGE_URL_NOT_ALLOWED' }); return; }
+  const actor = currentAdmin(response)!;
+  if (parsed.data.status !== undefined && !canAccessCms(actor, CmsArea.EVENTS, 'publish')) { response.status(403).json({ error: 'INSUFFICIENT_CMS_PERMISSION', area: CmsArea.EVENTS, access: 'publish' }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const event = await database.$transaction(async (transaction) => {
+      const existing = await transaction.event.findUnique({ where: { id } });
+      if (!existing) return null;
+      const nextSlug = parsed.data.slug ?? existing.slug;
+      const nextTitle = parsed.data.title ?? existing.title;
+      const nextSummary = parsed.data.summary === undefined ? existing.summary : parsed.data.summary;
+      const nextDescription = parsed.data.description === undefined ? existing.description : parsed.data.description;
+      const nextLocation = parsed.data.location === undefined ? existing.location : parsed.data.location;
+      const nextAddress = parsed.data.address === undefined ? existing.address : parsed.data.address;
+      const nextStartsAt = parsed.data.startsAt ? new Date(parsed.data.startsAt) : existing.startsAt;
+      const nextEndsAt = parsed.data.endsAt === undefined ? existing.endsAt : eventDateOrNull(parsed.data.endsAt);
+      const nextRegistrationUrl = parsed.data.registrationUrl === undefined ? existing.registrationUrl : parsed.data.registrationUrl;
+      const nextImageUrl = parsed.data.imageUrl === undefined ? existing.imageUrl : parsed.data.imageUrl;
+      const status = parsed.data.status ?? existing.status;
+      if (eventTimesConflict(nextStartsAt, nextEndsAt)) throw new CmsValidationError('EVENT_TIMES_CONFLICT');
+      if (status === ContentStatus.PUBLISHED && !nextLocation?.trim()) throw new CmsValidationError('EVENT_LOCATION_REQUIRED');
+      const publishedAt = status === ContentStatus.PUBLISHED ? existing.publishedAt ?? new Date() : null;
+      const updated = await transaction.event.update({
+        where: { id },
+        data: {
+          slug: nextSlug, title: nextTitle, summary: nextSummary, description: nextDescription,
+          location: nextLocation, address: nextAddress, startsAt: nextStartsAt, endsAt: nextEndsAt,
+          registrationUrl: nextRegistrationUrl, imageUrl: nextImageUrl, status, publishedAt,
+        },
+      });
+      await saveRevision(transaction, 'EVENT', id, { slug: updated.slug, title: updated.title, startsAt: updated.startsAt.toISOString(), status: updated.status }, actor.id);
+      await recordAudit(transaction, actor.id, parsed.data.status === ContentStatus.PUBLISHED ? 'website.event.published' : parsed.data.status === ContentStatus.DRAFT ? 'website.event.unpublished' : 'website.event.updated', 'Event', id, { slug: updated.slug, status: updated.status });
+      return updated;
+    });
+    if (!event) { response.status(404).json({ error: 'EVENT_NOT_FOUND' }); return; }
+    response.json({ event });
+  } catch (error) {
+    if (error instanceof CmsValidationError) { response.status(400).json({ error: error.message }); return; }
+    if (impactUniqueViolation(error)) { response.status(409).json({ error: 'EVENT_SLUG_EXISTS' }); return; }
+    response.status(503).json({ error: 'EVENT_UPDATE_FAILED' });
+  }
+});
+
+adminStudioRouter.delete('/events/:id', requireTrustedMutation, requireCmsAccess(CmsArea.EVENTS), async (request, response) => {
+  const id = routeId(request.params.id);
+  if (!validId(id)) { response.status(400).json({ error: 'INVALID_EVENT' }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  const actor = currentAdmin(response)!;
+  try {
+    const event = await database.event.findUnique({ where: { id }, select: { slug: true, status: true } });
+    if (!event) { response.status(404).json({ error: 'EVENT_NOT_FOUND' }); return; }
+    if (event.status === ContentStatus.PUBLISHED && !canAccessCms(actor, CmsArea.EVENTS, 'publish')) { response.status(403).json({ error: 'INSUFFICIENT_CMS_PERMISSION', area: CmsArea.EVENTS, access: 'publish' }); return; }
+    await database.$transaction(async (transaction) => {
+      await transaction.event.delete({ where: { id } });
+      await recordAudit(transaction, actor.id, 'website.event.deleted', 'Event', id, { slug: event.slug, priorStatus: event.status });
+    });
+    response.status(204).end();
+  } catch { response.status(503).json({ error: 'EVENT_DELETE_FAILED' }); }
+});
+
+const galleryImageCreateSchema = galleryImageInputSchema;
+const galleryImageUpdateSchema = galleryImageInputSchema.partial().extend({ status: z.nativeEnum(ContentStatus).optional() }).strict().refine((value) => Object.keys(value).length > 0, 'Provide at least one gallery change.');
+const galleryDateOrNull = (value: string | null | undefined) => (value ? new Date(value) : null);
+
+adminStudioRouter.get('/gallery', requireCmsAccess(CmsArea.GALLERY), async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const images = await database.galleryImage.findMany({ orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] });
+    response.json({ images });
+  } catch { response.status(503).json({ error: 'GALLERY_DATA_UNAVAILABLE' }); }
+});
+
+adminStudioRouter.post('/gallery', requireTrustedMutation, requireCmsAccess(CmsArea.GALLERY), async (request, response) => {
+  const parsed = galleryImageCreateSchema.safeParse(request.body);
+  if (!parsed.success) { response.status(400).json({ error: 'INVALID_GALLERY_IMAGE' }); return; }
+  if (!isSafeGalleryImageUrl(parsed.data.imageUrl)) { response.status(400).json({ error: 'GALLERY_IMAGE_URL_NOT_ALLOWED' }); return; }
+  const actor = currentAdmin(response)!;
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const image = await database.$transaction(async (transaction) => {
+      const created = await transaction.galleryImage.create({
+        data: {
+          imageUrl: parsed.data.imageUrl,
+          altText: parsed.data.altText,
+          caption: parsed.data.caption ?? null,
+          sortOrder: parsed.data.sortOrder ?? 0,
+          consentVerifiedAt: galleryDateOrNull(parsed.data.consentVerifiedAt),
+          status: ContentStatus.DRAFT,
+        },
+      });
+      await saveRevision(transaction, 'GALLERY_IMAGE', created.id, { imageUrl: created.imageUrl, altText: created.altText, caption: created.caption, sortOrder: created.sortOrder, status: created.status }, actor.id);
+      await recordAudit(transaction, actor.id, 'website.gallery_image.created', 'GalleryImage', created.id, { altText: created.altText });
+      return created;
+    });
+    response.status(201).json({ image });
+  } catch { response.status(503).json({ error: 'GALLERY_IMAGE_CREATE_FAILED' }); }
+});
+
+adminStudioRouter.patch('/gallery/:id', requireTrustedMutation, requireCmsAccess(CmsArea.GALLERY), async (request, response) => {
+  const id = routeId(request.params.id);
+  const parsed = galleryImageUpdateSchema.safeParse(request.body);
+  if (!validId(id) || !parsed.success) { response.status(400).json({ error: 'INVALID_GALLERY_IMAGE_UPDATE' }); return; }
+  if (parsed.data.imageUrl !== undefined && !isSafeGalleryImageUrl(parsed.data.imageUrl)) { response.status(400).json({ error: 'GALLERY_IMAGE_URL_NOT_ALLOWED' }); return; }
+  const actor = currentAdmin(response)!;
+  if (parsed.data.status !== undefined && !canAccessCms(actor, CmsArea.GALLERY, 'publish')) { response.status(403).json({ error: 'INSUFFICIENT_CMS_PERMISSION', area: CmsArea.GALLERY, access: 'publish' }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const image = await database.$transaction(async (transaction) => {
+      const existing = await transaction.galleryImage.findUnique({ where: { id } });
+      if (!existing) return null;
+      const nextImageUrl = parsed.data.imageUrl ?? existing.imageUrl;
+      const nextAltText = parsed.data.altText ?? existing.altText;
+      const nextCaption = parsed.data.caption === undefined ? existing.caption : parsed.data.caption;
+      const nextSortOrder = parsed.data.sortOrder ?? existing.sortOrder;
+      const nextConsent = parsed.data.consentVerifiedAt === undefined ? existing.consentVerifiedAt : galleryDateOrNull(parsed.data.consentVerifiedAt);
+      const status = parsed.data.status ?? existing.status;
+      if (status === ContentStatus.PUBLISHED && !nextConsent) throw new CmsValidationError('GALLERY_CONSENT_REQUIRED');
+      const publishedAt = status === ContentStatus.PUBLISHED ? existing.publishedAt ?? new Date() : null;
+      const updated = await transaction.galleryImage.update({
+        where: { id },
+        data: { imageUrl: nextImageUrl, altText: nextAltText, caption: nextCaption, sortOrder: nextSortOrder, consentVerifiedAt: nextConsent, status, publishedAt },
+      });
+      if (status === ContentStatus.PUBLISHED) await publishMediaReferences(transaction, nextImageUrl);
+      await saveRevision(transaction, 'GALLERY_IMAGE', id, { imageUrl: updated.imageUrl, altText: updated.altText, caption: updated.caption, sortOrder: updated.sortOrder, status: updated.status }, actor.id);
+      await recordAudit(transaction, actor.id, parsed.data.status === ContentStatus.PUBLISHED ? 'website.gallery_image.published' : parsed.data.status === ContentStatus.DRAFT ? 'website.gallery_image.unpublished' : 'website.gallery_image.updated', 'GalleryImage', id, { altText: updated.altText, status: updated.status });
+      return updated;
+    });
+    if (!image) { response.status(404).json({ error: 'GALLERY_IMAGE_NOT_FOUND' }); return; }
+    response.json({ image });
+  } catch (error) {
+    if (error instanceof CmsValidationError) { response.status(400).json({ error: error.message }); return; }
+    response.status(503).json({ error: 'GALLERY_IMAGE_UPDATE_FAILED' });
+  }
+});
+
+adminStudioRouter.delete('/gallery/:id', requireTrustedMutation, requireCmsAccess(CmsArea.GALLERY), async (request, response) => {
+  const id = routeId(request.params.id);
+  if (!validId(id)) { response.status(400).json({ error: 'INVALID_GALLERY_IMAGE' }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  const actor = currentAdmin(response)!;
+  try {
+    const image = await database.galleryImage.findUnique({ where: { id }, select: { altText: true, status: true } });
+    if (!image) { response.status(404).json({ error: 'GALLERY_IMAGE_NOT_FOUND' }); return; }
+    if (image.status === ContentStatus.PUBLISHED && !canAccessCms(actor, CmsArea.GALLERY, 'publish')) { response.status(403).json({ error: 'INSUFFICIENT_CMS_PERMISSION', area: CmsArea.GALLERY, access: 'publish' }); return; }
+    await database.$transaction(async (transaction) => {
+      await transaction.galleryImage.delete({ where: { id } });
+      await recordAudit(transaction, actor.id, 'website.gallery_image.deleted', 'GalleryImage', id, { altText: image.altText, priorStatus: image.status });
+    });
+    response.status(204).end();
+  } catch { response.status(503).json({ error: 'GALLERY_IMAGE_DELETE_FAILED' }); }
 });
 
 adminStudioRouter.get('/leadership/categories', requireCmsAccess(CmsArea.LEADERSHIP), async (_request, response) => {
@@ -1478,9 +1905,21 @@ adminStudioRouter.get('/settings', requireCmsAccess(CmsArea.SETTINGS), async (_r
   const database = getPrisma();
   if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
   try {
-    const records = await database.siteSetting.findMany({ where: { key: { in: ['site.announcement', 'site.contactEmail', 'cms.brand', 'cms.navigation'] } }, select: { key: true, value: true } });
+    const records = await database.siteSetting.findMany({ where: { key: { in: ['site.announcement', 'site.contactEmail', 'site.newsletterKicker', 'site.newsletterTitle', 'site.newsletterDescription', 'site.newsletterConsent', 'cms.brand', 'cms.navigation', 'cms.announcementBar'] } }, select: { key: true, value: true } });
     const values = Object.fromEntries(records.map((record) => [record.key, record.value]));
-    response.json({ settings: { announcement: typeof values['site.announcement'] === 'string' ? values['site.announcement'] : '', contactEmail: typeof values['site.contactEmail'] === 'string' ? values['site.contactEmail'] : '' }, brand: values['cms.brand'] || { palette: 'forest', tagline: '' }, navigation: values['cms.navigation'] || defaultNavigation });
+    response.json({
+      settings: {
+        announcement: typeof values['site.announcement'] === 'string' ? values['site.announcement'] : '',
+        contactEmail: typeof values['site.contactEmail'] === 'string' ? values['site.contactEmail'] : '',
+        newsletterKicker: typeof values['site.newsletterKicker'] === 'string' ? values['site.newsletterKicker'] : '',
+        newsletterTitle: typeof values['site.newsletterTitle'] === 'string' ? values['site.newsletterTitle'] : '',
+        newsletterDescription: typeof values['site.newsletterDescription'] === 'string' ? values['site.newsletterDescription'] : '',
+        newsletterConsent: typeof values['site.newsletterConsent'] === 'string' ? values['site.newsletterConsent'] : '',
+      },
+      brand: values['cms.brand'] || { palette: 'forest', tagline: '' },
+      navigation: values['cms.navigation'] || defaultNavigation,
+      announcementBar: resolveAnnouncementBar(values['cms.announcementBar'] ?? null).config,
+    });
   } catch { response.status(503).json({ error: 'CMS_SETTINGS_UNAVAILABLE' }); }
 });
 
@@ -1492,14 +1931,50 @@ adminStudioRouter.patch('/settings', requireTrustedMutation, requireCmsAccess(Cm
   const actor = currentAdmin(response)!;
   try {
     await database.$transaction(async (transaction) => {
-      const settings = { announcement: parsed.data.announcement, contactEmail: parsed.data.contactEmail };
+      const settings = {
+        announcement: parsed.data.announcement,
+        contactEmail: parsed.data.contactEmail,
+        newsletterKicker: parsed.data.newsletterKicker ?? '',
+        newsletterTitle: parsed.data.newsletterTitle ?? '',
+        newsletterDescription: parsed.data.newsletterDescription ?? '',
+        newsletterConsent: parsed.data.newsletterConsent ?? '',
+      };
       await upsertSetting(transaction, 'site.announcement', parsed.data.announcement, 'Public announcement message', actor.id);
       await upsertSetting(transaction, 'site.contactEmail', parsed.data.contactEmail, 'Public contact email', actor.id);
+      await upsertSetting(transaction, 'site.newsletterKicker', settings.newsletterKicker, 'Newsletter section kicker', actor.id);
+      await upsertSetting(transaction, 'site.newsletterTitle', settings.newsletterTitle, 'Newsletter section headline', actor.id);
+      await upsertSetting(transaction, 'site.newsletterDescription', settings.newsletterDescription, 'Newsletter section description', actor.id);
+      await upsertSetting(transaction, 'site.newsletterConsent', settings.newsletterConsent, 'Newsletter consent text', actor.id);
       await saveRevision(transaction, 'SITE_SETTINGS', 'website', settings, actor.id);
-      await recordAudit(transaction, actor.id, 'website.settings.updated', 'SiteSetting', 'website', { keys: ['site.announcement', 'site.contactEmail'] });
+      await recordAudit(transaction, actor.id, 'website.settings.updated', 'SiteSetting', 'website', { keys: ['site.announcement', 'site.contactEmail', 'site.newsletterKicker', 'site.newsletterTitle', 'site.newsletterDescription', 'site.newsletterConsent'] });
     });
     response.json({ settings: parsed.data });
   } catch { response.status(503).json({ error: 'CMS_SETTINGS_UPDATE_FAILED' }); }
+});
+
+adminStudioRouter.patch('/announcement-bar', requireTrustedMutation, requireCmsAccess(CmsArea.SETTINGS), async (request, response) => {
+  const parsed = announcementBarSchema.safeParse(request.body);
+  if (!parsed.success) {
+    response.status(400).json({ error: 'INVALID_ANNOUNCEMENT_BAR', fields: parsed.error.issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message })) });
+    return;
+  }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  const actor = currentAdmin(response)!;
+  try {
+    await database.$transaction(async (transaction) => {
+      await upsertSetting(transaction, 'cms.announcementBar', parsed.data, 'Animated announcement bar configuration', actor.id);
+      await saveRevision(transaction, 'SITE_SETTINGS', 'announcement-bar', parsed.data, actor.id);
+      await recordAudit(transaction, actor.id, 'website.announcement_bar.updated', 'SiteSetting', 'cms.announcementBar', {
+        enabled: parsed.data.enabled,
+        messageCount: parsed.data.messages.length,
+        ctaEnabled: parsed.data.ctaEnabled,
+        startsAt: parsed.data.startsAt,
+        endsAt: parsed.data.endsAt,
+      });
+    });
+    response.json({ announcementBar: resolveAnnouncementBar(parsed.data).config });
+  } catch { response.status(503).json({ error: 'ANNOUNCEMENT_BAR_UPDATE_FAILED' }); }
 });
 
 adminStudioRouter.get('/brand', requireCmsAccess(CmsArea.BRAND), async (_request, response) => {
@@ -1582,6 +2057,63 @@ publicStudioRouter.get('/partners', async (_request, response) => {
     response.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     response.json({ showcase: parsedShowcase.data, partners });
   } catch { response.status(503).json({ error: 'PUBLIC_PARTNER_SHOWCASE_UNAVAILABLE' }); }
+});
+
+publicStudioRouter.get('/impact', async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.json({ metrics: [], reports: [] }); return; }
+  try {
+    const [metrics, reports] = await Promise.all([
+      database.impactMetric.findMany({
+        where: { status: ContentStatus.PUBLISHED, verifiedAt: { not: null } },
+        select: { key: true, label: true, value: true, unit: true, periodStart: true, periodEnd: true, sourceReference: true, verifiedAt: true, status: true },
+      }),
+      database.financialReport.findMany({
+        where: { status: ContentStatus.PUBLISHED, reviewedAt: { not: null }, publishedAt: { not: null } },
+        select: { id: true, title: true, reportingYear: true, fileUrl: true, reviewedAt: true, publishedAt: true, status: true },
+      }),
+    ]);
+    response.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    response.json({ metrics: publicImpactMetrics(metrics), reports: publicImpactReports(reports) });
+  } catch { response.status(503).json({ error: 'PUBLIC_IMPACT_UNAVAILABLE' }); }
+});
+
+publicStudioRouter.get('/events', async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.json({ events: [] }); return; }
+  try {
+    const events = await database.event.findMany({
+      where: { status: ContentStatus.PUBLISHED },
+      select: { slug: true, title: true, summary: true, description: true, location: true, address: true, startsAt: true, endsAt: true, registrationUrl: true, imageUrl: true, publishedAt: true, status: true },
+    });
+    response.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    response.json({ events: publicEvents(events) });
+  } catch { response.status(503).json({ error: 'PUBLIC_EVENTS_UNAVAILABLE' }); }
+});
+
+publicStudioRouter.get('/events/:slug', async (request, response) => {
+  const slug = routeId(request.params.slug);
+  const database = getPrisma();
+  if (!database) { response.status(404).json({ error: 'EVENT_NOT_FOUND' }); return; }
+  try {
+    const event = await database.event.findFirst({ where: { slug, status: ContentStatus.PUBLISHED } });
+    if (!event) { response.status(404).json({ error: 'EVENT_NOT_FOUND' }); return; }
+    response.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    response.json({ event: publicEvents([event])[0] ?? null });
+  } catch { response.status(503).json({ error: 'PUBLIC_EVENTS_UNAVAILABLE' }); }
+});
+
+publicStudioRouter.get('/gallery', async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.json({ images: [] }); return; }
+  try {
+    const images = await database.galleryImage.findMany({
+      where: { status: ContentStatus.PUBLISHED, consentVerifiedAt: { not: null } },
+      select: { id: true, imageUrl: true, altText: true, caption: true, sortOrder: true, consentVerifiedAt: true, status: true },
+    });
+    response.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    response.json({ images: publicGalleryImages(images) });
+  } catch { response.status(503).json({ error: 'PUBLIC_GALLERY_UNAVAILABLE' }); }
 });
 
 publicStudioRouter.get('/leadership', async (_request, response) => {
@@ -1766,16 +2298,22 @@ publicStudioRouter.get('/settings', async (_request, response) => {
   const database = getPrisma();
   if (!database) { response.json({ settings: {} }); return; }
   try {
-    const records = await database.siteSetting.findMany({ where: { key: { in: ['site.announcement', 'site.contactEmail', 'cms.brand', 'cms.navigation'] } }, select: { key: true, value: true } });
+    const records = await database.siteSetting.findMany({ where: { key: { in: ['site.announcement', 'site.contactEmail', 'site.newsletterKicker', 'site.newsletterTitle', 'site.newsletterDescription', 'site.newsletterConsent', 'cms.brand', 'cms.navigation', 'cms.announcementBar'] } }, select: { key: true, value: true } });
     const values = Object.fromEntries(records.map((record) => [record.key, record.value]));
     const navigation = decodeSetting(values['cms.navigation'] as Prisma.JsonValue | undefined) || defaultNavigation;
     const brand = decodeSetting(values['cms.brand'] as Prisma.JsonValue | undefined) || { palette: 'forest', tagline: '' };
+    const announcement = resolveAnnouncementBar(values['cms.announcementBar'] ?? null);
     response.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     response.json({ settings: {
       announcement: typeof values['site.announcement'] === 'string' ? values['site.announcement'] : '',
       contactEmail: typeof values['site.contactEmail'] === 'string' ? values['site.contactEmail'] : '',
+      newsletterKicker: typeof values['site.newsletterKicker'] === 'string' ? values['site.newsletterKicker'] : '',
+      newsletterTitle: typeof values['site.newsletterTitle'] === 'string' ? values['site.newsletterTitle'] : '',
+      newsletterDescription: typeof values['site.newsletterDescription'] === 'string' ? values['site.newsletterDescription'] : '',
+      newsletterConsent: typeof values['site.newsletterConsent'] === 'string' ? values['site.newsletterConsent'] : '',
       brand,
       navigation,
+      announcementBar: { ...announcement.config, effectiveEnabled: announcement.effectiveEnabled },
     } });
   } catch { response.status(503).json({ error: 'PUBLIC_SETTINGS_UNAVAILABLE' }); }
 });

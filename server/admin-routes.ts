@@ -1,11 +1,15 @@
 import express, { type Request, type Response, type NextFunction } from 'express';
-import { AdminRole, CampaignStatus, CmsArea, InquiryStatus, PaymentProvider } from '@prisma/client';
+import { AdminRole, CampaignStatus, CmsArea, DonationStatus, InquiryStatus, PaymentProvider } from '@prisma/client';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { getPrisma } from './db.js';
 import { requireAdmin, requirePasswordChangeComplete } from './auth-routes.js';
 import { hashPassword, hasTrustedOrigin, normalizeEmail } from './auth-security.js';
 import { roleCan, type AdminPermission } from './permissions.js';
+import { getProviderAvailability } from './payment-gateways.js';
+import { providerIds } from './gateway-rules.js';
+import { csvEscape, newsletterCampaignSchema, subscriberQuerySchema, unsubscribeUrl } from './newsletter-rules.js';
+import { isEmailDeliveryConfigured, sendNewsletterCampaignEmail } from './email.js';
 
 export const adminRouter = express.Router();
 
@@ -277,8 +281,9 @@ adminRouter.get('/donations', requirePermission('donations:read'), async (reques
       take: limit,
       orderBy: { createdAt: 'desc' },
       select: {
-        id: true, reference: true, status: true, frequency: true, currency: true, amountMinor: true,
-        designation: true, anonymous: true, createdAt: true, confirmedAt: true, refundedAt: true,
+        id: true, reference: true, status: true, provider: true, frequency: true, currency: true, amountMinor: true,
+        designation: true, anonymous: true, receiptNumber: true, failureCode: true,
+        createdAt: true, confirmedAt: true, refundedAt: true,
         donor: { select: { fullName: true, email: true } },
       },
     });
@@ -288,11 +293,320 @@ adminRouter.get('/donations', requirePermission('donations:read'), async (reques
   }
 });
 
+adminRouter.get('/payments/gateways', requirePermission('donations:read'), async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const availability = await getProviderAvailability(database);
+    const statusCounts = await database.donation.groupBy({ by: ['provider', 'status'], _count: { _all: true } });
+    const recentEvents = await database.webhookEvent.findMany({
+      orderBy: { processedAt: 'desc' },
+      take: 15,
+      select: { provider: true, eventType: true, eventId: true, processedAt: true },
+    });
+    response.json({
+      gateways: availability.map((gateway) => {
+        const counts = { succeeded: 0, pending: 0, failed: 0, refunded: 0 };
+        for (const row of statusCounts.filter((entry) => entry.provider === gateway.id)) {
+          const total = row._count._all;
+          if (row.status === DonationStatus.SUCCEEDED) counts.succeeded += total;
+          else if (row.status === DonationStatus.PENDING) counts.pending += total;
+          else if (row.status === DonationStatus.FAILED || row.status === DonationStatus.CANCELLED) counts.failed += total;
+          else counts.refunded += total;
+        }
+        return {
+          id: gateway.id,
+          label: gateway.label,
+          blurb: gateway.blurb,
+          state: gateway.state,
+          mode: gateway.mode,
+          configured: gateway.configured,
+          enabled: gateway.enabled,
+          currencies: gateway.currencies,
+          recurring: gateway.recurring,
+          checkoutHosts: gateway.checkoutHosts,
+          webhookPath: `/api/payments/${gateway.id.toLowerCase()}/webhook`,
+          counts,
+        };
+      }),
+      recentEvents,
+    });
+  } catch {
+    response.status(503).json({ error: 'GATEWAY_DATA_UNAVAILABLE' });
+  }
+});
+
+const gatewayUpdateSchema = z.object({
+  isEnabled: z.boolean().optional(),
+  allowedCurrencies: z.string().max(120).nullable().optional(),
+}).strict().refine((value) => value.isEnabled !== undefined || value.allowedCurrencies !== undefined, 'Provide at least one gateway setting.');
+
+adminRouter.patch('/payments/gateways/:provider', requireTrustedMutation, async (request, response) => {
+  const provider = String(request.params.provider ?? '').toUpperCase();
+  if (!(providerIds as readonly string[]).includes(provider)) { response.status(400).json({ error: 'INVALID_PROVIDER' }); return; }
+  const admin = response.locals.adminUser as { id: string; role: AdminRole };
+  if (admin.role !== AdminRole.SUPER_ADMIN) { response.status(403).json({ error: 'SUPER_ADMIN_REQUIRED' }); return; }
+  const validation = gatewayUpdateSchema.safeParse(request.body);
+  if (!validation.success) { response.status(400).json({ error: 'INVALID_GATEWAY_SETTINGS', fields: validation.error.issues.map((issue) => issue.message) }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const data: { isEnabled?: boolean; allowedCurrencies?: string | null } = {};
+    if (validation.data.isEnabled !== undefined) data.isEnabled = validation.data.isEnabled;
+    if (validation.data.allowedCurrencies !== undefined) {
+      const normalized = validation.data.allowedCurrencies === null ? null
+        : [...new Set(validation.data.allowedCurrencies.split(',').map((entry) => entry.trim().toUpperCase()).filter((entry) => /^[A-Z]{3}$/.test(entry)))].join(',');
+      data.allowedCurrencies = normalized && normalized.length ? normalized : null;
+    }
+    const config = await database.paymentGatewayConfig.upsert({
+      where: { provider: provider as PaymentProvider },
+      create: { provider: provider as PaymentProvider, ...data },
+      update: data,
+    });
+    await database.auditLog.create({
+      data: {
+        actorId: admin.id,
+        action: 'payments.gateway.updated',
+        entityType: 'PaymentGatewayConfig',
+        entityId: config.provider,
+        requestId: randomUUID(),
+        details: { isEnabled: config.isEnabled, allowedCurrencies: config.allowedCurrencies },
+      },
+    });
+    response.json({ gateway: { provider: config.provider, isEnabled: config.isEnabled, allowedCurrencies: config.allowedCurrencies, updatedAt: config.updatedAt } });
+  } catch {
+    response.status(503).json({ error: 'GATEWAY_UPDATE_FAILED' });
+  }
+});
+
+adminRouter.get('/payments/events', requirePermission('donations:read'), async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const events = await database.webhookEvent.findMany({
+      orderBy: { processedAt: 'desc' },
+      take: 50,
+      select: { provider: true, eventType: true, eventId: true, processedAt: true, payloadSha256: true },
+    });
+    response.json({ events });
+  } catch {
+    response.status(503).json({ error: 'WEBHOOK_EVENTS_UNAVAILABLE' });
+  }
+});
+
+adminRouter.get('/newsletter/subscribers', requirePermission('newsletter:manage'), async (request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  const query = subscriberQuerySchema.safeParse({
+    search: typeof request.query.search === 'string' ? request.query.search : undefined,
+    status: typeof request.query.status === 'string' ? request.query.status : undefined,
+    limit: request.query.limit,
+  });
+  if (!query.success) { response.status(400).json({ error: 'INVALID_QUERY' }); return; }
+  try {
+    const where: { status?: 'PENDING' | 'SUBSCRIBED' | 'UNSUBSCRIBED'; email?: { contains: string; mode: 'insensitive' } } = {};
+    if (query.data.status && query.data.status !== 'ALL') where.status = query.data.status;
+    if (query.data.search) where.email = { contains: query.data.search, mode: 'insensitive' };
+    const [subscribers, statusRows] = await Promise.all([
+      database.newsletterSubscriber.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        take: query.data.limit ?? 100,
+        select: {
+          id: true, email: true, status: true, source: true, consentAt: true, consentText: true,
+          confirmedAt: true, unsubscribedAt: true, createdAt: true,
+        },
+      }),
+      database.newsletterSubscriber.groupBy({ by: ['status'], _count: { _all: true } }),
+    ]);
+    const counts = { PENDING: 0, SUBSCRIBED: 0, UNSUBSCRIBED: 0 };
+    for (const row of statusRows) counts[row.status] = row._count._all;
+    response.json({ subscribers, counts });
+  } catch {
+    response.status(503).json({ error: 'NEWSLETTER_DATA_UNAVAILABLE' });
+  }
+});
+
+adminRouter.get('/newsletter/subscribers/export', requirePermission('newsletter:export'), async (request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  const actor = response.locals.adminUser as { id: string };
+  try {
+    const subscribers = await database.newsletterSubscriber.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: 5000,
+      select: { email: true, status: true, source: true, consentAt: true, consentText: true, confirmedAt: true, unsubscribedAt: true, createdAt: true },
+    });
+    const header = ['email', 'status', 'source', 'consent_at', 'consent_text', 'confirmed_at', 'unsubscribed_at', 'created_at'];
+    const rows = subscribers.map((subscriber) => [
+      subscriber.email, subscriber.status, subscriber.source, subscriber.consentAt.toISOString(),
+      subscriber.consentText ?? '', subscriber.confirmedAt?.toISOString() ?? '',
+      subscriber.unsubscribedAt?.toISOString() ?? '', subscriber.createdAt.toISOString(),
+    ].map(csvEscape).join(','));
+    await database.auditLog.create({
+      data: {
+        actorId: actor.id,
+        action: 'newsletter.subscribers.exported',
+        entityType: 'NewsletterSubscriber',
+        requestId: randomUUID(),
+        details: { count: subscribers.length },
+      },
+    });
+    response.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    response.setHeader('Content-Disposition', `attachment; filename="evfc-newsletter-subscribers-${new Date().toISOString().slice(0, 10)}.csv"`);
+    response.setHeader('Cache-Control', 'no-store');
+    response.send([header.join(','), ...rows].join('\n'));
+  } catch {
+    response.status(503).json({ error: 'NEWSLETTER_EXPORT_FAILED' });
+  }
+});
+
+adminRouter.delete('/newsletter/subscribers/:id', requireTrustedMutation, requirePermission('newsletter:manage'), async (request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  const actor = response.locals.adminUser as { id: string };
+  try {
+    const subscriber = await database.newsletterSubscriber.findUnique({ where: { id: String(request.params.id ?? '') }, select: { id: true, email: true } });
+    if (!subscriber) { response.status(404).json({ error: 'SUBSCRIBER_NOT_FOUND' }); return; }
+    await database.newsletterSubscriber.delete({ where: { id: subscriber.id } });
+    await database.auditLog.create({
+      data: {
+        actorId: actor.id,
+        action: 'newsletter.subscriber.deleted',
+        entityType: 'NewsletterSubscriber',
+        entityId: subscriber.id,
+        requestId: randomUUID(),
+        details: { email: subscriber.email },
+      },
+    });
+    response.json({ deleted: true });
+  } catch {
+    response.status(503).json({ error: 'NEWSLETTER_UPDATE_FAILED' });
+  }
+});
+
+adminRouter.get('/newsletter/campaigns', requirePermission('newsletter:manage'), async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const campaigns = await database.newsletterCampaign.findMany({ orderBy: { createdAt: 'desc' }, take: 50 });
+    response.json({ campaigns });
+  } catch {
+    response.status(503).json({ error: 'NEWSLETTER_DATA_UNAVAILABLE' });
+  }
+});
+
+adminRouter.post('/newsletter/campaigns', requireTrustedMutation, requirePermission('newsletter:manage'), async (request, response) => {
+  const parsed = newsletterCampaignSchema.safeParse(request.body);
+  if (!parsed.success) { response.status(400).json({ error: 'INVALID_CAMPAIGN', fields: parsed.error.issues.map((issue) => issue.message) }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  const actor = response.locals.adminUser as { id: string; fullName: string };
+  try {
+    const campaign = await database.newsletterCampaign.create({
+      data: {
+        subject: parsed.data.subject,
+        body: parsed.data.body,
+        createdById: actor.id,
+        createdByName: actor.fullName,
+      },
+    });
+    await database.auditLog.create({
+      data: {
+        actorId: actor.id,
+        action: 'newsletter.campaign.created',
+        entityType: 'NewsletterCampaign',
+        entityId: campaign.id,
+        requestId: randomUUID(),
+        details: { subject: campaign.subject },
+      },
+    });
+    response.status(201).json({ campaign });
+  } catch {
+    response.status(503).json({ error: 'NEWSLETTER_UPDATE_FAILED' });
+  }
+});
+
+adminRouter.delete('/newsletter/campaigns/:id', requireTrustedMutation, requirePermission('newsletter:manage'), async (request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  const actor = response.locals.adminUser as { id: string };
+  try {
+    const campaign = await database.newsletterCampaign.findUnique({ where: { id: String(request.params.id ?? '') }, select: { id: true, subject: true } });
+    if (!campaign) { response.status(404).json({ error: 'CAMPAIGN_NOT_FOUND' }); return; }
+    await database.newsletterCampaign.delete({ where: { id: campaign.id } });
+    await database.auditLog.create({
+      data: {
+        actorId: actor.id,
+        action: 'newsletter.campaign.deleted',
+        entityType: 'NewsletterCampaign',
+        entityId: campaign.id,
+        requestId: randomUUID(),
+        details: { subject: campaign.subject },
+      },
+    });
+    response.json({ deleted: true });
+  } catch {
+    response.status(503).json({ error: 'NEWSLETTER_UPDATE_FAILED' });
+  }
+});
+
+adminRouter.post('/newsletter/campaigns/:id/send', requireTrustedMutation, requirePermission('newsletter:manage'), async (request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  if (!isEmailDeliveryConfigured()) { response.status(503).json({ error: 'EMAIL_DELIVERY_NOT_CONFIGURED', message: 'Configure SMTP_URL and EMAIL_FROM before sending newsletters.' }); return; }
+  const actor = response.locals.adminUser as { id: string };
+  try {
+    const campaign = await database.newsletterCampaign.findUnique({ where: { id: String(request.params.id ?? '') } });
+    if (!campaign) { response.status(404).json({ error: 'CAMPAIGN_NOT_FOUND' }); return; }
+    if (campaign.status === 'SENT') { response.status(409).json({ error: 'CAMPAIGN_ALREADY_SENT' }); return; }
+    // Consent gate: only confirmed SUBSCRIBED addresses may ever be included.
+    const recipients = await database.newsletterSubscriber.findMany({
+      where: { status: 'SUBSCRIBED' },
+      select: { email: true, unsubscribeToken: true },
+    });
+    if (!recipients.length) { response.status(409).json({ error: 'NO_RECIPIENTS' }); return; }
+
+    let sent = 0;
+    let failed = 0;
+    for (const recipient of recipients) {
+      try {
+        await sendNewsletterCampaignEmail({
+          email: recipient.email,
+          subject: campaign.subject,
+          body: campaign.body,
+          unsubscribeUrl: recipient.unsubscribeToken ? unsubscribeUrl(recipient.unsubscribeToken) : null,
+        });
+        sent += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    const updated = await database.newsletterCampaign.update({
+      where: { id: campaign.id },
+      data: { status: 'SENT', sentAt: new Date(), recipientCount: recipients.length, sentCount: sent, failedCount: failed },
+    });
+    await database.auditLog.create({
+      data: {
+        actorId: actor.id,
+        action: 'newsletter.campaign.sent',
+        entityType: 'NewsletterCampaign',
+        entityId: campaign.id,
+        requestId: randomUUID(),
+        details: { recipientCount: recipients.length, sent, failed },
+      },
+    });
+    response.json({ campaign: updated, sent, failed, total: recipients.length });
+  } catch {
+    response.status(503).json({ error: 'NEWSLETTER_SEND_FAILED' });
+  }
+});
+
 adminRouter.get('/campaigns', requirePermission('campaigns:manage'), async (_request, response) => {
   const database = getPrisma();
   if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
   try {
-    const campaigns = await database.campaign.findMany({ orderBy: [{ updatedAt: 'desc' }], include: { _count: { select: { donations: true, updates: true } } } });
+    const campaigns = await database.campaign.findMany({ orderBy: [{ updatedAt: 'desc' }], include: { _count: { select: { donations: { where: { status: DonationStatus.SUCCEEDED } }, updates: true } } } });
     response.json({ campaigns: campaigns.map((campaign) => ({ ...campaign, targetAmountMinor: campaign.targetAmountMinor?.toString() ?? null, donationCount: campaign._count.donations, updateCount: campaign._count.updates, _count: undefined })) });
   } catch {
     response.status(503).json({ error: 'CAMPAIGN_DATA_UNAVAILABLE' });
@@ -414,6 +728,19 @@ adminRouter.patch('/volunteers/:id/status', requireTrustedMutation, requirePermi
   } catch {
     response.status(404).json({ error: 'VOLUNTEER_APPLICATION_NOT_FOUND' });
   }
+});
+
+adminRouter.get('/inquiries', requirePermission('content:manage'), async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const [contact, partnerships, newsletter] = await Promise.all([
+      database.contactInquiry.findMany({ orderBy: { createdAt: 'desc' }, take: 100 }),
+      database.partnershipInquiry.findMany({ orderBy: { createdAt: 'desc' }, take: 100 }),
+      database.newsletterSubscriber.findMany({ orderBy: { createdAt: 'desc' }, take: 100, select: { email: true, consentAt: true, createdAt: true, unsubscribedAt: true } }),
+    ]);
+    response.json({ contact, partnerships, newsletter });
+  } catch { response.status(503).json({ error: 'INQUIRY_DATA_UNAVAILABLE' }); }
 });
 
 adminRouter.get('/audit', requirePermission('audit:read'), async (request, response) => {

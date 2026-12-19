@@ -14,6 +14,7 @@ enum DonationStatus {
   FAILED
   REFUNDED
   CANCELLED
+  PARTIALLY_REFUNDED
 }
 
 enum DonationFrequency {
@@ -73,6 +74,9 @@ enum CmsArea {
   CAMPAIGNS
   PARTNERS
   LEADERSHIP
+  IMPACT
+  EVENTS
+  GALLERY
 }
 
 model Donor {
@@ -106,6 +110,8 @@ model Donation {
   designation           String            @default("general") @db.VarChar(80)
   anonymous             Boolean           @default(false)
   failureCode           String?           @db.VarChar(80)
+  receiptNumber         String?           @unique @db.VarChar(40)
+  refundedAmountMinor   BigInt?
   createdAt             DateTime          @default(now())
   updatedAt             DateTime          @updatedAt
   confirmedAt           DateTime?
@@ -202,15 +208,49 @@ model ContactInquiry {
   @@index([status, createdAt])
 }
 
-model NewsletterSubscriber {
-  id             String    @id @default(cuid())
-  email          String    @unique @db.VarChar(254)
-  consentAt      DateTime
-  confirmedAt    DateTime?
-  unsubscribedAt DateTime?
-  createdAt      DateTime  @default(now())
+enum NewsletterStatus {
+  PENDING
+  SUBSCRIBED
+  UNSUBSCRIBED
+}
 
+enum NewsletterCampaignStatus {
+  DRAFT
+  SENT
+}
+
+model NewsletterSubscriber {
+  id               String            @id @default(cuid())
+  email            String            @unique @db.VarChar(254)
+  status           NewsletterStatus  @default(SUBSCRIBED)
+  source           String            @default("footer_form") @db.VarChar(120)
+  consentAt        DateTime
+  consentText      String?           @db.VarChar(400)
+  confirmedAt      DateTime?
+  confirmToken     String?           @unique
+  unsubscribeToken String?           @unique
+  unsubscribedAt   DateTime?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  @@index([status])
   @@index([unsubscribedAt])
+}
+
+model NewsletterCampaign {
+  id            String                   @id @default(cuid())
+  subject       String                   @db.VarChar(200)
+  body          String                   @db.Text
+  status        NewsletterCampaignStatus @default(DRAFT)
+  recipientCount Int                     @default(0)
+  sentCount     Int                      @default(0)
+  failedCount   Int                      @default(0)
+  createdById   String?
+  createdByName String?                  @db.VarChar(160)
+  createdAt     DateTime                 @default(now())
+  sentAt        DateTime?
+
+  @@index([createdAt])
 }
 
 model AdminUser {
@@ -311,6 +351,13 @@ model WebhookEvent {
 
   @@unique([provider, eventId])
   @@index([processedAt])
+}
+
+model PaymentGatewayConfig {
+  provider          PaymentProvider @id
+  isEnabled         Boolean         @default(false)
+  allowedCurrencies String?         @db.VarChar(120)
+  updatedAt         DateTime        @updatedAt
 }
 
 model ContentPage {
@@ -558,4 +605,39 @@ model FinancialReport {
 
   @@unique([title, reportingYear])
   @@index([status, reportingYear])
+}
+
+model Event {
+  id              String        @id @default(cuid())
+  slug            String        @unique @db.VarChar(120)
+  title           String        @db.VarChar(180)
+  summary         String?       @db.VarChar(400)
+  description     String?       @db.Text
+  location        String?       @db.VarChar(200)
+  address         String?       @db.VarChar(300)
+  startsAt        DateTime
+  endsAt          DateTime?
+  registrationUrl String?       @db.VarChar(1000)
+  imageUrl        String?       @db.VarChar(1000)
+  status          ContentStatus @default(DRAFT)
+  publishedAt     DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([status, startsAt])
+}
+
+model GalleryImage {
+  id                String        @id @default(cuid())
+  imageUrl          String        @db.VarChar(1000)
+  altText           String        @db.VarChar(300)
+  caption           String?       @db.VarChar(400)
+  sortOrder         Int           @default(0)
+  consentVerifiedAt DateTime?
+  status            ContentStatus @default(DRAFT)
+  publishedAt       DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([status, sortOrder])
 }

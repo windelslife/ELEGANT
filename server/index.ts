@@ -7,10 +7,13 @@ import { z } from 'zod';
 import { DonationFrequency, DonationStatus, PaymentProvider } from '@prisma/client';
 import { getPrisma } from './db.js';
 import { getPaystackSettings } from './env.js';
-import { PaystackError, initializePaystackTransaction, verifyPaystackTransaction } from './paystack.js';
+import { verifyPaystackTransaction } from './paystack.js';
 import { sha256Hex, toMinorUnits, verifyPaystackSignature } from './payment-helpers.js';
 import { donationRequestSchema } from './validation.js';
+import { getProviderAvailability, confirmDonationSuccess, initializeDonationCheckout, isProviderAvailable, paymentErrorCode, resolveDonationProvider, verifyDonationWithProvider } from './payment-gateways.js';
+import { gatewayWebhookRouter } from './gateway-webhooks.js';
 import { authRouter } from './auth-routes.js';
+import { inquiryRouter } from './inquiry-routes.js';
 import { adminRouter } from './admin-routes.js';
 import { donorRouter } from './donor-routes.js';
 import { adminContentRouter, publicContentRouter } from './content-routes.js';
@@ -52,19 +55,34 @@ app.get('/api/health', async (_request, response) => {
 });
 
 app.get('/api/payments/config', async (_request, response) => {
-  const settings = getPaystackSettings();
   const database = getPrisma();
-  let databaseReachable = false;
-  if (settings.paymentsEnabled && database) {
-    try { await database.$queryRaw`SELECT 1`; databaseReachable = true; } catch { databaseReachable = false; }
+  if (!database) {
+    response.json({ paymentsEnabled: false, provider: null, supportedCurrencies: [], recurringEnabled: false, providers: [] });
+    return;
   }
-  const enabled = settings.paymentsEnabled && databaseReachable;
-  response.json({
-    paymentsEnabled: enabled,
-    provider: enabled ? 'PAYSTACK' : null,
-    supportedCurrencies: enabled ? settings.currencies : [],
-    recurringEnabled: enabled && settings.recurringEnabled,
-  });
+  try {
+    const availability = await getProviderAvailability(database);
+    const usable = availability.filter(isProviderAvailable);
+    const supportedCurrencies = [...new Set(usable.flatMap((provider) => provider.currencies))];
+    response.json({
+      paymentsEnabled: usable.length > 0,
+      provider: usable[0]?.id ?? null,
+      supportedCurrencies,
+      recurringEnabled: usable.some((provider) => provider.recurring),
+      providers: availability.map((provider) => ({
+        id: provider.id,
+        label: provider.label,
+        blurb: provider.blurb,
+        state: provider.state,
+        mode: provider.mode,
+        currencies: provider.currencies,
+        recurring: provider.recurring,
+        checkoutHosts: provider.checkoutHosts,
+      })),
+    });
+  } catch {
+    response.json({ paymentsEnabled: false, provider: null, supportedCurrencies: [], recurringEnabled: false, providers: [] });
+  }
 });
 
 app.post('/api/payments/paystack/webhook', webhookLimiter, express.raw({ type: 'application/json', limit: '256kb' }), async (request, response) => {
@@ -152,9 +170,11 @@ app.post('/api/payments/paystack/webhook', webhookLimiter, express.raw({ type: '
   }
 });
 
+app.use('/api/payments', gatewayWebhookRouter);
 app.use(express.json({ limit: '128kb', strict: true }));
 
 app.use('/api/auth', (_request, response, next) => { response.setHeader('Cache-Control', 'no-store'); next(); }, authRouter);
+app.use('/api', inquiryRouter);
 app.use('/api/admin/content/studio', (_request, response, next) => { response.setHeader('Cache-Control', 'no-store'); next(); }, adminStudioRouter);
 app.use('/api/admin/content', (_request, response, next) => { response.setHeader('Cache-Control', 'no-store'); next(); }, adminContentRouter);
 app.use('/api/admin', (_request, response, next) => { response.setHeader('Cache-Control', 'no-store'); next(); }, adminRouter);
@@ -167,40 +187,50 @@ websitePublicationTimer.unref();
 void publishDueWebsiteContent().catch(() => undefined);
 
 app.post('/api/donations', donationLimiter, async (request, response) => {
-  const validation = donationRequestSchema.safeParse(request.body);
+  const body = typeof request.body === 'object' && request.body !== null ? request.body as Record<string, unknown> : {};
+  const { provider: requestedProvider, ...donationBody } = body;
+  const validation = donationRequestSchema.safeParse(donationBody);
   if (!validation.success) {
     response.status(400).json({ error: 'INVALID_DONATION', fields: validation.error.issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message })) });
     return;
   }
 
   const input = validation.data;
-  const settings = getPaystackSettings();
   const database = getPrisma();
-  if (!settings.paymentsEnabled || !settings.secretKey || !settings.callbackUrl || !database) {
+  if (!database) {
     response.status(503).json({ error: 'PAYMENTS_NOT_CONFIGURED', message: 'Payment processing is not available yet.' });
     return;
   }
-  if (input.frequency === 'monthly') {
-    response.status(422).json({ error: 'RECURRING_NOT_CONFIGURED', message: 'Recurring gifts are not enabled for this payment setup yet.' });
-    return;
-  }
-  if (!settings.currencies.includes(input.currency)) {
-    response.status(422).json({ error: 'CURRENCY_NOT_ENABLED', message: 'This currency is not enabled for the configured payment account.' });
-    return;
-  }
-
-  let amountMinor: bigint;
-  try {
-    amountMinor = toMinorUnits(input.amount);
-  } catch {
-    response.status(400).json({ error: 'INVALID_AMOUNT' });
-    return;
-  }
-  const donorEmail = input.donor.email.trim().toLowerCase();
-  const donorName = input.donor.anonymous ? null : input.donor.name?.trim() || null;
-  const reference = `EVFC-${randomUUID()}`;
 
   try {
+    const availability = await getProviderAvailability(database);
+    const selection = resolveDonationProvider({
+      requested: typeof requestedProvider === 'string' && requestedProvider.trim() ? requestedProvider.trim().toUpperCase() : undefined,
+      currency: input.currency,
+      frequency: input.frequency,
+      providers: availability,
+    });
+    if ('error' in selection) {
+      const status = selection.error === 'PAYMENTS_NOT_CONFIGURED' ? 503 : 422;
+      const message = selection.error === 'PAYMENTS_NOT_CONFIGURED' ? 'Payment processing is not available yet.'
+        : selection.error === 'CURRENCY_NOT_ENABLED' ? 'This currency is not enabled for the configured payment accounts.'
+        : selection.error === 'RECURRING_NOT_CONFIGURED' ? 'Recurring gifts are not enabled for this payment setup yet.'
+        : 'The selected payment provider is not available for this gift.';
+      response.status(status).json({ error: selection.error, message });
+      return;
+    }
+
+    let amountMinor: bigint;
+    try {
+      amountMinor = toMinorUnits(input.amount);
+    } catch {
+      response.status(400).json({ error: 'INVALID_AMOUNT' });
+      return;
+    }
+    const donorEmail = input.donor.email.trim().toLowerCase();
+    const donorName = input.donor.anonymous ? null : input.donor.name?.trim() || null;
+    const reference = `EVFC-${randomUUID()}`;
+
     const donation = await database.$transaction(async (transaction) => {
       const donor = await transaction.donor.upsert({
         where: { email: donorEmail },
@@ -212,9 +242,9 @@ app.post('/api/donations', donationLimiter, async (request, response) => {
           reference,
           providerReference: reference,
           donorId: donor.id,
-          provider: PaymentProvider.PAYSTACK,
+          provider: selection.provider,
           status: DonationStatus.PENDING,
-          frequency: DonationFrequency.ONCE,
+          frequency: input.frequency === 'monthly' ? DonationFrequency.MONTHLY : DonationFrequency.ONCE,
           currency: input.currency,
           amountMinor,
           designation: input.designation,
@@ -225,18 +255,18 @@ app.post('/api/donations', donationLimiter, async (request, response) => {
     });
 
     try {
-      const checkout = await initializePaystackTransaction({
-        secret: settings.secretKey,
-        email: donorEmail,
-        amountMinor,
-        currency: input.currency,
-        reference,
-        callbackUrl: settings.callbackUrl,
-        metadata: { donationId: donation.id, designation: input.designation },
+      const checkout = await initializeDonationCheckout({
+        database,
+        donation: { id: donation.id, reference: donation.reference, amountMinor, currency: input.currency, designation: input.designation },
+        provider: selection.provider,
+        donor: { email: donorEmail, fullName: donorName },
       });
-      response.status(201).json({ reference: checkout.providerReference, checkoutUrl: checkout.authorizationUrl, status: 'PENDING' });
+      if (checkout.providerReference !== reference) {
+        await database.donation.update({ where: { id: donation.id }, data: { providerReference: checkout.providerReference } });
+      }
+      response.status(201).json({ reference: donation.reference, checkoutUrl: checkout.checkoutUrl, provider: selection.provider, status: 'PENDING' });
     } catch (error) {
-      await database.donation.update({ where: { id: donation.id }, data: { status: DonationStatus.FAILED, failureCode: safePaymentErrorCode(error) } });
+      await database.donation.update({ where: { id: donation.id }, data: { status: DonationStatus.FAILED, failureCode: paymentErrorCode(error) } });
       response.status(502).json({ error: 'CHECKOUT_INITIALIZATION_FAILED', message: 'The payment provider could not start checkout. No payment has been confirmed.' });
     }
   } catch {
@@ -250,9 +280,8 @@ app.get('/api/donations/verify', verifyLimiter, async (request, response) => {
     response.status(400).json({ error: 'INVALID_REFERENCE' });
     return;
   }
-  const settings = getPaystackSettings();
   const database = getPrisma();
-  if (!settings.secretKey || !database) {
+  if (!database) {
     response.status(503).json({ error: 'PAYMENT_VERIFICATION_NOT_CONFIGURED' });
     return;
   }
@@ -260,26 +289,31 @@ app.get('/api/donations/verify', verifyLimiter, async (request, response) => {
   try {
     const donation = await database.donation.findUnique({ where: { reference } });
     if (!donation) { response.status(404).json({ error: 'DONATION_NOT_FOUND' }); return; }
-    if (donation.provider !== PaymentProvider.PAYSTACK) { response.status(409).json({ error: 'PROVIDER_MISMATCH' }); return; }
-    if (donation.status === DonationStatus.SUCCEEDED || donation.status === DonationStatus.REFUNDED) {
+    if (([DonationStatus.SUCCEEDED, DonationStatus.REFUNDED, DonationStatus.PARTIALLY_REFUNDED, DonationStatus.CANCELLED] as DonationStatus[]).includes(donation.status)) {
       response.json(publicDonationStatus(donation));
       return;
     }
 
-    const verification = await verifyPaystackTransaction(settings.secretKey, reference);
-    if (verification.reference !== reference || verification.amountMinor !== donation.amountMinor || verification.currency !== donation.currency) {
+    const verification = await verifyDonationWithProvider(donation);
+    if (verification.amountMinor !== donation.amountMinor || verification.currency !== donation.currency) {
       response.status(409).json({ error: 'PAYMENT_DETAILS_MISMATCH' });
       return;
     }
-    if (verification.status === 'success') {
-      await database.donation.updateMany({
+    if (verification.outcome === 'SUCCEEDED') {
+      const claimed = await database.donation.updateMany({
         where: { id: donation.id, status: DonationStatus.PENDING },
-        data: { status: DonationStatus.SUCCEEDED, providerTransactionId: verification.id, confirmedAt: new Date(), failureCode: null },
+        data: { status: DonationStatus.SUCCEEDED, providerTransactionId: verification.providerTransactionId, confirmedAt: new Date(), failureCode: null },
       });
-    } else if (verification.status === 'failed' || verification.status === 'abandoned') {
+      if (claimed.count > 0) await confirmDonationSuccess(database, donation, { providerTransactionId: verification.providerTransactionId });
+    } else if (verification.outcome === 'FAILED') {
       await database.donation.updateMany({
         where: { id: donation.id, status: DonationStatus.PENDING },
-        data: { status: DonationStatus.FAILED, providerTransactionId: verification.id, failureCode: `provider_${verification.status}` },
+        data: { status: DonationStatus.FAILED, providerTransactionId: verification.providerTransactionId, failureCode: 'provider_payment_failed' },
+      });
+    } else if (verification.outcome === 'CANCELLED') {
+      await database.donation.updateMany({
+        where: { id: donation.id, status: DonationStatus.PENDING },
+        data: { status: DonationStatus.CANCELLED, providerTransactionId: verification.providerTransactionId, failureCode: 'checkout_expired' },
       });
     }
     const updated = await database.donation.findUnique({ where: { id: donation.id } });
@@ -318,6 +352,8 @@ function publicDonationStatus(donation: {
   amountMinor: bigint;
   designation: string;
   confirmedAt: Date | null;
+  provider?: PaymentProvider | null;
+  receiptNumber?: string | null;
 }) {
   return {
     reference: donation.reference,
@@ -326,15 +362,13 @@ function publicDonationStatus(donation: {
     amountMinor: donation.amountMinor.toString(),
     designation: donation.designation,
     confirmedAt: donation.confirmedAt?.toISOString() ?? null,
+    provider: donation.provider ?? null,
+    receiptNumber: donation.receiptNumber ?? null,
   };
 }
 
 function isUniqueConstraintError(error: unknown) {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2002';
-}
-
-function safePaymentErrorCode(error: unknown) {
-  return error instanceof PaystackError ? error.code.slice(0, 80) : 'provider_initialization_failed';
 }
 
 class WebhookDonationNotFoundError extends Error {}

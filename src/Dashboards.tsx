@@ -1,20 +1,22 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, ChevronRight, CircleHelp,
-  FileText, HandHeart, Heart, LayoutDashboard, LockKeyhole, LogOut, Mail,
+  CreditCard, FileText, HandHeart, Heart, LayoutDashboard, LockKeyhole, LogOut, Mail,
   RefreshCw, ShieldCheck, UsersRound, Wallet, X,
 } from 'lucide-react';
 import EvfcLogo from './EvfcLogo';
 import { WebsiteStudioPanel } from './WebsiteStudio';
 
 type AdminRole = 'SUPER_ADMIN' | 'ADMINISTRATOR' | 'FINANCE_OFFICER' | 'CAMPAIGN_MANAGER' | 'CONTENT_EDITOR' | 'VOLUNTEER_COORDINATOR' | 'AUDITOR';
-type CmsArea = 'PAGES' | 'MEDIA' | 'POSTS' | 'BRAND' | 'NAVIGATION' | 'SETTINGS' | 'CAMPAIGNS' | 'PARTNERS' | 'LEADERSHIP';
+type CmsArea = 'PAGES' | 'MEDIA' | 'POSTS' | 'BRAND' | 'NAVIGATION' | 'SETTINGS' | 'CAMPAIGNS' | 'PARTNERS' | 'LEADERSHIP' | 'IMPACT' | 'EVENTS' | 'GALLERY';
 type CmsGrant = { area: CmsArea; canEdit: boolean; canPublish: boolean };
 type AdminUser = { id: string; email: string; fullName: string; role: AdminRole; mustChangePassword: boolean; cmsPermissions?: CmsGrant[] };
 type AuthStatus = { staffLoginEnabled: boolean; donorLoginEnabled: boolean; reason?: string | null };
 type Capability = { canViewDonations: boolean; canManageCampaigns: boolean; canManageContent: boolean; canManageVolunteers: boolean; canManageTeam: boolean; canReadAudit: boolean };
 type Overview = { user: AdminUser; capabilities: Capability; counts: { donors: number | null; campaigns: number | null; activeCampaigns: number | null; volunteers: number | null; pendingVolunteers: number | null }; donationsByCurrency: { currency: string; status: string; amountMinor: string; count: number }[] | null };
-type Donation = { id: string; reference: string; status: string; frequency: string; currency: string; amountMinor: string; designation: string; anonymous: boolean; createdAt: string; confirmedAt: string | null; refundedAt: string | null; donor: { fullName: string | null; email: string } | null };
+type Donation = { id: string; reference: string; status: string; provider?: string; frequency: string; currency: string; amountMinor: string; designation: string; anonymous: boolean; receiptNumber?: string | null; failureCode?: string | null; createdAt: string; confirmedAt: string | null; refundedAt: string | null; donor: { fullName: string | null; email: string } | null };
+type GatewayInfo = { id: string; label: string; blurb: string; state: string; mode: string | null; configured: boolean; enabled: boolean; currencies: string[]; recurring: boolean; checkoutHosts: string[]; webhookPath: string; counts: { succeeded: number; pending: number; failed: number; refunded: number } };
+type WebhookEventRow = { provider: string; eventType: string; eventId: string; processedAt: string };
 type Campaign = { id: string; slug: string; title: string; summary: string; description: string; status: string; targetAmountMinor: string | null; targetCurrency: string | null; startsAt: string | null; endsAt: string | null; donationCount: number; updateCount: number; updatedAt: string };
 type Volunteer = { id: string; fullName: string; email: string; phone: string | null; location: string | null; interestArea: string; availability: string | null; status: string; createdAt: string };
 type Story = { id: string; slug: string; title: string; excerpt: string; body: string; imageUrl: string | null; imageAlt: string | null; status: string; factsVerifiedAt: string | null; consentVerifiedAt: string | null; publishedAt: string | null; updatedAt: string };
@@ -23,7 +25,9 @@ type AuditEvent = { id: string; action: string; entityType: string; entityId: st
 type Donor = { id: string; email: string; fullName: string | null; emailConsent: boolean };
 type DonorDonation = { id: string; reference: string; status: string; frequency: string; currency: string; amountMinor: string; designation: string; anonymous: boolean; createdAt: string; confirmedAt: string | null; refundedAt: string | null };
 type DonorSummary = { donationCount: number; confirmedCount: number; totalsByCurrency: { currency: string; status: string; amountMinor: string }[] };
-type AdminView = 'Overview' | 'Campaigns' | 'Donations' | 'Volunteers' | 'Website Studio' | 'Staff & roles' | 'Audit log';
+type AdminView = 'Overview' | 'Campaigns' | 'Donations' | 'Payment gateways' | 'Newsletter' | 'Volunteers' | 'Website Studio' | 'Staff & roles' | 'Audit log';
+type NewsletterSubscriberRow = { id: string; email: string; status: string; source: string; consentAt: string; consentText: string | null; confirmedAt: string | null; unsubscribedAt: string | null; createdAt: string };
+type NewsletterCampaignRow = { id: string; subject: string; body: string; status: string; recipientCount: number; sentCount: number; failedCount: number; createdByName: string | null; createdAt: string; sentAt: string | null };
 type DonorView = 'Overview' | 'Giving history';
 type ApiErrorShape = { error?: string; message?: string };
 
@@ -225,6 +229,8 @@ function AdminWorkspace({ user, onLogout, onUserChange }: { user: AdminUser; onL
       { label: 'Campaigns', icon: Heart, show: ['SUPER_ADMIN', 'ADMINISTRATOR', 'CAMPAIGN_MANAGER'].includes(user.role) || user.cmsPermissions?.some((grant) => grant.area === 'CAMPAIGNS' && (grant.canEdit || grant.canPublish)) === true },
       { label: 'Website Studio', icon: FileText, show: user.role === 'SUPER_ADMIN' || user.cmsPermissions?.some((grant) => grant.area !== 'CAMPAIGNS' && (grant.canEdit || grant.canPublish)) === true },
       { label: 'Donations', icon: Wallet, show: ['SUPER_ADMIN', 'FINANCE_OFFICER', 'AUDITOR'].includes(user.role) },
+      { label: 'Payment gateways', icon: CreditCard, show: ['SUPER_ADMIN', 'FINANCE_OFFICER', 'AUDITOR'].includes(user.role) },
+      { label: 'Newsletter', icon: Mail, show: ['SUPER_ADMIN', 'ADMINISTRATOR', 'CONTENT_EDITOR'].includes(user.role) },
       { label: 'Volunteers', icon: HandHeart, show: ['SUPER_ADMIN', 'ADMINISTRATOR', 'VOLUNTEER_COORDINATOR'].includes(user.role) },
       { label: 'Staff & roles', icon: UsersRound, show: user.role === 'SUPER_ADMIN' },
       { label: 'Audit log', icon: ShieldCheck, show: ['SUPER_ADMIN', 'AUDITOR'].includes(user.role) },
@@ -243,6 +249,18 @@ function AdminWorkspace({ user, onLogout, onUserChange }: { user: AdminUser; onL
         result = { overview: payload };
       } else if (active === 'Donations') {
         result = await apiRequest<{ donations: Donation[] }>('/api/admin/donations?limit=100');
+      } else if (active === 'Payment gateways') {
+        const [gatewaysPayload, eventsPayload] = await Promise.all([
+          apiRequest<{ gateways: GatewayInfo[]; recentEvents: WebhookEventRow[] }>('/api/admin/payments/gateways'),
+          apiRequest<{ events: WebhookEventRow[] }>('/api/admin/payments/events'),
+        ]);
+        result = { gateways: gatewaysPayload.gateways, gatewayEvents: gatewaysPayload.recentEvents, events: eventsPayload.events };
+      } else if (active === 'Newsletter') {
+        const [subscribersPayload, campaignsPayload] = await Promise.all([
+          apiRequest<{ subscribers: NewsletterSubscriberRow[]; counts: Record<string, number> }>('/api/admin/newsletter/subscribers?limit=200'),
+          apiRequest<{ campaigns: NewsletterCampaignRow[] }>('/api/admin/newsletter/campaigns'),
+        ]);
+        result = { newsletterSubscribers: subscribersPayload.subscribers, newsletterCounts: subscribersPayload.counts, newsletterCampaigns: campaignsPayload.campaigns };
       } else if (active === 'Campaigns') {
         result = await apiRequest<{ campaigns: Campaign[] }>('/api/admin/campaigns');
       } else if (active === 'Volunteers') {
@@ -266,9 +284,12 @@ function AdminWorkspace({ user, onLogout, onUserChange }: { user: AdminUser; onL
           apiRequest<{ categories: unknown[] }>('/api/admin/content/studio/leadership/categories'),
           apiRequest<{ showcase: unknown }>('/api/admin/content/studio/leadership/showcase'),
         ]).then(([members, categories, showcase]) => { studio.teamMembers = members.members; studio.teamCategories = categories.categories; studio.leadershipShowcase = showcase.showcase; }));
+        if (canViewStudioArea(user, 'IMPACT')) tasks.push(apiRequest<{ metrics: unknown[]; reports: unknown[] }>('/api/admin/content/studio/impact').then((payload) => { studio.impactMetrics = payload.metrics; studio.impactReports = payload.reports; }));
+        if (canViewStudioArea(user, 'EVENTS')) tasks.push(apiRequest<{ events: unknown[] }>('/api/admin/content/studio/events').then((payload) => { studio.events = payload.events; }));
+        if (canViewStudioArea(user, 'GALLERY')) tasks.push(apiRequest<{ images: unknown[] }>('/api/admin/content/studio/gallery').then((payload) => { studio.galleryImages = payload.images; }));
         if (canViewStudioArea(user, 'BRAND')) tasks.push(apiRequest<{ brand: unknown }>('/api/admin/content/studio/brand').then((payload) => { studio.brand = payload.brand; }));
         if (canViewStudioArea(user, 'NAVIGATION')) tasks.push(apiRequest<{ navigation: unknown }>('/api/admin/content/studio/navigation').then((payload) => { studio.navigation = payload.navigation; }));
-        if (canViewStudioArea(user, 'SETTINGS')) tasks.push(apiRequest<{ settings: unknown }>('/api/admin/content/studio/settings').then((payload) => { studio.studioSettings = payload.settings; }));
+        if (canViewStudioArea(user, 'SETTINGS')) tasks.push(apiRequest<{ settings: unknown; announcementBar?: unknown }>('/api/admin/content/studio/settings').then((payload) => { studio.studioSettings = payload.settings; studio.announcementBar = payload.announcementBar; }));
         if (user.role === 'SUPER_ADMIN') tasks.push(apiRequest<{ users: unknown[] }>('/api/admin/content/studio/permissions').then((payload) => { studio.cmsUsers = payload.users; }));
         await Promise.all(tasks);
         result = studio;
@@ -312,13 +333,15 @@ function AdminWorkspace({ user, onLogout, onUserChange }: { user: AdminUser; onL
 
   const titles: Record<AdminView, string> = {
     Overview: `Good day, ${user.fullName.split(/\s+/)[0] || 'team'}`,
-    Campaigns: 'Campaign management', Donations: 'Verified giving records', Volunteers: 'Volunteer applications',
+    Campaigns: 'Campaign management', Donations: 'Verified giving records', 'Payment gateways': 'Payment gateway management', Newsletter: 'Newsletter subscribers & campaigns', Volunteers: 'Volunteer applications',
     'Website Studio': 'Website Studio', 'Staff & roles': 'Staff, roles & settings', 'Audit log': 'Security & activity log',
   };
   const descriptions: Record<AdminView, string> = {
     Overview: 'A live view of the records your staff role is allowed to access.',
     Campaigns: 'Create and update campaign records. Public publication requires Super Admin approval.',
     Donations: 'Payment records are shown from the server-side ledger; no payment or refund actions are simulated.',
+    'Payment gateways': 'Enable providers, review checkout status and monitor signed webhook activity. Secrets remain server-side.',
+    Newsletter: 'Manage consented subscribers, export records and send campaigns. Unsubscribed or unconfirmed addresses are never included.',
     Volunteers: 'Review volunteer enquiries and update their workflow status.',
     'Website Studio': 'Create pages, manage partners, media and news, and maintain EVFC’s approved brand, navigation and website settings.',
     'Staff & roles': 'Manage individual staff access and selected public website settings.',
@@ -371,6 +394,8 @@ function AdminActivePanel({ active, user, data, overview, mutate, setFlash, refr
 }) {
   if (active === 'Overview') return <OverviewPanel overview={overview} />;
   if (active === 'Donations') return <DonationsPanel donations={(data.donations as Donation[] | undefined) || []} role={user.role} />;
+  if (active === 'Payment gateways') return <GatewaysPanel gateways={(data.gateways as GatewayInfo[] | undefined) || []} events={(data.events as WebhookEventRow[] | undefined) || []} user={user} mutate={mutate} setFlash={setFlash} refresh={refresh} />;
+  if (active === 'Newsletter') return <NewsletterPanel subscribers={(data.newsletterSubscribers as NewsletterSubscriberRow[] | undefined) || []} counts={(data.newsletterCounts as Record<string, number> | undefined) || {}} campaigns={(data.newsletterCampaigns as NewsletterCampaignRow[] | undefined) || []} user={user} mutate={mutate} setFlash={setFlash} refresh={refresh} />;
   if (active === 'Campaigns') return <CampaignsPanel campaigns={(data.campaigns as Campaign[] | undefined) || []} user={user} mutate={mutate} />;
   if (active === 'Volunteers') return <VolunteersPanel applications={(data.applications as Volunteer[] | undefined) || []} mutate={mutate} />;
   if (active === 'Website Studio') return <WebsiteStudioPanel user={user} data={data} mutate={mutate} refresh={refresh} setFlash={setFlash} />;
@@ -396,8 +421,238 @@ function OverviewPanel({ overview }: { overview: Overview | null }) {
   </>;
 }
 
+function NewsletterPanel({ subscribers, counts, campaigns, user, mutate, setFlash, refresh }: {
+  subscribers: NewsletterSubscriberRow[];
+  counts: Record<string, number>;
+  campaigns: NewsletterCampaignRow[];
+  user: AdminUser;
+  mutate: (path: string, body: unknown, method?: string) => Promise<boolean>;
+  setFlash: (message: string) => void;
+  refresh: () => void;
+}) {
+  const [view, setView] = useState<'subscribers' | 'campaigns'>('subscribers');
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [busy, setBusy] = useState('');
+  const [showComposer, setShowComposer] = useState(false);
+  const [subject, setSubject] = useState('');
+  const [body, setBody] = useState('');
+  const canExport = ['SUPER_ADMIN', 'ADMINISTRATOR'].includes(user.role);
+
+  const filtered = subscribers.filter((subscriber) => {
+    if (statusFilter !== 'ALL' && subscriber.status !== statusFilter) return false;
+    if (search && !subscriber.email.toLowerCase().includes(search.toLowerCase())) return false;
+    return true;
+  });
+
+  const exportCsv = async () => {
+    setBusy('export');
+    try {
+      const response = await fetch('/api/admin/newsletter/subscribers/export', { cache: 'no-store' });
+      if (!response.ok) throw new Error('export failed');
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `evfc-newsletter-subscribers-${new Date().toISOString().slice(0, 10)}.csv`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      setFlash('Subscriber export downloaded. The export was recorded in the audit log.');
+    } catch {
+      setFlash('The subscriber export could not be downloaded.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const removeSubscriber = async (subscriber: NewsletterSubscriberRow) => {
+    if (!window.confirm(`Delete ${subscriber.email} and their consent record? This cannot be undone.`)) return;
+    setBusy(subscriber.id);
+    const ok = await mutate(`/api/admin/newsletter/subscribers/${subscriber.id}`, undefined, 'DELETE');
+    setBusy('');
+    setFlash(ok ? 'Subscriber record deleted.' : 'The subscriber record could not be deleted.');
+    if (ok) refresh();
+  };
+
+  const createCampaign = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setBusy('create');
+    const ok = await mutate('/api/admin/newsletter/campaigns', { subject, body });
+    setBusy('');
+    if (ok) { setSubject(''); setBody(''); setShowComposer(false); setFlash('Campaign saved as a draft.'); refresh(); }
+    else setFlash('The campaign could not be saved. Subject and body must meet the required lengths.');
+  };
+
+  const sendCampaign = async (campaign: NewsletterCampaignRow) => {
+    if (!window.confirm(`Send “${campaign.subject}” to ${counts.SUBSCRIBED ?? 0} subscribed reader(s)? Unsubscribed and unconfirmed addresses are excluded.`)) return;
+    setBusy(campaign.id);
+    const ok = await mutate(`/api/admin/newsletter/campaigns/${campaign.id}/send`, {});
+    setBusy('');
+    setFlash(ok ? 'Campaign send finished. Review the delivered counts below.' : 'The campaign could not be sent. Check the email provider configuration.');
+    if (ok) refresh();
+  };
+
+  const removeCampaign = async (campaign: NewsletterCampaignRow) => {
+    if (!window.confirm(`Delete the campaign “${campaign.subject}”?`)) return;
+    setBusy(campaign.id);
+    const ok = await mutate(`/api/admin/newsletter/campaigns/${campaign.id}`, undefined, 'DELETE');
+    setBusy('');
+    setFlash(ok ? 'Campaign deleted.' : 'The campaign could not be deleted.');
+    if (ok) refresh();
+  };
+
+  const statusChip = (status: string) => <span className={`dashboard-status-badge status-${status.toLowerCase()}`}>{displayStatus(status)}</span>;
+
+  return <div className="dashboard-stack">
+    <section className="dashboard-panel">
+      <div className="dashboard-panel-heading-row">
+        <PanelHeading title="Newsletter" subtitle="Subscribers are stored with consent evidence. Only confirmed, unsubscribed-free addresses can ever receive campaigns." />
+        <div className="newsletter-admin-tabs" role="tablist" aria-label="Newsletter views">
+          <button type="button" role="tab" aria-selected={view === 'subscribers'} className={view === 'subscribers' ? 'active' : ''} onClick={() => setView('subscribers')}>Subscribers</button>
+          <button type="button" role="tab" aria-selected={view === 'campaigns'} className={view === 'campaigns' ? 'active' : ''} onClick={() => setView('campaigns')}>Campaigns</button>
+        </div>
+      </div>
+      <div className="newsletter-count-chips">
+        <span><strong>{counts.SUBSCRIBED ?? 0}</strong> subscribed</span>
+        <span><strong>{counts.PENDING ?? 0}</strong> pending confirmation</span>
+        <span><strong>{counts.UNSUBSCRIBED ?? 0}</strong> unsubscribed</span>
+      </div>
+      {view === 'subscribers' ? (
+        <>
+          <div className="newsletter-admin-toolbar">
+            <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search subscribers by email…" aria-label="Search subscribers" />
+            <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Filter by status">
+              <option value="ALL">All statuses</option>
+              <option value="SUBSCRIBED">Subscribed</option>
+              <option value="PENDING">Pending</option>
+              <option value="UNSUBSCRIBED">Unsubscribed</option>
+            </select>
+            {canExport && <button className="dashboard-button dashboard-button-secondary" type="button" disabled={busy === 'export'} onClick={() => void exportCsv()}>{busy === 'export' ? 'Exporting…' : 'Export CSV'}</button>}
+          </div>
+          <div className="dashboard-table-wrap">
+            <table className="dashboard-table">
+              <thead><tr><th>Email</th><th>Status</th><th>Source</th><th>Consent given</th><th>Subscribed</th><th>Unsubscribed</th><th></th></tr></thead>
+              <tbody>{filtered.length ? filtered.map((subscriber) => <tr key={subscriber.id}>
+                <td><strong>{subscriber.email}</strong>{subscriber.consentText && <small className="dashboard-cell-sub" title={subscriber.consentText}>Consent: {subscriber.consentText.slice(0, 46)}…</small>}</td>
+                <td>{statusChip(subscriber.status)}</td>
+                <td>{displayStatus(subscriber.source)}</td>
+                <td>{formatDate(subscriber.consentAt)}</td>
+                <td>{formatDate(subscriber.createdAt)}</td>
+                <td>{subscriber.unsubscribedAt ? formatDate(subscriber.unsubscribedAt) : '—'}</td>
+                <td><button className="dashboard-text-control" type="button" disabled={busy === subscriber.id} onClick={() => void removeSubscriber(subscriber)}>Delete</button></td>
+              </tr>) : <tr><td colSpan={7} className="dashboard-table-empty">No subscribers match this view.</td></tr>}</tbody>
+            </table>
+          </div>
+          <p className="dashboard-footnote">Exports include consent evidence and are recorded in the audit log. Deleting a record removes it in line with the privacy policy.</p>
+        </>
+      ) : (
+        <>
+          <div className="dashboard-panel-heading-row">
+            <p className="dashboard-footnote" style={{ margin: 0 }}>Campaigns send only to confirmed Subscribed addresses and always include an unsubscribe link.</p>
+            <button className="dashboard-button dashboard-button-primary" type="button" onClick={() => setShowComposer((value) => !value)}>{showComposer ? 'Close composer' : 'New campaign'}</button>
+          </div>
+          {showComposer && <form className="dashboard-form dashboard-record-form" onSubmit={createCampaign}>
+            <div className="dashboard-form-grid">
+              <label className="dashboard-form-wide">Subject<input value={subject} onChange={(event) => setSubject(event.target.value)} required minLength={3} maxLength={200} placeholder="Updates with purpose — December note" /></label>
+              <label className="dashboard-form-wide">Body<textarea value={body} onChange={(event) => setBody(event.target.value)} required minLength={10} maxLength={20000} rows={6} placeholder="Write the newsletter body. Paragraph breaks are preserved." /></label>
+            </div>
+            <button className="dashboard-button dashboard-button-primary" type="submit" disabled={busy === 'create'}>{busy === 'create' ? 'Saving…' : 'Save draft'} <ArrowRight size={15} /></button>
+          </form>}
+          <div className="dashboard-table-wrap">
+            <table className="dashboard-table">
+              <thead><tr><th>Subject</th><th>Status</th><th>Created</th><th>Delivered</th><th>Failed</th><th>Sent</th><th></th></tr></thead>
+              <tbody>{campaigns.length ? campaigns.map((campaign) => <tr key={campaign.id}>
+                <td><strong>{campaign.subject}</strong><small className="dashboard-cell-sub">by {campaign.createdByName || 'staff'}</small></td>
+                <td>{statusChip(campaign.status)}</td>
+                <td>{formatDate(campaign.createdAt)}</td>
+                <td>{campaign.sentCount}/{campaign.recipientCount || '—'}</td>
+                <td>{campaign.failedCount || '—'}</td>
+                <td>{campaign.sentAt ? formatDate(campaign.sentAt) : '—'}</td>
+                <td className="newsletter-campaign-actions">
+                  {campaign.status === 'DRAFT' && <button className="dashboard-text-control" type="button" disabled={busy === campaign.id} onClick={() => void sendCampaign(campaign)}>{busy === campaign.id ? 'Sending…' : 'Send'}</button>}
+                  <button className="dashboard-text-control" type="button" disabled={busy === campaign.id} onClick={() => void removeCampaign(campaign)}>Delete</button>
+                </td>
+              </tr>) : <tr><td colSpan={7} className="dashboard-table-empty">No campaigns have been created.</td></tr>}</tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </section>
+  </div>;
+}
+
+function GatewaysPanel({ gateways, events, user, mutate, setFlash, refresh }: {
+  gateways: GatewayInfo[];
+  events: WebhookEventRow[];
+  user: AdminUser;
+  mutate: (path: string, body: unknown, method?: string) => Promise<boolean>;
+  setFlash: (message: string) => void;
+  refresh: () => void;
+}) {
+  const [busy, setBusy] = useState('');
+  const isSuperAdmin = user.role === 'SUPER_ADMIN';
+  const toggleGateway = async (gateway: GatewayInfo) => {
+    setBusy(gateway.id);
+    const ok = await mutate(`/api/admin/payments/gateways/${gateway.id}`, { isEnabled: !gateway.enabled }, 'PATCH');
+    setBusy('');
+    if (ok) {
+      setFlash(`${gateway.label} ${gateway.enabled ? 'disabled' : 'enabled'} for checkout.`);
+      refresh();
+    } else {
+      setFlash(`The ${gateway.label} setting could not be changed.`);
+    }
+  };
+  const stateLabels: Record<string, string> = { NOT_CONFIGURED: 'NOT CONFIGURED', DISABLED: 'DISABLED', SANDBOX: 'SANDBOX', LIVE: 'LIVE', ERROR: 'ERROR' };
+  return <div className="dashboard-stack">
+    <section className="dashboard-panel">
+      <PanelHeading title="Payment gateways" subtitle="Enable or disable donation providers, review currencies, mode and webhook health. Secrets stay in the server environment and are never displayed here." />
+      <div className="gateway-grid">
+        {gateways.map((gateway) => (
+          <article className="gateway-card" key={gateway.id}>
+            <div className="gateway-card-head">
+              <span className={`provider-logo provider-logo-${gateway.id.toLowerCase()}`}>{gateway.label}</span>
+              <span className={`gateway-state gateway-state-${gateway.state.toLowerCase()}`}>{stateLabels[gateway.state] ?? gateway.state}</span>
+            </div>
+            <p className="gateway-blurb">{gateway.blurb}</p>
+            <dl className="gateway-facts">
+              <div><dt>Mode</dt><dd>{gateway.mode ? gateway.mode === 'live' ? 'Live' : 'Test / sandbox' : '—'}</dd></div>
+              <div><dt>Currencies</dt><dd>{gateway.currencies.join(', ') || '—'}</dd></div>
+              <div><dt>Recurring</dt><dd>{gateway.recurring ? 'Supported' : 'One-time only'}</dd></div>
+              <div><dt>Secrets</dt><dd>{gateway.configured ? 'Configured server-side' : 'Not configured'}</dd></div>
+              <div className="gateway-fact-wide"><dt>Webhook</dt><dd><code>{gateway.webhookPath}</code></dd></div>
+            </dl>
+            <div className="gateway-counts">
+              <span className="gateway-count-succeeded"><strong>{gateway.counts.succeeded}</strong> succeeded</span>
+              <span><strong>{gateway.counts.pending}</strong> pending</span>
+              <span><strong>{gateway.counts.failed}</strong> failed</span>
+              <span><strong>{gateway.counts.refunded}</strong> refunded</span>
+            </div>
+            <div className="gateway-actions">
+              {isSuperAdmin
+                ? <button className={`dashboard-button ${gateway.enabled ? 'dashboard-button-secondary' : 'dashboard-button-primary'}`} type="button" disabled={busy === gateway.id || !gateway.configured} onClick={() => void toggleGateway(gateway)}>{busy === gateway.id ? 'Saving…' : gateway.enabled ? 'Disable gateway' : 'Enable gateway'}</button>
+                : <span className="gateway-role-note">A Super Admin can change gateway status.</span>}
+              {!gateway.configured && <span className="gateway-hint">Add this provider’s keys to the server environment first.</span>}
+            </div>
+          </article>
+        ))}
+        {!gateways.length && <p className="dashboard-table-empty">Gateway settings are unavailable.</p>}
+      </div>
+      <p className="gateway-policy-note">Provider secrets are write-only environment values. PayPal and Stripe stay disabled until EVFC accounts are approved, and no gateway may be switched to live mode before sandbox end-to-end testing passes.</p>
+    </section>
+    <section className="dashboard-panel">
+      <PanelHeading title="Integration logs" subtitle="Signed webhook events received from the gateways, newest first." />
+      <div className="dashboard-table-wrap">
+        <table className="dashboard-table">
+          <thead><tr><th>Received</th><th>Provider</th><th>Event</th><th>Event ID</th></tr></thead>
+          <tbody>{events.length ? events.map((event) => <tr key={`${event.provider}-${event.eventId}`}><td>{formatDate(event.processedAt)}</td><td>{displayStatus(event.provider)}</td><td>{event.eventType}</td><td><code>{event.eventId}</code></td></tr>) : <tr><td colSpan={4} className="dashboard-table-empty">No webhook events have been received.</td></tr>}</tbody>
+        </table>
+      </div>
+    </section>
+  </div>;
+}
+
 function DonationsPanel({ donations, role }: { donations: Donation[]; role: AdminRole }) {
-  return <section className="dashboard-panel"><PanelHeading title="Donation ledger" subtitle="Amounts are stored as minor currency units. Refund or payment changes must be performed through the configured provider and verified ledger." /><div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Reference</th><th>Date</th><th>Donor</th><th>Designation</th><th>Amount</th><th>Status</th></tr></thead><tbody>{donations.length ? donations.map((donation) => <tr key={donation.id}><td><code>{donation.reference}</code></td><td>{formatDate(donation.createdAt)}</td><td>{donation.anonymous || role === 'AUDITOR' ? 'Private' : donation.donor?.fullName || donation.donor?.email || '—'}</td><td>{displayStatus(donation.designation)}</td><td>{formatMinor(donation.amountMinor, donation.currency)}</td><td><StatusBadge status={donation.status} /></td></tr>) : <tr><td colSpan={6} className="dashboard-table-empty">No donation records are available.</td></tr>}</tbody></table></div><p className="dashboard-footnote">No card details are stored or shown. Payment success is determined by server-side provider verification.</p></section>;
+  return <section className="dashboard-panel"><PanelHeading title="Donation ledger" subtitle="Amounts are stored as minor currency units. Only provider-verified Successful gifts count toward campaign totals. Refunds are performed in the provider dashboard and synced through webhooks." /><div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Reference</th><th>Date</th><th>Donor</th><th>Method</th><th>Designation</th><th>Amount</th><th>Status</th></tr></thead><tbody>{donations.length ? donations.map((donation) => <tr key={donation.id}><td><code>{donation.reference}</code>{donation.receiptNumber && <small className="dashboard-cell-sub">Receipt {donation.receiptNumber}</small>}</td><td>{formatDate(donation.createdAt)}</td><td>{donation.anonymous || role === 'AUDITOR' ? 'Private' : donation.donor?.fullName || donation.donor?.email || '—'}</td><td>{donation.provider ? displayStatus(donation.provider) : '—'}</td><td>{displayStatus(donation.designation)}</td><td>{formatMinor(donation.amountMinor, donation.currency)}</td><td><StatusBadge status={donation.status} /></td></tr>) : <tr><td colSpan={7} className="dashboard-table-empty">No donation records are available.</td></tr>}</tbody></table></div><p className="dashboard-footnote">No card details are stored or shown. Payment success is determined by server-side provider verification.</p></section>;
 }
 
 function CampaignsPanel({ campaigns, user, mutate }: { campaigns: Campaign[]; user: AdminUser; mutate: (path: string, body: unknown, method?: string) => Promise<boolean> }) {
