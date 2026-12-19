@@ -12,6 +12,7 @@ import { isSafePartnerLogoUrl, isSafePartnerWebsiteUrl, partnerContentSchema, pa
 import { isSafeLinkedInUrl, isSafeSocialLink, isSafeTeamPortraitUrl, leadershipShowcaseContentSchema, leadershipShowcasePublicContent, publicTeamMembers, publicTeamMemberReferencesMedia, samePublishedLeadershipShowcase, samePublishedTeamMember, teamMemberContentSchema, teamMemberPublicContent, type LeadershipShowcaseContent, type LeadershipShowcaseFields, type TeamMemberContent } from './team-rules.js';
 import { impactMetricInputSchema, impactReportInputSchema, isSafeReportFileUrl, publicImpactMetrics, publicImpactReports, todayIsoDate } from './impact-rules.js';
 import { eventInputSchema, eventTimesConflict, isSafeEventImageUrl, isSafeEventUrl, publicEvents } from './event-rules.js';
+import { galleryImageInputSchema, isSafeGalleryImageUrl, publicGalleryImages } from './gallery-rules.js';
 
 export const adminStudioRouter = express.Router();
 export const publicStudioRouter = express.Router();
@@ -924,6 +925,102 @@ adminStudioRouter.delete('/events/:id', requireTrustedMutation, requireCmsAccess
     });
     response.status(204).end();
   } catch { response.status(503).json({ error: 'EVENT_DELETE_FAILED' }); }
+});
+
+const galleryImageCreateSchema = galleryImageInputSchema;
+const galleryImageUpdateSchema = galleryImageInputSchema.partial().extend({ status: z.nativeEnum(ContentStatus).optional() }).strict().refine((value) => Object.keys(value).length > 0, 'Provide at least one gallery change.');
+const galleryDateOrNull = (value: string | null | undefined) => (value ? new Date(value) : null);
+
+adminStudioRouter.get('/gallery', requireCmsAccess(CmsArea.GALLERY), async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const images = await database.galleryImage.findMany({ orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] });
+    response.json({ images });
+  } catch { response.status(503).json({ error: 'GALLERY_DATA_UNAVAILABLE' }); }
+});
+
+adminStudioRouter.post('/gallery', requireTrustedMutation, requireCmsAccess(CmsArea.GALLERY), async (request, response) => {
+  const parsed = galleryImageCreateSchema.safeParse(request.body);
+  if (!parsed.success) { response.status(400).json({ error: 'INVALID_GALLERY_IMAGE' }); return; }
+  if (!isSafeGalleryImageUrl(parsed.data.imageUrl)) { response.status(400).json({ error: 'GALLERY_IMAGE_URL_NOT_ALLOWED' }); return; }
+  const actor = currentAdmin(response)!;
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const image = await database.$transaction(async (transaction) => {
+      const created = await transaction.galleryImage.create({
+        data: {
+          imageUrl: parsed.data.imageUrl,
+          altText: parsed.data.altText,
+          caption: parsed.data.caption ?? null,
+          sortOrder: parsed.data.sortOrder ?? 0,
+          consentVerifiedAt: galleryDateOrNull(parsed.data.consentVerifiedAt),
+          status: ContentStatus.DRAFT,
+        },
+      });
+      await saveRevision(transaction, 'GALLERY_IMAGE', created.id, { imageUrl: created.imageUrl, altText: created.altText, caption: created.caption, sortOrder: created.sortOrder, status: created.status }, actor.id);
+      await recordAudit(transaction, actor.id, 'website.gallery_image.created', 'GalleryImage', created.id, { altText: created.altText });
+      return created;
+    });
+    response.status(201).json({ image });
+  } catch { response.status(503).json({ error: 'GALLERY_IMAGE_CREATE_FAILED' }); }
+});
+
+adminStudioRouter.patch('/gallery/:id', requireTrustedMutation, requireCmsAccess(CmsArea.GALLERY), async (request, response) => {
+  const id = routeId(request.params.id);
+  const parsed = galleryImageUpdateSchema.safeParse(request.body);
+  if (!validId(id) || !parsed.success) { response.status(400).json({ error: 'INVALID_GALLERY_IMAGE_UPDATE' }); return; }
+  if (parsed.data.imageUrl !== undefined && !isSafeGalleryImageUrl(parsed.data.imageUrl)) { response.status(400).json({ error: 'GALLERY_IMAGE_URL_NOT_ALLOWED' }); return; }
+  const actor = currentAdmin(response)!;
+  if (parsed.data.status !== undefined && !canAccessCms(actor, CmsArea.GALLERY, 'publish')) { response.status(403).json({ error: 'INSUFFICIENT_CMS_PERMISSION', area: CmsArea.GALLERY, access: 'publish' }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const image = await database.$transaction(async (transaction) => {
+      const existing = await transaction.galleryImage.findUnique({ where: { id } });
+      if (!existing) return null;
+      const nextImageUrl = parsed.data.imageUrl ?? existing.imageUrl;
+      const nextAltText = parsed.data.altText ?? existing.altText;
+      const nextCaption = parsed.data.caption === undefined ? existing.caption : parsed.data.caption;
+      const nextSortOrder = parsed.data.sortOrder ?? existing.sortOrder;
+      const nextConsent = parsed.data.consentVerifiedAt === undefined ? existing.consentVerifiedAt : galleryDateOrNull(parsed.data.consentVerifiedAt);
+      const status = parsed.data.status ?? existing.status;
+      if (status === ContentStatus.PUBLISHED && !nextConsent) throw new CmsValidationError('GALLERY_CONSENT_REQUIRED');
+      const publishedAt = status === ContentStatus.PUBLISHED ? existing.publishedAt ?? new Date() : null;
+      const updated = await transaction.galleryImage.update({
+        where: { id },
+        data: { imageUrl: nextImageUrl, altText: nextAltText, caption: nextCaption, sortOrder: nextSortOrder, consentVerifiedAt: nextConsent, status, publishedAt },
+      });
+      if (status === ContentStatus.PUBLISHED) await publishMediaReferences(transaction, nextImageUrl);
+      await saveRevision(transaction, 'GALLERY_IMAGE', id, { imageUrl: updated.imageUrl, altText: updated.altText, caption: updated.caption, sortOrder: updated.sortOrder, status: updated.status }, actor.id);
+      await recordAudit(transaction, actor.id, parsed.data.status === ContentStatus.PUBLISHED ? 'website.gallery_image.published' : parsed.data.status === ContentStatus.DRAFT ? 'website.gallery_image.unpublished' : 'website.gallery_image.updated', 'GalleryImage', id, { altText: updated.altText, status: updated.status });
+      return updated;
+    });
+    if (!image) { response.status(404).json({ error: 'GALLERY_IMAGE_NOT_FOUND' }); return; }
+    response.json({ image });
+  } catch (error) {
+    if (error instanceof CmsValidationError) { response.status(400).json({ error: error.message }); return; }
+    response.status(503).json({ error: 'GALLERY_IMAGE_UPDATE_FAILED' });
+  }
+});
+
+adminStudioRouter.delete('/gallery/:id', requireTrustedMutation, requireCmsAccess(CmsArea.GALLERY), async (request, response) => {
+  const id = routeId(request.params.id);
+  if (!validId(id)) { response.status(400).json({ error: 'INVALID_GALLERY_IMAGE' }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  const actor = currentAdmin(response)!;
+  try {
+    const image = await database.galleryImage.findUnique({ where: { id }, select: { altText: true, status: true } });
+    if (!image) { response.status(404).json({ error: 'GALLERY_IMAGE_NOT_FOUND' }); return; }
+    if (image.status === ContentStatus.PUBLISHED && !canAccessCms(actor, CmsArea.GALLERY, 'publish')) { response.status(403).json({ error: 'INSUFFICIENT_CMS_PERMISSION', area: CmsArea.GALLERY, access: 'publish' }); return; }
+    await database.$transaction(async (transaction) => {
+      await transaction.galleryImage.delete({ where: { id } });
+      await recordAudit(transaction, actor.id, 'website.gallery_image.deleted', 'GalleryImage', id, { altText: image.altText, priorStatus: image.status });
+    });
+    response.status(204).end();
+  } catch { response.status(503).json({ error: 'GALLERY_IMAGE_DELETE_FAILED' }); }
 });
 
 adminStudioRouter.get('/leadership/categories', requireCmsAccess(CmsArea.LEADERSHIP), async (_request, response) => {
@@ -1951,6 +2048,19 @@ publicStudioRouter.get('/events/:slug', async (request, response) => {
     response.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     response.json({ event: publicEvents([event])[0] ?? null });
   } catch { response.status(503).json({ error: 'PUBLIC_EVENTS_UNAVAILABLE' }); }
+});
+
+publicStudioRouter.get('/gallery', async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.json({ images: [] }); return; }
+  try {
+    const images = await database.galleryImage.findMany({
+      where: { status: ContentStatus.PUBLISHED, consentVerifiedAt: { not: null } },
+      select: { id: true, imageUrl: true, altText: true, caption: true, sortOrder: true, consentVerifiedAt: true, status: true },
+    });
+    response.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    response.json({ images: publicGalleryImages(images) });
+  } catch { response.status(503).json({ error: 'PUBLIC_GALLERY_UNAVAILABLE' }); }
 });
 
 publicStudioRouter.get('/leadership', async (_request, response) => {

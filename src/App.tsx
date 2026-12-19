@@ -43,6 +43,7 @@ type PublicPartner = { id: string; name: string; description: string | null; web
 type PublicPartnerShowcase = { eyebrow: string; headline: string; description: string; direction: 'LEFT' | 'RIGHT'; speedSeconds: number; layout: 'CAROUSEL' | 'GRID' };
 type PublicPartnerShowcaseData = { showcase: PublicPartnerShowcase | null; partners: PublicPartner[] };
 type PublicEvent = { slug: string; title: string; summary: string | null; description: string | null; location: string | null; address: string | null; startsAt: string; endsAt: string | null; registrationUrl: string | null; imageUrl: string | null; publishedAt: string | null };
+type PublicGalleryImage = { id: string; imageUrl: string; altText: string; caption: string | null; sortOrder: number };
 type PublicImpactMetric = { key: string; label: string; value: string; unit: string | null; periodStart: string | null; periodEnd: string | null; sourceReference: string; verifiedAt: string | null };
 type PublicImpactReport = { id: string; title: string; reportingYear: number; fileUrl: string; reviewedAt: string | null; publishedAt: string | null };
 type PublicImpactData = { metrics: PublicImpactMetric[]; reports: PublicImpactReport[] };
@@ -222,6 +223,7 @@ function SiteShell({ children }: { children: ReactNode }) {
   const [partnerShowcase, setPartnerShowcase] = useState<PublicPartnerShowcaseData | null>(null);
   const [impactData, setImpactData] = useState<PublicImpactData | null>(null);
   const [eventsData, setEventsData] = useState<PublicEvent[] | null>(null);
+  const [galleryData, setGalleryData] = useState<PublicGalleryImage[] | null>(null);
   const [eventDetail, setEventDetail] = useState<PublicEvent | null>(null);
   const [eventDetailLoaded, setEventDetailLoaded] = useState(false);
   const [leadershipData, setLeadershipData] = useState<PublicLeadershipData | null>(null);
@@ -241,6 +243,7 @@ function SiteShell({ children }: { children: ReactNode }) {
     setEventsData(null);
     setEventDetail(null);
     setEventDetailLoaded(false);
+    setGalleryData(null);
     setLeadershipData(null);
     setLeadershipMember(null);
     setLeadershipProfileLoaded(false);
@@ -310,13 +313,19 @@ function SiteShell({ children }: { children: ReactNode }) {
           .then((payload) => { if (active) { setEventDetail(payload?.event || null); setEventDetailLoaded(true); } })
           .catch(() => { if (active) setEventDetailLoaded(true); })
         : Promise.resolve();
+      const galleryRequest = pathname === '/gallery'
+        ? fetch('/api/content/gallery', { cache: 'no-store' })
+          .then((response) => response.ok ? response.json() as Promise<{ images: PublicGalleryImage[] }> : null)
+          .then((payload) => { if (active && payload) setGalleryData(payload.images || []); })
+          .catch(() => undefined)
+        : Promise.resolve();
       const leadershipMemberRequest = leadershipSlug
         ? fetch(`/api/content/leadership/${encodeURIComponent(leadershipSlug)}`, { cache: 'no-store' })
           .then((response) => response.ok ? response.json() as Promise<{ member: PublicTeamMember }> : null)
           .then((payload) => { if (active) { setLeadershipMember(payload?.member || null); setLeadershipProfileLoaded(true); } })
           .catch(() => { if (active) setLeadershipProfileLoaded(true); })
         : Promise.resolve();
-      await Promise.all([settingsRequest, pageRequest, storiesRequest, postsRequest, articleRequest, campaignsRequest, partnersRequest, leadershipRequest, leadershipMemberRequest, impactRequest, eventsRequest, eventDetailRequest]);
+      await Promise.all([settingsRequest, pageRequest, storiesRequest, postsRequest, articleRequest, campaignsRequest, partnersRequest, leadershipRequest, leadershipMemberRequest, impactRequest, eventsRequest, eventDetailRequest, galleryRequest]);
     };
     void load();
     return () => { active = false; };
@@ -327,7 +336,7 @@ function SiteShell({ children }: { children: ReactNode }) {
       <a className="skip-link" href="#main-content">Skip to content</a>
       <AnnouncementBar message={settings.announcement} />
       <SiteHeader navigation={settings.navigation?.main || defaultMainNavigation} />
-      {cmsPage ? pathname === '/' ? <CmsHomePage page={cmsPage} partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : <CmsPublicPage page={cmsPage} /> : cmsArticle ? <CmsPostArticle post={cmsArticle} /> : pathname === '/stories' && cmsStories.length ? <CmsStoriesPage stories={cmsStories} /> : pathname === '/campaigns' && cmsCampaigns.length ? <CmsCampaignsPage campaigns={cmsCampaigns} /> : pathname === '/news' && cmsPosts.length ? <CmsPostsPage posts={cmsPosts} /> : pathname === '/' ? <HomePage partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : pathname === '/leadership' ? <LeadershipDirectoryPage data={leadershipData} /> : pathname === '/impact' ? <ImpactPage impact={impactData} /> : pathname === '/events' ? <EventsPage events={eventsData} /> : pathname.startsWith('/events/') ? eventDetailLoaded ? eventDetail ? <EventDetailPage event={eventDetail} /> : <EventNotFound /> : <EventDetailLoading /> : pathname.startsWith('/leadership/') ? leadershipProfileLoaded ? leadershipMember ? <LeadershipProfilePage member={leadershipMember} /> : <LeadershipNotFound /> : <LeadershipProfileLoading /> : children}
+      {cmsPage ? pathname === '/' ? <CmsHomePage page={cmsPage} partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : <CmsPublicPage page={cmsPage} /> : cmsArticle ? <CmsPostArticle post={cmsArticle} /> : pathname === '/stories' && cmsStories.length ? <CmsStoriesPage stories={cmsStories} /> : pathname === '/campaigns' && cmsCampaigns.length ? <CmsCampaignsPage campaigns={cmsCampaigns} /> : pathname === '/news' && cmsPosts.length ? <CmsPostsPage posts={cmsPosts} /> : pathname === '/' ? <HomePage partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : pathname === '/leadership' ? <LeadershipDirectoryPage data={leadershipData} /> : pathname === '/impact' ? <ImpactPage impact={impactData} /> : pathname === '/events' ? <EventsPage events={eventsData} /> : pathname.startsWith('/events/') ? eventDetailLoaded ? eventDetail ? <EventDetailPage event={eventDetail} /> : <EventNotFound /> : <EventDetailLoading /> : pathname === '/gallery' ? <GalleryPage images={galleryData} /> : pathname.startsWith('/leadership/') ? leadershipProfileLoaded ? leadershipMember ? <LeadershipProfilePage member={leadershipMember} /> : <LeadershipNotFound /> : <LeadershipProfileLoading /> : children}
       <SiteFooter contactEmail={settings.contactEmail} footerGroups={settings.navigation?.footer || defaultFooterNavigation} tagline={settings.brand?.tagline} />
     </div>
   );
@@ -1441,15 +1450,25 @@ const galleryImages = [
   { url: 'https://images.unsplash.com/photo-1469571486292-0ba58a3f068b?auto=format&fit=crop&w=1000&q=85', alt: 'Illustrative image of people joining hands', label: 'Care in community' },
 ];
 
-function GalleryPage() {
+function GalleryPage({ images = null }: { images?: PublicGalleryImage[] | null }) {
+  const list = images || [];
   return (
     <main id="main-content" className="inner-page">
       <PageHero kicker="EVFC GALLERY" crumb="Gallery" title={<>A visual space for <em>careful storytelling.</em></>} description="We believe images should honour people, reflect their context and be shared only with informed consent." />
       <section className="page-section">
         <div className="page-container">
-          <div className="gallery-notice"><Sparkles size={19} /><p><strong>Illustrative photography.</strong> The images on this page are stock photographs. They do not depict EVFC programmes, participants or partner communities.</p></div>
-          <div className="gallery-grid">{galleryImages.map((image, index) => <figure className={`gallery-tile gallery-tile-${index + 1}`} key={image.url}><img src={image.url} alt={image.alt} loading="lazy" /><figcaption><span>ILLUSTRATIVE · {String(index + 1).padStart(2, '0')}</span><strong>{image.label}</strong></figcaption></figure>)}</div>
-          <StatusNote>We will publish EVFC photography with accurate captions, appropriate context and documented consent.</StatusNote>
+          {list.length ? (
+            <>
+              <div className="gallery-grid">{list.map((image, index) => <figure className="gallery-tile" key={image.id}><img src={image.imageUrl} alt={image.altText} loading="lazy" /><figcaption><span>EVFC PHOTOGRAPHY · {String(index + 1).padStart(2, '0')}</span><strong>{image.caption || image.altText}</strong></figcaption></figure>)}</div>
+              <StatusNote>These photographs are published with accurate captions, appropriate context and documented consent.</StatusNote>
+            </>
+          ) : (
+            <>
+              <div className="gallery-notice"><Sparkles size={19} /><p><strong>Illustrative photography.</strong> The images on this page are stock photographs. They do not depict EVFC programmes, participants or partner communities.</p></div>
+              <div className="gallery-grid">{galleryImages.map((image, index) => <figure className={`gallery-tile gallery-tile-${index + 1}`} key={image.url}><img src={image.url} alt={image.alt} loading="lazy" /><figcaption><span>ILLUSTRATIVE · {String(index + 1).padStart(2, '0')}</span><strong>{image.label}</strong></figcaption></figure>)}</div>
+              <StatusNote>We will publish EVFC photography with accurate captions, appropriate context and documented consent.</StatusNote>
+            </>
+          )}
         </div>
       </section>
     </main>

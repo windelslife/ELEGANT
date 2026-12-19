@@ -1,7 +1,7 @@
 import { type ChangeEvent, type FormEvent, type MouseEvent, useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Building2, Check, Copy, Eye, FileText, ImagePlus, Layers3, Link2, Plus, RotateCcw, Save, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
 
-type CmsArea = 'PAGES' | 'MEDIA' | 'POSTS' | 'BRAND' | 'NAVIGATION' | 'SETTINGS' | 'CAMPAIGNS' | 'PARTNERS' | 'LEADERSHIP' | 'IMPACT' | 'EVENTS';
+type CmsArea = 'PAGES' | 'MEDIA' | 'POSTS' | 'BRAND' | 'NAVIGATION' | 'SETTINGS' | 'CAMPAIGNS' | 'PARTNERS' | 'LEADERSHIP' | 'IMPACT' | 'EVENTS' | 'GALLERY';
 type StudioGrant = { area: CmsArea; canEdit: boolean; canPublish: boolean };
 type StudioUser = { id: string; fullName: string; email: string; role: string; cmsPermissions?: StudioGrant[] };
 type Section = { type?: 'text' | 'image' | 'video' | 'cta' | 'columns'; heading?: string; body?: string; imageUrl?: string | null; imageAlt?: string | null; videoUrl?: string | null; linkLabel?: string | null; href?: string | null; items?: { heading: string; body: string }[] };
@@ -13,6 +13,7 @@ type MediaAsset = { id: string; originalName: string; mimeType: string; sizeByte
 type Partner = { id: string; name: string; description: string | null; websiteUrl: string | null; logoUrl: string | null; sortOrder: number; isEnabled: boolean; showOnHomepage: boolean; status: string; publishedAt: string | null; updatedAt: string; hasUnpublishedChanges?: boolean };
 type PartnerShowcase = { id: string; eyebrow: string; headline: string; description: string; direction: 'LEFT' | 'RIGHT'; speedSeconds: number; layout: 'CAROUSEL' | 'GRID'; status: string; publishedAt: string | null; hasUnpublishedChanges?: boolean };
 type EventRecord = { id: string; slug: string; title: string; summary: string | null; description: string | null; location: string | null; address: string | null; startsAt: string; endsAt: string | null; registrationUrl: string | null; imageUrl: string | null; status: string; publishedAt: string | null; updatedAt: string };
+type GalleryImageRecord = { id: string; imageUrl: string; altText: string; caption: string | null; sortOrder: number; consentVerifiedAt: string | null; status: string; publishedAt: string | null; updatedAt: string };
 type ImpactMetric = { id: string; key: string; label: string; value: string; unit: string | null; periodStart: string | null; periodEnd: string | null; sourceReference: string; verifiedAt: string | null; status: string; updatedAt: string };
 type ImpactReport = { id: string; title: string; reportingYear: number; fileUrl: string; status: string; reviewedAt: string | null; publishedAt: string | null; updatedAt: string };
 type TeamSocialLink = { label: string; url: string };
@@ -33,7 +34,7 @@ type Props = {
   setFlash: (message: string) => void;
 };
 
-type StudioTab = 'pages' | 'media' | 'posts' | 'partners' | 'leadership' | 'impact' | 'events' | 'brand' | 'navigation' | 'settings';
+type StudioTab = 'pages' | 'media' | 'posts' | 'partners' | 'leadership' | 'impact' | 'events' | 'gallery' | 'brand' | 'navigation' | 'settings';
 const areaTabs: { id: StudioTab; label: string; area: CmsArea }[] = [
   { id: 'pages', label: 'Pages & Sections', area: 'PAGES' },
   { id: 'media', label: 'Media Library', area: 'MEDIA' },
@@ -42,13 +43,14 @@ const areaTabs: { id: StudioTab; label: string; area: CmsArea }[] = [
   { id: 'leadership', label: 'Leadership & Team', area: 'LEADERSHIP' },
   { id: 'impact', label: 'Impact & Reports', area: 'IMPACT' },
   { id: 'events', label: 'Events', area: 'EVENTS' },
+  { id: 'gallery', label: 'Gallery', area: 'GALLERY' },
   { id: 'brand', label: 'Brand & Design', area: 'BRAND' },
   { id: 'navigation', label: 'Navigation', area: 'NAVIGATION' },
   { id: 'settings', label: 'Website Settings', area: 'SETTINGS' },
 ];
 const allCmsAreas: { id: CmsArea; label: string }[] = [
   { id: 'PAGES', label: 'Pages & Sections' }, { id: 'MEDIA', label: 'Media Library' }, { id: 'POSTS', label: 'Posts & News' },
-  { id: 'PARTNERS', label: 'Partners & Sponsors' }, { id: 'LEADERSHIP', label: 'Leadership & Team' }, { id: 'IMPACT', label: 'Impact & Reports' }, { id: 'EVENTS', label: 'Events' }, { id: 'BRAND', label: 'Brand & Design' }, { id: 'NAVIGATION', label: 'Navigation' }, { id: 'SETTINGS', label: 'Website Settings' }, { id: 'CAMPAIGNS', label: 'Campaigns & Programmes' },
+  { id: 'PARTNERS', label: 'Partners & Sponsors' }, { id: 'LEADERSHIP', label: 'Leadership & Team' }, { id: 'IMPACT', label: 'Impact & Reports' }, { id: 'EVENTS', label: 'Events' }, { id: 'GALLERY', label: 'Gallery' }, { id: 'BRAND', label: 'Brand & Design' }, { id: 'NAVIGATION', label: 'Navigation' }, { id: 'SETTINGS', label: 'Website Settings' }, { id: 'CAMPAIGNS', label: 'Campaigns & Programmes' },
 ];
 const paletteOptions: { id: Brand['palette']; label: string; color: string; description: string }[] = [
   { id: 'forest', label: 'Forest', color: '#274d3e', description: 'EVFC evergreen with warm gold' },
@@ -100,6 +102,7 @@ export function WebsiteStudioPanel({ user, data, mutate, refresh, setFlash }: Pr
   const impactMetrics = (data.impactMetrics as ImpactMetric[] | undefined) || [];
   const impactReports = (data.impactReports as ImpactReport[] | undefined) || [];
   const events = (data.events as EventRecord[] | undefined) || [];
+  const galleryImages = (data.galleryImages as GalleryImageRecord[] | undefined) || [];
   const settings = (data.studioSettings as WebsiteSettings | undefined) || { announcement: '', contactEmail: '' };
   const brand = (data.brand as Brand | undefined) || { palette: 'forest', tagline: '' };
   const navigation = (data.navigation as Navigation | undefined) || { main: [], footer: [] };
@@ -117,6 +120,7 @@ export function WebsiteStudioPanel({ user, data, mutate, refresh, setFlash }: Pr
       {tab === 'leadership' && hasArea(user, 'LEADERSHIP') && <LeadershipTab members={teamMembers} categories={teamCategories} showcase={leadershipShowcase} user={user} mutate={mutate} refresh={refresh} setFlash={setFlash} />}
       {tab === 'impact' && hasArea(user, 'IMPACT') && <ImpactTab metrics={impactMetrics} reports={impactReports} user={user} mutate={mutate} refresh={refresh} setFlash={setFlash} />}
       {tab === 'events' && hasArea(user, 'EVENTS') && <EventsTab events={events} user={user} mutate={mutate} refresh={refresh} setFlash={setFlash} />}
+      {tab === 'gallery' && hasArea(user, 'GALLERY') && <GalleryTab images={galleryImages} user={user} mutate={mutate} refresh={refresh} setFlash={setFlash} />}
       {tab === 'brand' && hasArea(user, 'BRAND') && <BrandTab brand={brand} mutate={mutate} />}
       {tab === 'navigation' && hasArea(user, 'NAVIGATION') && <NavigationTab navigation={navigation} mutate={mutate} />}
       {tab === 'settings' && hasArea(user, 'SETTINGS') && <SettingsTab settings={settings} permissionUsers={permissionUsers} user={user} mutate={mutate} />}
@@ -969,6 +973,103 @@ function EventEditor({ event, onClose, mutate, refresh, setFlash }: { event: Eve
       <div className="studio-editor-submit">
         <button className="dashboard-button dashboard-button-primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save'} <Save size={14} /></button>
         {(!event || event.status !== 'PUBLISHED') && <button className="dashboard-button dashboard-button-primary" type="button" disabled={busy} onClick={() => void save(true)}><Check size={14} /> Save &amp; publish</button>}
+        <button className="dashboard-button dashboard-button-secondary" type="button" onClick={onClose}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function GalleryTab({ images, user, mutate, refresh, setFlash }: { images: GalleryImageRecord[]; user: StudioUser; mutate: Props['mutate']; refresh: () => void; setFlash: (message: string) => void }) {
+  const [editor, setEditor] = useState<{ image: GalleryImageRecord | null } | null>(null);
+  const publishAccess = canPublish(user, 'GALLERY');
+  const remove = async (image: GalleryImageRecord) => {
+    if (!window.confirm('Remove this photograph from the gallery?')) return;
+    const ok = await mutate(`/api/admin/content/studio/gallery/${image.id}`, {}, 'DELETE');
+    if (ok) setFlash('Photograph removed from the gallery.');
+    refresh();
+  };
+  const setStatus = async (image: GalleryImageRecord, status: 'PUBLISHED' | 'DRAFT') => {
+    const ok = await mutate(`/api/admin/content/studio/gallery/${image.id}`, { status }, 'PATCH');
+    if (ok) setFlash(status === 'PUBLISHED' ? 'Photograph published to the gallery.' : 'Photograph removed from the public gallery.');
+    else setFlash('The server rejected this change. Publishing requires a documented consent date.');
+    refresh();
+  };
+  return (
+    <div className="studio-area-content studio-gallery-area">
+      <div className="studio-area-intro">
+        <div><h3>Gallery Management</h3><p>Publish only photographs with documented consent, accurate alt text and appropriate context. Every image needs a consent date before it can go live.</p></div>
+        <button className="dashboard-button dashboard-button-primary" type="button" onClick={() => setEditor({ image: null })}><Plus size={15} /> Add photograph</button>
+      </div>
+      <div className="studio-partner-toolbar"><div><strong>Gallery photographs</strong><span>{images.length} total · only consent-verified, published images appear on /gallery</span></div></div>
+      <div className="studio-list">
+        {images.map((image) => (
+          <article className="studio-item studio-partner-item" key={image.id}>
+            <div className="studio-partner-thumb">{/^https?:|^\/api\//.test(image.imageUrl) ? <img src={image.imageUrl} alt="" loading="lazy" /> : <FileText size={21} />}</div>
+            <div className="studio-item-main">
+              <div className="studio-item-title"><strong>{image.caption || image.altText}</strong><StudioStatus status={image.status} /></div>
+              <span>Order {image.sortOrder} · {image.altText}</span>
+              <small className="studio-draft-note">{image.consentVerifiedAt ? `Consent documented ${image.consentVerifiedAt.slice(0, 10)}` : 'Consent not documented yet'} · {image.imageUrl}</small>
+            </div>
+            <div className="studio-item-actions">
+              <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => setEditor({ image })}>Edit</button>
+              {publishAccess && image.status !== 'PUBLISHED' && <button type="button" className="dashboard-button dashboard-button-primary" onClick={() => void setStatus(image, 'PUBLISHED')}><Check size={13} /> Publish</button>}
+              {publishAccess && image.status === 'PUBLISHED' && <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => void setStatus(image, 'DRAFT')}>Unpublish</button>}
+              {publishAccess && <button type="button" className="studio-icon-button studio-danger" title="Remove photograph" aria-label="Remove photograph" onClick={() => void remove(image)}><Trash2 size={14} /></button>}
+            </div>
+          </article>
+        ))}
+        {!images.length && <div className="studio-empty"><FileText size={22} /><strong>No gallery photographs yet.</strong><span>Add a photograph only after its consent, caption and context have been reviewed.</span></div>}
+      </div>
+      {editor && <GalleryImageEditor image={editor.image} onClose={() => setEditor(null)} mutate={mutate} refresh={refresh} setFlash={setFlash} />}
+    </div>
+  );
+}
+
+function GalleryImageEditor({ image, onClose, mutate, refresh, setFlash }: { image: GalleryImageRecord | null; onClose: () => void; mutate: Props['mutate']; refresh: () => void; setFlash: (message: string) => void }) {
+  const [imageUrl, setImageUrl] = useState(image?.imageUrl ?? '');
+  const [altText, setAltText] = useState(image?.altText ?? '');
+  const [caption, setCaption] = useState(image?.caption ?? '');
+  const [sortOrder, setSortOrder] = useState(String(image?.sortOrder ?? 0));
+  const [consentVerifiedAt, setConsentVerifiedAt] = useState(image?.consentVerifiedAt?.slice(0, 10) ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const save = async (publish: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    const body = {
+      imageUrl: imageUrl.trim(),
+      altText: altText.trim(),
+      caption: caption.trim() || null,
+      sortOrder: Number(sortOrder) || 0,
+      consentVerifiedAt: consentVerifiedAt || null,
+      ...(publish ? { status: 'PUBLISHED' } : {}),
+    };
+    const path = image ? `/api/admin/content/studio/gallery/${image.id}` : '/api/admin/content/studio/gallery';
+    const ok = await mutate(path, body, image ? 'PATCH' : 'POST');
+    setBusy(false);
+    if (ok) {
+      setFlash(publish ? 'Photograph published to the gallery.' : image?.status === 'PUBLISHED' ? 'Published photograph updated on the gallery.' : 'Photograph saved as a draft.');
+      refresh();
+      onClose();
+    } else {
+      setError('The server rejected this change. Use a Media Library or https image link, and record the consent date before publishing.');
+    }
+  };
+  return (
+    <form className="studio-editor" onSubmit={(event) => { event.preventDefault(); void save(false); }}>
+      <div className="studio-editor-head"><div><span className="dashboard-section-kicker">GALLERY PHOTOGRAPH</span><h4>{image ? 'Edit photograph' : 'New photograph'}</h4><p>Copy an image URL from the Media Library (or use an https link). Publication requires a documented consent date.</p></div><button type="button" className="studio-icon-button" aria-label="Close photograph editor" onClick={onClose}><X size={17} /></button></div>
+      <div className="studio-form-grid">
+        <label className="studio-wide">Image URL<input value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} maxLength={1000} required placeholder="/api/content/media/… or https://…" /></label>
+        <label className="studio-wide">Alt text (required)<input value={altText} onChange={(e) => setAltText(e.target.value)} minLength={3} maxLength={300} required placeholder="Describe what the photograph shows, without assuming identity or consent" /></label>
+        <label className="studio-wide">Caption<input value={caption} onChange={(e) => setCaption(e.target.value)} maxLength={400} placeholder="Short caption shown under the image (optional)" /></label>
+        <label>Sort order<input type="number" min={0} max={9999} value={sortOrder} onChange={(e) => setSortOrder(e.target.value)} /></label>
+        <label>Consent documented<input type="date" value={consentVerifiedAt} onChange={(e) => setConsentVerifiedAt(e.target.value)} /></label>
+      </div>
+      {error && <p className="dashboard-form-error" role="alert">{error}</p>}
+      <div className="studio-editor-submit">
+        <button className="dashboard-button dashboard-button-primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save'} <Save size={14} /></button>
+        {(!image || image.status !== 'PUBLISHED') && <button className="dashboard-button dashboard-button-primary" type="button" disabled={busy} onClick={() => void save(true)}><Check size={14} /> Save &amp; publish</button>}
         <button className="dashboard-button dashboard-button-secondary" type="button" onClick={onClose}>Cancel</button>
       </div>
     </form>

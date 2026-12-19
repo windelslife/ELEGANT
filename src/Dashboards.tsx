@@ -8,7 +8,7 @@ import EvfcLogo from './EvfcLogo';
 import { WebsiteStudioPanel } from './WebsiteStudio';
 
 type AdminRole = 'SUPER_ADMIN' | 'ADMINISTRATOR' | 'FINANCE_OFFICER' | 'CAMPAIGN_MANAGER' | 'CONTENT_EDITOR' | 'VOLUNTEER_COORDINATOR' | 'AUDITOR';
-type CmsArea = 'PAGES' | 'MEDIA' | 'POSTS' | 'BRAND' | 'NAVIGATION' | 'SETTINGS' | 'CAMPAIGNS' | 'PARTNERS' | 'LEADERSHIP' | 'IMPACT' | 'EVENTS';
+type CmsArea = 'PAGES' | 'MEDIA' | 'POSTS' | 'BRAND' | 'NAVIGATION' | 'SETTINGS' | 'CAMPAIGNS' | 'PARTNERS' | 'LEADERSHIP' | 'IMPACT' | 'EVENTS' | 'GALLERY';
 type CmsGrant = { area: CmsArea; canEdit: boolean; canPublish: boolean };
 type AdminUser = { id: string; email: string; fullName: string; role: AdminRole; mustChangePassword: boolean; cmsPermissions?: CmsGrant[] };
 type AuthStatus = { staffLoginEnabled: boolean; donorLoginEnabled: boolean; reason?: string | null };
@@ -268,6 +268,7 @@ function AdminWorkspace({ user, onLogout, onUserChange }: { user: AdminUser; onL
         ]).then(([members, categories, showcase]) => { studio.teamMembers = members.members; studio.teamCategories = categories.categories; studio.leadershipShowcase = showcase.showcase; }));
         if (canViewStudioArea(user, 'IMPACT')) tasks.push(apiRequest<{ metrics: unknown[]; reports: unknown[] }>('/api/admin/content/studio/impact').then((payload) => { studio.impactMetrics = payload.metrics; studio.impactReports = payload.reports; }));
         if (canViewStudioArea(user, 'EVENTS')) tasks.push(apiRequest<{ events: unknown[] }>('/api/admin/content/studio/events').then((payload) => { studio.events = payload.events; }));
+        if (canViewStudioArea(user, 'GALLERY')) tasks.push(apiRequest<{ images: unknown[] }>('/api/admin/content/studio/gallery').then((payload) => { studio.galleryImages = payload.images; }));
         if (canViewStudioArea(user, 'BRAND')) tasks.push(apiRequest<{ brand: unknown }>('/api/admin/content/studio/brand').then((payload) => { studio.brand = payload.brand; }));
         if (canViewStudioArea(user, 'NAVIGATION')) tasks.push(apiRequest<{ navigation: unknown }>('/api/admin/content/studio/navigation').then((payload) => { studio.navigation = payload.navigation; }));
         if (canViewStudioArea(user, 'SETTINGS')) tasks.push(apiRequest<{ settings: unknown }>('/api/admin/content/studio/settings').then((payload) => { studio.studioSettings = payload.settings; }));
