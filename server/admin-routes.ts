@@ -1,11 +1,13 @@
 import express, { type Request, type Response, type NextFunction } from 'express';
-import { AdminRole, CampaignStatus, CmsArea, InquiryStatus, PaymentProvider } from '@prisma/client';
+import { AdminRole, CampaignStatus, CmsArea, DonationStatus, InquiryStatus, PaymentProvider } from '@prisma/client';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { getPrisma } from './db.js';
 import { requireAdmin, requirePasswordChangeComplete } from './auth-routes.js';
 import { hashPassword, hasTrustedOrigin, normalizeEmail } from './auth-security.js';
 import { roleCan, type AdminPermission } from './permissions.js';
+import { getProviderAvailability } from './payment-gateways.js';
+import { providerIds } from './gateway-rules.js';
 
 export const adminRouter = express.Router();
 
@@ -277,8 +279,9 @@ adminRouter.get('/donations', requirePermission('donations:read'), async (reques
       take: limit,
       orderBy: { createdAt: 'desc' },
       select: {
-        id: true, reference: true, status: true, frequency: true, currency: true, amountMinor: true,
-        designation: true, anonymous: true, createdAt: true, confirmedAt: true, refundedAt: true,
+        id: true, reference: true, status: true, provider: true, frequency: true, currency: true, amountMinor: true,
+        designation: true, anonymous: true, receiptNumber: true, failureCode: true,
+        createdAt: true, confirmedAt: true, refundedAt: true,
         donor: { select: { fullName: true, email: true } },
       },
     });
@@ -288,11 +291,112 @@ adminRouter.get('/donations', requirePermission('donations:read'), async (reques
   }
 });
 
+adminRouter.get('/payments/gateways', requirePermission('donations:read'), async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const availability = await getProviderAvailability(database);
+    const statusCounts = await database.donation.groupBy({ by: ['provider', 'status'], _count: { _all: true } });
+    const recentEvents = await database.webhookEvent.findMany({
+      orderBy: { processedAt: 'desc' },
+      take: 15,
+      select: { provider: true, eventType: true, eventId: true, processedAt: true },
+    });
+    response.json({
+      gateways: availability.map((gateway) => {
+        const counts = { succeeded: 0, pending: 0, failed: 0, refunded: 0 };
+        for (const row of statusCounts.filter((entry) => entry.provider === gateway.id)) {
+          const total = row._count._all;
+          if (row.status === DonationStatus.SUCCEEDED) counts.succeeded += total;
+          else if (row.status === DonationStatus.PENDING) counts.pending += total;
+          else if (row.status === DonationStatus.FAILED || row.status === DonationStatus.CANCELLED) counts.failed += total;
+          else counts.refunded += total;
+        }
+        return {
+          id: gateway.id,
+          label: gateway.label,
+          blurb: gateway.blurb,
+          state: gateway.state,
+          mode: gateway.mode,
+          configured: gateway.configured,
+          enabled: gateway.enabled,
+          currencies: gateway.currencies,
+          recurring: gateway.recurring,
+          checkoutHosts: gateway.checkoutHosts,
+          webhookPath: `/api/payments/${gateway.id.toLowerCase()}/webhook`,
+          counts,
+        };
+      }),
+      recentEvents,
+    });
+  } catch {
+    response.status(503).json({ error: 'GATEWAY_DATA_UNAVAILABLE' });
+  }
+});
+
+const gatewayUpdateSchema = z.object({
+  isEnabled: z.boolean().optional(),
+  allowedCurrencies: z.string().max(120).nullable().optional(),
+}).strict().refine((value) => value.isEnabled !== undefined || value.allowedCurrencies !== undefined, 'Provide at least one gateway setting.');
+
+adminRouter.patch('/payments/gateways/:provider', requireTrustedMutation, async (request, response) => {
+  const provider = String(request.params.provider ?? '').toUpperCase();
+  if (!(providerIds as readonly string[]).includes(provider)) { response.status(400).json({ error: 'INVALID_PROVIDER' }); return; }
+  const admin = response.locals.adminUser as { id: string; role: AdminRole };
+  if (admin.role !== AdminRole.SUPER_ADMIN) { response.status(403).json({ error: 'SUPER_ADMIN_REQUIRED' }); return; }
+  const validation = gatewayUpdateSchema.safeParse(request.body);
+  if (!validation.success) { response.status(400).json({ error: 'INVALID_GATEWAY_SETTINGS', fields: validation.error.issues.map((issue) => issue.message) }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const data: { isEnabled?: boolean; allowedCurrencies?: string | null } = {};
+    if (validation.data.isEnabled !== undefined) data.isEnabled = validation.data.isEnabled;
+    if (validation.data.allowedCurrencies !== undefined) {
+      const normalized = validation.data.allowedCurrencies === null ? null
+        : [...new Set(validation.data.allowedCurrencies.split(',').map((entry) => entry.trim().toUpperCase()).filter((entry) => /^[A-Z]{3}$/.test(entry)))].join(',');
+      data.allowedCurrencies = normalized && normalized.length ? normalized : null;
+    }
+    const config = await database.paymentGatewayConfig.upsert({
+      where: { provider: provider as PaymentProvider },
+      create: { provider: provider as PaymentProvider, ...data },
+      update: data,
+    });
+    await database.auditLog.create({
+      data: {
+        actorId: admin.id,
+        action: 'payments.gateway.updated',
+        entityType: 'PaymentGatewayConfig',
+        entityId: config.provider,
+        requestId: randomUUID(),
+        details: { isEnabled: config.isEnabled, allowedCurrencies: config.allowedCurrencies },
+      },
+    });
+    response.json({ gateway: { provider: config.provider, isEnabled: config.isEnabled, allowedCurrencies: config.allowedCurrencies, updatedAt: config.updatedAt } });
+  } catch {
+    response.status(503).json({ error: 'GATEWAY_UPDATE_FAILED' });
+  }
+});
+
+adminRouter.get('/payments/events', requirePermission('donations:read'), async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const events = await database.webhookEvent.findMany({
+      orderBy: { processedAt: 'desc' },
+      take: 50,
+      select: { provider: true, eventType: true, eventId: true, processedAt: true, payloadSha256: true },
+    });
+    response.json({ events });
+  } catch {
+    response.status(503).json({ error: 'WEBHOOK_EVENTS_UNAVAILABLE' });
+  }
+});
+
 adminRouter.get('/campaigns', requirePermission('campaigns:manage'), async (_request, response) => {
   const database = getPrisma();
   if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
   try {
-    const campaigns = await database.campaign.findMany({ orderBy: [{ updatedAt: 'desc' }], include: { _count: { select: { donations: true, updates: true } } } });
+    const campaigns = await database.campaign.findMany({ orderBy: [{ updatedAt: 'desc' }], include: { _count: { select: { donations: { where: { status: DonationStatus.SUCCEEDED } }, updates: true } } } });
     response.json({ campaigns: campaigns.map((campaign) => ({ ...campaign, targetAmountMinor: campaign.targetAmountMinor?.toString() ?? null, donationCount: campaign._count.donations, updateCount: campaign._count.updates, _count: undefined })) });
   } catch {
     response.status(503).json({ error: 'CAMPAIGN_DATA_UNAVAILABLE' });

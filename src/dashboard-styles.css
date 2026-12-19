@@ -91,7 +91,31 @@
 .dashboard-cell-sub { display: block; margin-top: 4px; color: #899086; font-size: 10px; }
 .dashboard-status-badge { display: inline-flex; align-items: center; min-height: 22px; padding: 2px 8px; border: 1px solid #e1e2da; background: #f7f7f2; color: #70796d; font-size: 9px; font-weight: 700; white-space: nowrap; }
 .dashboard-status-badge.status-succeeded, .dashboard-status-badge.status-active, .dashboard-status-badge.status-approved, .dashboard-status-badge.status-published { border-color: #d4e1d3; background: #f1f7ef; color: #486c4b; }
-.dashboard-status-badge.status-failed, .dashboard-status-badge.status-declined, .dashboard-status-badge.status-disabled, .dashboard-status-badge.status-refunded { border-color: #ead5cc; background: #fbf2ef; color: #8b5945; }
+.dashboard-status-badge.status-failed, .dashboard-status-badge.status-declined, .dashboard-status-badge.status-disabled, .dashboard-status-badge.status-refunded, .dashboard-status-badge.status-partially-refunded, .dashboard-status-badge.status-cancelled { border-color: #ead5cc; background: #fbf2ef; color: #8b5945; }
+
+/* Payment gateway management */
+.gateway-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-top: 6px; }
+.gateway-card { border: 1px solid #e4e8e1; background: #fffefa; padding: 16px 16px 14px; display: flex; flex-direction: column; gap: 10px; }
+.gateway-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.gateway-state { font-size: 10px; font-weight: 700; letter-spacing: .08em; padding: 3px 8px; border-radius: 3px; border: 1px solid transparent; white-space: nowrap; }
+.gateway-state-not_configured { background: #f1f2ee; border-color: #dcded7; color: #6d766f; }
+.gateway-state-disabled { background: #fdf4e3; border-color: #f0dfb8; color: #8a6a12; }
+.gateway-state-sandbox { background: #eaf1fb; border-color: #cfdff5; color: #34578c; }
+.gateway-state-live { background: #eef7ee; border-color: #cfe5cf; color: #3f7041; }
+.gateway-state-error { background: #fbf2ef; border-color: #ead5cc; color: #8b5945; }
+.gateway-blurb { margin: 0; font-size: 13px; color: #5c6b62; }
+.gateway-facts { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
+.gateway-facts > div { min-width: 0; }
+.gateway-facts .gateway-fact-wide { grid-column: 1 / -1; }
+.gateway-facts dt { font-size: 10px; letter-spacing: .07em; text-transform: uppercase; color: #8a968e; }
+.gateway-facts dd { margin: 1px 0 0; font-size: 13px; color: #2c3a31; overflow-wrap: anywhere; }
+.gateway-facts code { font-size: 12px; background: #f4f6f2; padding: 2px 6px; border-radius: 3px; }
+.gateway-counts { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: #5c6b62; }
+.gateway-counts strong { color: #22302a; font-size: 14px; margin-right: 3px; }
+.gateway-count-succeeded strong { color: #486c4b; }
+.gateway-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: auto; }
+.gateway-role-note, .gateway-hint { font-size: 12px; color: #7b867f; }
+.gateway-policy-note { margin: 16px 0 0; font-size: 12px; color: #7b867f; border-top: 1px dashed #e4e8e1; padding-top: 10px; }
 .dashboard-status-badge.status-pending, .dashboard-status-badge.status-in-review, .dashboard-status-badge.status-received, .dashboard-status-badge.status-draft { border-color: #e9ddc3; background: #fbf7ec; color: #826e45; }
 .dashboard-footnote { margin: 0; padding: 13px 18px; border-top: 1px solid #eff0e9; color: #828a80; font-size: 10px; line-height: 1.6; }
 .dashboard-empty-state { min-height: 190px; display: flex; align-items: center; flex-direction: column; justify-content: center; padding: 23px; text-align: center; }

@@ -480,6 +480,35 @@ function formatPublicCampaignTarget(amountMinor: string, currency: string) {
   catch { return `${currency} ${amount.toFixed(2)}`; }
 }
 
+type PaymentProviderOption = {
+  id: string;
+  label: string;
+  blurb: string;
+  state: string;
+  mode: string | null;
+  currencies: string[];
+  recurring: boolean;
+  checkoutHosts: string[];
+};
+
+const providerSuggestionPriority: Record<string, string[]> = {
+  NGN: ['FLUTTERWAVE', 'PAYSTACK', 'STRIPE', 'PAYPAL'],
+  USD: ['STRIPE', 'PAYPAL', 'FLUTTERWAVE', 'PAYSTACK'],
+  GBP: ['STRIPE', 'PAYPAL', 'FLUTTERWAVE', 'PAYSTACK'],
+  EUR: ['STRIPE', 'PAYPAL', 'FLUTTERWAVE', 'PAYSTACK'],
+  CAD: ['STRIPE', 'PAYPAL', 'PAYSTACK', 'FLUTTERWAVE'],
+};
+
+function suggestPaymentProvider(available: string[], currency: string): string {
+  const priority = providerSuggestionPriority[currency] ?? providerSuggestionPriority.USD;
+  for (const provider of priority) if (available.includes(provider)) return provider;
+  return available[0] ?? '';
+}
+
+function providerLogoClass(providerId: string) {
+  return `provider-logo provider-logo-${providerId.toLowerCase()}`;
+}
+
 function DonationForm({ compact = false }: { compact?: boolean }) {
   const [frequency, setFrequency] = useState<Frequency>('once');
   const [currency, setCurrency] = useState<Currency>('NGN');
@@ -492,7 +521,8 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
   const [donorPhone, setDonorPhone] = useState('');
   const [notice, setNotice] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [paymentConfig, setPaymentConfig] = useState<{ paymentsEnabled: boolean; supportedCurrencies: Currency[]; recurringEnabled: boolean } | null>(null);
+  const [selectedProvider, setSelectedProvider] = useState('');
+  const [paymentConfig, setPaymentConfig] = useState<{ paymentsEnabled: boolean; supportedCurrencies: Currency[]; recurringEnabled: boolean; providers?: PaymentProviderOption[] } | null>(null);
   const amount = selectedAmount ?? Number(customAmount);
   const amountIsValid = Number.isFinite(amount) && amount > 0;
 
@@ -501,15 +531,23 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
     fetch('/api/payments/config', { cache: 'no-store' })
       .then(async (response) => {
         if (!response.ok) throw new Error('PAYMENT_STATUS_UNAVAILABLE');
-        return await response.json() as { paymentsEnabled: boolean; supportedCurrencies: Currency[]; recurringEnabled: boolean };
+        return await response.json() as { paymentsEnabled: boolean; supportedCurrencies: Currency[]; recurringEnabled: boolean; providers?: PaymentProviderOption[] };
       })
       .then((config) => { if (active) setPaymentConfig(config); })
-      .catch(() => { if (active) setPaymentConfig({ paymentsEnabled: false, supportedCurrencies: [], recurringEnabled: false }); });
+      .catch(() => { if (active) setPaymentConfig({ paymentsEnabled: false, supportedCurrencies: [], recurringEnabled: false, providers: [] }); });
     return () => { active = false; };
   }, []);
 
   const paymentReadyForCurrency = paymentConfig?.paymentsEnabled === true && paymentConfig.supportedCurrencies.includes(currency);
-  const canSubmit = paymentReadyForCurrency && amountIsValid && !isSubmitting && (frequency === 'once' || paymentConfig?.recurringEnabled === true);
+  const availableProviders = (paymentConfig?.providers ?? []).filter((provider) =>
+    (provider.state === 'SANDBOX' || provider.state === 'LIVE')
+    && provider.currencies.includes(currency)
+    && (frequency === 'once' || provider.recurring));
+  const effectiveProvider = availableProviders.some((provider) => provider.id === selectedProvider)
+    ? selectedProvider
+    : suggestPaymentProvider(availableProviders.map((provider) => provider.id), currency);
+  const providerOption = availableProviders.find((provider) => provider.id === effectiveProvider) ?? null;
+  const canSubmit = paymentReadyForCurrency && amountIsValid && !isSubmitting && Boolean(providerOption) && (frequency === 'once' || paymentConfig?.recurringEnabled === true);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -523,6 +561,10 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
       setNotice('Monthly giving is not currently available. No gift has been submitted.');
       return;
     }
+    if (!providerOption) {
+      setNotice('No payment method is available for this currency. No gift or contact information has been submitted.');
+      return;
+    }
 
     setIsSubmitting(true);
     let donationRequestStarted = false;
@@ -532,7 +574,7 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
         setNotice('We could not check online giving availability. No gift or contact information has been submitted.');
         return;
       }
-      const config = await configResponse.json() as { paymentsEnabled: boolean; supportedCurrencies: Currency[]; recurringEnabled: boolean };
+      const config = await configResponse.json() as { paymentsEnabled: boolean; supportedCurrencies: Currency[]; recurringEnabled: boolean; providers?: PaymentProviderOption[] };
       setPaymentConfig(config);
       if (!config.paymentsEnabled) {
         setNotice('Online giving is currently unavailable. No gift or contact information has been submitted.');
@@ -546,6 +588,11 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
         setNotice(`${currency} giving is not available through the current payment account. No gift has been submitted.`);
         return;
       }
+      const currentProvider = config.providers?.find((provider) => provider.id === effectiveProvider);
+      if (!currentProvider || !['SANDBOX', 'LIVE'].includes(currentProvider.state)) {
+        setNotice('The selected payment method is not available. No gift or contact information has been submitted.');
+        return;
+      }
       const designation = cause.startsWith('Education') ? 'education' : cause.startsWith('Health') ? 'health' : cause.startsWith('Community') || cause.startsWith('Women') ? 'community' : 'general';
       donationRequestStarted = true;
       const paymentResponse = await fetch('/api/donations', {
@@ -553,13 +600,15 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           amount, currency, frequency, designation,
+          provider: currentProvider.id,
           donor: { email: donorEmail, name: anonymous ? undefined : donorName, phone: donorPhone || undefined, anonymous },
         }),
       });
       const payload = await paymentResponse.json() as { checkoutUrl?: string; message?: string; error?: string };
       if (paymentResponse.ok && payload.checkoutUrl) {
         const checkout = new URL(payload.checkoutUrl);
-        if (checkout.protocol === 'https:' && checkout.hostname === 'checkout.paystack.com') {
+        const hostAllowed = currentProvider.checkoutHosts.some((host) => checkout.hostname === host || checkout.hostname.endsWith(`.${host}`));
+        if (checkout.protocol === 'https:' && hostAllowed) {
           window.location.assign(checkout.toString());
           return;
         }
@@ -587,6 +636,29 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
             <button type="button" className={frequency === 'monthly' ? 'selected' : ''} aria-pressed={frequency === 'monthly'} disabled={!paymentConfig?.recurringEnabled} onClick={() => setFrequency('monthly')}>Monthly <span className="frequency-spark">{paymentConfig?.recurringEnabled ? '✳' : 'Not available'}</span></button>
           </div>
           <div className="donation-field-row"><label className="field-label" htmlFor={compact ? 'home-currency' : 'page-currency'}>Currency</label><div className="select-wrap currency-select-wrap"><select id={compact ? 'home-currency' : 'page-currency'} value={currency} onChange={(event) => changeCurrency(event.target.value as Currency)}><option value="NGN" disabled={paymentConfig?.paymentsEnabled === true && !paymentConfig.supportedCurrencies.includes('NGN')}>NGN · Nigerian naira</option><option value="USD" disabled={paymentConfig?.paymentsEnabled === true && !paymentConfig.supportedCurrencies.includes('USD')}>USD · US dollar</option><option value="GBP" disabled={paymentConfig?.paymentsEnabled === true && !paymentConfig.supportedCurrencies.includes('GBP')}>GBP · British pound</option><option value="EUR" disabled={paymentConfig?.paymentsEnabled === true && !paymentConfig.supportedCurrencies.includes('EUR')}>EUR · Euro</option><option value="CAD" disabled={paymentConfig?.paymentsEnabled === true && !paymentConfig.supportedCurrencies.includes('CAD')}>CAD · Canadian dollar</option></select><ChevronDown size={15} aria-hidden="true" /></div></div>
+          {paymentReadyForCurrency && availableProviders.length > 0 && (
+            <fieldset className="provider-picker">
+              <legend className="field-label">Payment method</legend>
+              <div className="provider-options" role="radiogroup" aria-label="Payment method">
+                {availableProviders.map((provider) => (
+                  <label key={provider.id} className={`provider-option${effectiveProvider === provider.id ? ' is-selected' : ''}`}>
+                    <input type="radio" name="payment-provider" value={provider.id} checked={effectiveProvider === provider.id} onChange={() => { setSelectedProvider(provider.id); setNotice(''); }} />
+                    <span className={providerLogoClass(provider.id)} aria-hidden="true">{provider.label}</span>
+                    <span className="provider-option-copy">
+                      <strong>{provider.label}</strong>
+                      <span>{provider.blurb}</span>
+                    </span>
+                    {provider.mode === 'sandbox' && <span className="provider-mode-tag">TEST MODE</span>}
+                  </label>
+                ))}
+              </div>
+              <p className="amount-note" role="status">
+                {availableProviders.length > 1
+                  ? `Recommended for ${currency} giving: ${providerOption?.label}. You may choose a different method.`
+                  : `You will confirm your gift through ${providerOption?.label} checkout.`}
+              </p>
+            </fieldset>
+          )}
           <div className="amount-grid" aria-label="Choose a gift amount">{suggestedAmounts[currency].map((value) => <button key={value} type="button" className={`amount-option${selectedAmount === value ? ' is-selected' : ''}`} aria-pressed={selectedAmount === value} onClick={() => { setSelectedAmount(value); setCustomAmount(''); setNotice(''); }}>{formatCurrency(value, currency)}</button>)}</div>
           <label className="field-label custom-label" htmlFor={compact ? 'home-custom-amount' : 'page-custom-amount'}>Or enter a custom amount</label>
           <div className="custom-amount-wrap"><span>{currency}</span><input id={compact ? 'home-custom-amount' : 'page-custom-amount'} type="number" min="1" step={currency === 'NGN' ? '1' : '0.01'} inputMode="decimal" placeholder="Enter amount" value={customAmount} onChange={(event) => { setCustomAmount(event.target.value); setSelectedAmount(null); setNotice(''); }} aria-describedby={compact ? 'home-amount-note' : 'page-amount-note'} /></div>
@@ -597,7 +669,7 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
                 ? 'Online giving is currently unavailable. No payment or contact information will be submitted.'
                 : !paymentReadyForCurrency
                   ? `${currency} giving is not available. Choose an accepted currency: ${paymentConfig.supportedCurrencies.join(', ')}.`
-                  : 'You will confirm your gift through secure Paystack checkout. Card details are entered only on Paystack, not on EVFC’s website.'}
+                  : `You will confirm your gift through secure ${providerOption?.label ?? 'payment'} checkout. Card details are entered only on ${providerOption?.label ?? 'the payment provider’s'} checkout, not on EVFC’s website.`}
           </p>
           <label className="field-label cause-label" htmlFor={compact ? 'home-cause' : 'page-cause'}>Which priority area interests you most?</label>
           <div className="select-wrap"><select id={compact ? 'home-cause' : 'page-cause'} value={cause} onChange={(event) => { setCause(event.target.value); setNotice(''); }}><option>General support</option><option>Education &amp; opportunity</option><option>Health &amp; wellbeing</option><option>Women &amp; youth empowerment</option><option>Community &amp; social support</option></select><ChevronDown size={15} aria-hidden="true" /></div>
@@ -617,8 +689,8 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
             {isSubmitting ? 'Checking payment options…' : paymentConfig === null ? 'Checking online giving…' : !paymentConfig.paymentsEnabled ? 'Online giving unavailable' : !paymentReadyForCurrency ? 'Currency not available' : frequency === 'monthly' && !paymentConfig.recurringEnabled ? 'Monthly giving unavailable' : 'Continue to secure checkout'} <ArrowRight size={17} />
           </button>
           {notice && <p className="donation-status-message" role="status">{notice}</p>}
-          <p className="form-footnote"><LockKeyhole size={13} /> When online giving is available, card details are entered only on Paystack’s checkout, never on this website.</p>
-          <p className="donation-privacy-note">When giving is available, EVFC receives your name (unless you choose anonymity), email, optional phone, gift amount, currency and area preference to set up and record the transaction. Paystack receives the information needed to process checkout. <a href="/privacy">Read our privacy notice status</a>.</p>
+          <p className="form-footnote"><LockKeyhole size={13} /> When online giving is available, card details are entered only on the selected payment provider’s checkout ({providerOption?.label ?? 'e.g. Flutterwave, PayPal, Stripe or Paystack'}), never on this website.</p>
+          <p className="donation-privacy-note">When giving is available, EVFC receives your name (unless you choose anonymity), email, optional phone, gift amount, currency and area preference to set up and record the transaction. {providerOption?.label ?? 'The selected payment provider'} receives the information needed to process checkout. <a href="/privacy">Read our privacy notice status</a>.</p>
         </form>
       </div>
     </>
@@ -960,7 +1032,7 @@ function DonatePage() {
             <h2>Give with confidence.<br /><em>Know what happens next.</em></h2>
             <p>Our priorities include education, health, women and youth empowerment, and social support. A gift through this form supports EVFC’s broader work; your priority selection records an interest, not a restriction to a specific programme or project. Review any published campaign terms before giving.</p>
             <div className="donate-promise-list">
-              <div><span><Check size={14} /></span><p>Secure Paystack checkout when online giving is available</p></div>
+              <div><span><Check size={14} /></span><p>Secure hosted checkout through your chosen payment provider when online giving is available</p></div>
               <div><span><Check size={14} /></span><p>Provider verification before a payment is shown as successful</p></div>
               <div><span><Check size={14} /></span><p>Card details are never entered or stored on this website</p></div>
             </div>
@@ -1510,10 +1582,10 @@ function PolicyPage({ policy }: { policy: 'privacy' | 'safeguarding' | 'donation
       ? ['Who is responsible for safeguarding and reporting concerns', 'How we protect children and adults at risk', 'How we obtain consent and use images safely']
       : ['Which payment methods and giving types are accepted', 'How refunds, cancellations and failed payments are handled', 'How currencies, fees and designated gifts are treated'];
   const currentNotice = policy === 'privacy'
-    ? 'The contact, volunteer, partner and email-update sections on this website do not have submission forms. When online giving is enabled, details entered into the donation form are sent to EVFC to set up and record the gift; information needed to process checkout is sent to Paystack, where card details are entered rather than on this website. Staff and donor sign-in are enabled only after required database, site-origin and email-delivery settings are configured; donor sign-in uses a one-time email link. This notice is not a complete privacy policy and does not yet set out approved retention periods or data-rights procedures.'
+    ? 'The contact, volunteer, partner and email-update sections on this website do not have submission forms. When online giving is enabled, details entered into the donation form are sent to EVFC to set up and record the gift; information needed to process checkout is sent to the selected payment provider (for example Flutterwave, PayPal, Stripe or Paystack), where card details are entered rather than on this website. Staff and donor sign-in are enabled only after required database, site-origin and email-delivery settings are configured; donor sign-in uses a one-time email link. This notice is not a complete privacy policy and does not yet set out approved retention periods or data-rights procedures.'
     : policy === 'safeguarding'
       ? 'No dedicated safeguarding reporting form or contact is published on this website. Volunteer recruitment is not open here, and the volunteer and partner pages do not collect applications. If someone is in immediate danger, contact local emergency services or an appropriate local safeguarding authority.'
-      : 'When online giving is enabled, this website supports one-time Paystack checkout only; recurring gifts are not enabled. Card details are entered on Paystack, not on this website. This site does not issue donation receipts or submit refund requests. Check any published campaign terms before giving.';
+      : 'When online giving is enabled, this website supports one-time hosted checkout through the enabled payment providers; recurring gifts appear only where a provider supports them. Card details are entered on the payment provider’s checkout, not on this website. Confirmed gifts receive a receipt number, and email receipts are sent when delivery is configured. Refunds are performed in the provider dashboard and synced to this site after server-side verification. Check any published campaign terms before giving.';
   const policyName = policy === 'privacy' ? 'privacy notice' : policy === 'safeguarding' ? 'safeguarding policy' : 'donation terms';
   return (
     <main id="main-content" className="inner-page">
@@ -1536,7 +1608,7 @@ function PolicyPage({ policy }: { policy: 'privacy' | 'safeguarding' | 'donation
 function DonationResultPage({ cancelled = false }: { cancelled?: boolean }) {
   const reference = new URLSearchParams(window.location.search).get('reference') || '';
   const [state, setState] = useState<'loading' | 'confirmed' | 'pending' | 'failed' | 'refunded' | 'cancelled' | 'unavailable'>('loading');
-  const [result, setResult] = useState<{ reference: string; status: string; currency: Currency; amountMinor: string; designation: string } | null>(null);
+  const [result, setResult] = useState<{ reference: string; status: string; currency: Currency; amountMinor: string; designation: string; provider?: string | null; receiptNumber?: string | null } | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -1548,7 +1620,7 @@ function DonationResultPage({ cancelled = false }: { cancelled?: boolean }) {
       .then(async (response) => {
         const payload = await response.json();
         if (!response.ok) throw new Error(payload.message || 'Verification is not available.');
-        return payload as { reference: string; status: string; currency: Currency; amountMinor: string; designation: string };
+        return payload as { reference: string; status: string; currency: Currency; amountMinor: string; designation: string; provider?: string | null; receiptNumber?: string | null };
       })
       .then((payload) => {
         if (!active) return;
@@ -1562,7 +1634,7 @@ function DonationResultPage({ cancelled = false }: { cancelled?: boolean }) {
   const title = state === 'confirmed' ? <>Your gift is <em>confirmed.</em></> : state === 'refunded' ? <>Your gift was <em>refunded.</em></> : state === 'cancelled' ? <>You can return <em>whenever you’re ready.</em></> : state === 'failed' ? <>Payment was not <em>confirmed.</em></> : state === 'pending' || state === 'loading' ? <>Checking your <em>gift status.</em></> : <>We couldn’t verify <em>that payment.</em></>;
   const description = state === 'confirmed' ? 'The payment provider has confirmed this transaction. Thank you for your generosity.' : state === 'refunded' ? 'Our payment records show this gift as refunded. For help, use the current public contact details in the site footer.' : state === 'cancelled' ? 'No payment confirmation was received. You can return to the giving page if you would like to try again.' : state === 'failed' ? 'The payment provider did not confirm this transaction. If you believe this is an error, check with your payment provider before retrying.' : state === 'pending' || state === 'loading' ? 'We are checking the payment directly with the provider. Please wait before trying again.' : 'This page cannot confirm a payment unless the server can verify it with the payment provider.';
   const amountMajor = result ? Number(result.amountMinor) / 100 : 0;
-  return <main id="main-content" className="inner-page donation-result-page"><PageHero kicker="DONATION STATUS" crumb="Donation status" title={title} description={description} /><section className="page-section"><div className="page-container donation-result-wrap"><div className={`donation-result-card result-${state}`}><span className="result-icon">{state === 'confirmed' ? <Check size={24} /> : state === 'loading' || state === 'pending' ? <Wallet size={24} /> : <CircleHelp size={24} />}</span><p className="proposal-label proposal-label-green">{state === 'confirmed' ? 'PAYMENT CONFIRMED BY PROVIDER' : state === 'refunded' ? 'REFUND RECORDED' : state === 'loading' ? 'VERIFYING WITH PROVIDER' : state === 'pending' ? 'PAYMENT IS STILL PENDING' : state === 'cancelled' ? 'CHECKOUT NOT COMPLETED' : 'STATUS NOT CONFIRMED'}</p><h2>{state === 'confirmed' ? 'Thank you for your generosity.' : state === 'refunded' ? 'The refunded status is recorded.' : state === 'loading' ? 'Please wait while we verify.' : state === 'pending' ? 'Your payment is still processing.' : state === 'cancelled' ? 'No charge has been confirmed.' : 'No successful payment is recorded.'}</h2><p>{state === 'confirmed' ? 'Your payment is confirmed. Online receipts are not issued by this page; please keep the reference above for your records.' : state === 'refunded' ? 'This refund status was verified against the EVFC payment record.' : state === 'loading' ? 'This page will show success only after a server-side provider verification.' : state === 'pending' ? 'Do not submit another payment while the provider is still processing this one.' : state === 'cancelled' ? 'You may return to the donation page if you still want to give.' : 'No payment details or card information are shown on this page.'}</p>{result && <div className="result-summary"><div><span>Reference</span><strong>{result.reference}</strong></div><div><span>Status</span><strong>{result.status}</strong></div>{state === 'confirmed' && <div><span>Confirmed gift</span><strong>{formatCurrency(amountMajor, result.currency)}</strong></div>}</div>}{state === 'pending' && <button className="button button-dark" type="button" onClick={() => setAttempt((value) => value + 1)}>Check again <ArrowRight size={15} /></button>}{state === 'unavailable' && reference && <button className="button button-dark" type="button" onClick={() => setAttempt((value) => value + 1)}>Retry verification <ArrowRight size={15} /></button>}<div className="result-links"><a href="/donate">Return to giving <ArrowRight size={14} /></a><a href="/">EVFC home <ArrowUpRight size={14} /></a></div></div></div></section></main>;
+  return <main id="main-content" className="inner-page donation-result-page"><PageHero kicker="DONATION STATUS" crumb="Donation status" title={title} description={description} /><section className="page-section"><div className="page-container donation-result-wrap"><div className={`donation-result-card result-${state}`}><span className="result-icon">{state === 'confirmed' ? <Check size={24} /> : state === 'loading' || state === 'pending' ? <Wallet size={24} /> : <CircleHelp size={24} />}</span><p className="proposal-label proposal-label-green">{state === 'confirmed' ? 'PAYMENT CONFIRMED BY PROVIDER' : state === 'refunded' ? 'REFUND RECORDED' : state === 'loading' ? 'VERIFYING WITH PROVIDER' : state === 'pending' ? 'PAYMENT IS STILL PENDING' : state === 'cancelled' ? 'CHECKOUT NOT COMPLETED' : 'STATUS NOT CONFIRMED'}</p><h2>{state === 'confirmed' ? 'Thank you for your generosity.' : state === 'refunded' ? 'The refunded status is recorded.' : state === 'loading' ? 'Please wait while we verify.' : state === 'pending' ? 'Your payment is still processing.' : state === 'cancelled' ? 'No charge has been confirmed.' : 'No successful payment is recorded.'}</h2><p>{state === 'confirmed' ? 'Your payment is confirmed. A receipt has been emailed to the donor email address when delivery is configured; keep the reference and receipt number above for your records.' : state === 'refunded' ? 'This refund status was verified against the EVFC payment record.' : state === 'loading' ? 'This page will show success only after a server-side provider verification.' : state === 'pending' ? 'Do not submit another payment while the provider is still processing this one.' : state === 'cancelled' ? 'You may return to the donation page if you still want to give.' : 'No payment details or card information are shown on this page.'}</p>{result && <div className="result-summary"><div><span>Reference</span><strong>{result.reference}</strong></div><div><span>Status</span><strong>{result.status}</strong></div>{state === 'confirmed' && <div><span>Confirmed gift</span><strong>{formatCurrency(amountMajor, result.currency)}</strong></div>}{state === 'confirmed' && result.provider && <div><span>Paid via</span><strong>{result.provider}</strong></div>}{state === 'confirmed' && result.receiptNumber && <div><span>Receipt</span><strong>{result.receiptNumber}</strong></div>}</div>}{state === 'pending' && <button className="button button-dark" type="button" onClick={() => setAttempt((value) => value + 1)}>Check again <ArrowRight size={15} /></button>}{state === 'unavailable' && reference && <button className="button button-dark" type="button" onClick={() => setAttempt((value) => value + 1)}>Retry verification <ArrowRight size={15} /></button>}<div className="result-links"><a href="/donate">Return to giving <ArrowRight size={14} /></a><a href="/">EVFC home <ArrowUpRight size={14} /></a></div></div></div></section></main>;
 }
 
 type InterestMode = 'volunteer' | 'partner' | 'contact';
@@ -1777,7 +1849,7 @@ function App() {
     '/mission': 'Our mission and vision centre on dignity, wellbeing and meaningful opportunity for children, families and communities.',
     '/what-we-do': 'Explore EVFC’s priorities and learn how programme scope, availability and results will be published when confirmed.',
     '/causes': 'Explore EVFC’s priorities and learn how programme scope, availability and results will be published when confirmed.',
-    '/donate': 'Check current online-giving availability. One-time Paystack checkout is offered only when the required payment configuration is ready.',
+    '/donate': 'Check current online-giving availability. Hosted checkout is offered through the enabled payment providers only when the required payment configuration is ready.',
     '/impact': 'See EVFC’s reporting commitments and the current publication status of verified impact figures and reports.',
     '/standing-for-justice': 'Read EVFC’s advocacy position on human dignity, fairness and due process. This page is not legal advice or casework.',
     '/projects': 'Review EVFC’s project directory and publication status. Confirmed project profiles will be added when approved for publication.',

@@ -1,7 +1,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, ChevronRight, CircleHelp,
-  FileText, HandHeart, Heart, LayoutDashboard, LockKeyhole, LogOut, Mail,
+  CreditCard, FileText, HandHeart, Heart, LayoutDashboard, LockKeyhole, LogOut, Mail,
   RefreshCw, ShieldCheck, UsersRound, Wallet, X,
 } from 'lucide-react';
 import EvfcLogo from './EvfcLogo';
@@ -14,7 +14,9 @@ type AdminUser = { id: string; email: string; fullName: string; role: AdminRole;
 type AuthStatus = { staffLoginEnabled: boolean; donorLoginEnabled: boolean; reason?: string | null };
 type Capability = { canViewDonations: boolean; canManageCampaigns: boolean; canManageContent: boolean; canManageVolunteers: boolean; canManageTeam: boolean; canReadAudit: boolean };
 type Overview = { user: AdminUser; capabilities: Capability; counts: { donors: number | null; campaigns: number | null; activeCampaigns: number | null; volunteers: number | null; pendingVolunteers: number | null }; donationsByCurrency: { currency: string; status: string; amountMinor: string; count: number }[] | null };
-type Donation = { id: string; reference: string; status: string; frequency: string; currency: string; amountMinor: string; designation: string; anonymous: boolean; createdAt: string; confirmedAt: string | null; refundedAt: string | null; donor: { fullName: string | null; email: string } | null };
+type Donation = { id: string; reference: string; status: string; provider?: string; frequency: string; currency: string; amountMinor: string; designation: string; anonymous: boolean; receiptNumber?: string | null; failureCode?: string | null; createdAt: string; confirmedAt: string | null; refundedAt: string | null; donor: { fullName: string | null; email: string } | null };
+type GatewayInfo = { id: string; label: string; blurb: string; state: string; mode: string | null; configured: boolean; enabled: boolean; currencies: string[]; recurring: boolean; checkoutHosts: string[]; webhookPath: string; counts: { succeeded: number; pending: number; failed: number; refunded: number } };
+type WebhookEventRow = { provider: string; eventType: string; eventId: string; processedAt: string };
 type Campaign = { id: string; slug: string; title: string; summary: string; description: string; status: string; targetAmountMinor: string | null; targetCurrency: string | null; startsAt: string | null; endsAt: string | null; donationCount: number; updateCount: number; updatedAt: string };
 type Volunteer = { id: string; fullName: string; email: string; phone: string | null; location: string | null; interestArea: string; availability: string | null; status: string; createdAt: string };
 type Story = { id: string; slug: string; title: string; excerpt: string; body: string; imageUrl: string | null; imageAlt: string | null; status: string; factsVerifiedAt: string | null; consentVerifiedAt: string | null; publishedAt: string | null; updatedAt: string };
@@ -23,7 +25,7 @@ type AuditEvent = { id: string; action: string; entityType: string; entityId: st
 type Donor = { id: string; email: string; fullName: string | null; emailConsent: boolean };
 type DonorDonation = { id: string; reference: string; status: string; frequency: string; currency: string; amountMinor: string; designation: string; anonymous: boolean; createdAt: string; confirmedAt: string | null; refundedAt: string | null };
 type DonorSummary = { donationCount: number; confirmedCount: number; totalsByCurrency: { currency: string; status: string; amountMinor: string }[] };
-type AdminView = 'Overview' | 'Campaigns' | 'Donations' | 'Volunteers' | 'Website Studio' | 'Staff & roles' | 'Audit log';
+type AdminView = 'Overview' | 'Campaigns' | 'Donations' | 'Payment gateways' | 'Volunteers' | 'Website Studio' | 'Staff & roles' | 'Audit log';
 type DonorView = 'Overview' | 'Giving history';
 type ApiErrorShape = { error?: string; message?: string };
 
@@ -225,6 +227,7 @@ function AdminWorkspace({ user, onLogout, onUserChange }: { user: AdminUser; onL
       { label: 'Campaigns', icon: Heart, show: ['SUPER_ADMIN', 'ADMINISTRATOR', 'CAMPAIGN_MANAGER'].includes(user.role) || user.cmsPermissions?.some((grant) => grant.area === 'CAMPAIGNS' && (grant.canEdit || grant.canPublish)) === true },
       { label: 'Website Studio', icon: FileText, show: user.role === 'SUPER_ADMIN' || user.cmsPermissions?.some((grant) => grant.area !== 'CAMPAIGNS' && (grant.canEdit || grant.canPublish)) === true },
       { label: 'Donations', icon: Wallet, show: ['SUPER_ADMIN', 'FINANCE_OFFICER', 'AUDITOR'].includes(user.role) },
+      { label: 'Payment gateways', icon: CreditCard, show: ['SUPER_ADMIN', 'FINANCE_OFFICER', 'AUDITOR'].includes(user.role) },
       { label: 'Volunteers', icon: HandHeart, show: ['SUPER_ADMIN', 'ADMINISTRATOR', 'VOLUNTEER_COORDINATOR'].includes(user.role) },
       { label: 'Staff & roles', icon: UsersRound, show: user.role === 'SUPER_ADMIN' },
       { label: 'Audit log', icon: ShieldCheck, show: ['SUPER_ADMIN', 'AUDITOR'].includes(user.role) },
@@ -243,6 +246,12 @@ function AdminWorkspace({ user, onLogout, onUserChange }: { user: AdminUser; onL
         result = { overview: payload };
       } else if (active === 'Donations') {
         result = await apiRequest<{ donations: Donation[] }>('/api/admin/donations?limit=100');
+      } else if (active === 'Payment gateways') {
+        const [gatewaysPayload, eventsPayload] = await Promise.all([
+          apiRequest<{ gateways: GatewayInfo[]; recentEvents: WebhookEventRow[] }>('/api/admin/payments/gateways'),
+          apiRequest<{ events: WebhookEventRow[] }>('/api/admin/payments/events'),
+        ]);
+        result = { gateways: gatewaysPayload.gateways, gatewayEvents: gatewaysPayload.recentEvents, events: eventsPayload.events };
       } else if (active === 'Campaigns') {
         result = await apiRequest<{ campaigns: Campaign[] }>('/api/admin/campaigns');
       } else if (active === 'Volunteers') {
@@ -315,13 +324,14 @@ function AdminWorkspace({ user, onLogout, onUserChange }: { user: AdminUser; onL
 
   const titles: Record<AdminView, string> = {
     Overview: `Good day, ${user.fullName.split(/\s+/)[0] || 'team'}`,
-    Campaigns: 'Campaign management', Donations: 'Verified giving records', Volunteers: 'Volunteer applications',
+    Campaigns: 'Campaign management', Donations: 'Verified giving records', 'Payment gateways': 'Payment gateway management', Volunteers: 'Volunteer applications',
     'Website Studio': 'Website Studio', 'Staff & roles': 'Staff, roles & settings', 'Audit log': 'Security & activity log',
   };
   const descriptions: Record<AdminView, string> = {
     Overview: 'A live view of the records your staff role is allowed to access.',
     Campaigns: 'Create and update campaign records. Public publication requires Super Admin approval.',
     Donations: 'Payment records are shown from the server-side ledger; no payment or refund actions are simulated.',
+    'Payment gateways': 'Enable providers, review checkout status and monitor signed webhook activity. Secrets remain server-side.',
     Volunteers: 'Review volunteer enquiries and update their workflow status.',
     'Website Studio': 'Create pages, manage partners, media and news, and maintain EVFC’s approved brand, navigation and website settings.',
     'Staff & roles': 'Manage individual staff access and selected public website settings.',
@@ -374,6 +384,7 @@ function AdminActivePanel({ active, user, data, overview, mutate, setFlash, refr
 }) {
   if (active === 'Overview') return <OverviewPanel overview={overview} />;
   if (active === 'Donations') return <DonationsPanel donations={(data.donations as Donation[] | undefined) || []} role={user.role} />;
+  if (active === 'Payment gateways') return <GatewaysPanel gateways={(data.gateways as GatewayInfo[] | undefined) || []} events={(data.events as WebhookEventRow[] | undefined) || []} user={user} mutate={mutate} setFlash={setFlash} refresh={refresh} />;
   if (active === 'Campaigns') return <CampaignsPanel campaigns={(data.campaigns as Campaign[] | undefined) || []} user={user} mutate={mutate} />;
   if (active === 'Volunteers') return <VolunteersPanel applications={(data.applications as Volunteer[] | undefined) || []} mutate={mutate} />;
   if (active === 'Website Studio') return <WebsiteStudioPanel user={user} data={data} mutate={mutate} refresh={refresh} setFlash={setFlash} />;
@@ -399,8 +410,78 @@ function OverviewPanel({ overview }: { overview: Overview | null }) {
   </>;
 }
 
+function GatewaysPanel({ gateways, events, user, mutate, setFlash, refresh }: {
+  gateways: GatewayInfo[];
+  events: WebhookEventRow[];
+  user: AdminUser;
+  mutate: (path: string, body: unknown, method?: string) => Promise<boolean>;
+  setFlash: (message: string) => void;
+  refresh: () => void;
+}) {
+  const [busy, setBusy] = useState('');
+  const isSuperAdmin = user.role === 'SUPER_ADMIN';
+  const toggleGateway = async (gateway: GatewayInfo) => {
+    setBusy(gateway.id);
+    const ok = await mutate(`/api/admin/payments/gateways/${gateway.id}`, { isEnabled: !gateway.enabled }, 'PATCH');
+    setBusy('');
+    if (ok) {
+      setFlash(`${gateway.label} ${gateway.enabled ? 'disabled' : 'enabled'} for checkout.`);
+      refresh();
+    } else {
+      setFlash(`The ${gateway.label} setting could not be changed.`);
+    }
+  };
+  const stateLabels: Record<string, string> = { NOT_CONFIGURED: 'NOT CONFIGURED', DISABLED: 'DISABLED', SANDBOX: 'SANDBOX', LIVE: 'LIVE', ERROR: 'ERROR' };
+  return <div className="dashboard-stack">
+    <section className="dashboard-panel">
+      <PanelHeading title="Payment gateways" subtitle="Enable or disable donation providers, review currencies, mode and webhook health. Secrets stay in the server environment and are never displayed here." />
+      <div className="gateway-grid">
+        {gateways.map((gateway) => (
+          <article className="gateway-card" key={gateway.id}>
+            <div className="gateway-card-head">
+              <span className={`provider-logo provider-logo-${gateway.id.toLowerCase()}`}>{gateway.label}</span>
+              <span className={`gateway-state gateway-state-${gateway.state.toLowerCase()}`}>{stateLabels[gateway.state] ?? gateway.state}</span>
+            </div>
+            <p className="gateway-blurb">{gateway.blurb}</p>
+            <dl className="gateway-facts">
+              <div><dt>Mode</dt><dd>{gateway.mode ? gateway.mode === 'live' ? 'Live' : 'Test / sandbox' : '—'}</dd></div>
+              <div><dt>Currencies</dt><dd>{gateway.currencies.join(', ') || '—'}</dd></div>
+              <div><dt>Recurring</dt><dd>{gateway.recurring ? 'Supported' : 'One-time only'}</dd></div>
+              <div><dt>Secrets</dt><dd>{gateway.configured ? 'Configured server-side' : 'Not configured'}</dd></div>
+              <div className="gateway-fact-wide"><dt>Webhook</dt><dd><code>{gateway.webhookPath}</code></dd></div>
+            </dl>
+            <div className="gateway-counts">
+              <span className="gateway-count-succeeded"><strong>{gateway.counts.succeeded}</strong> succeeded</span>
+              <span><strong>{gateway.counts.pending}</strong> pending</span>
+              <span><strong>{gateway.counts.failed}</strong> failed</span>
+              <span><strong>{gateway.counts.refunded}</strong> refunded</span>
+            </div>
+            <div className="gateway-actions">
+              {isSuperAdmin
+                ? <button className={`dashboard-button ${gateway.enabled ? 'dashboard-button-secondary' : 'dashboard-button-primary'}`} type="button" disabled={busy === gateway.id || !gateway.configured} onClick={() => void toggleGateway(gateway)}>{busy === gateway.id ? 'Saving…' : gateway.enabled ? 'Disable gateway' : 'Enable gateway'}</button>
+                : <span className="gateway-role-note">A Super Admin can change gateway status.</span>}
+              {!gateway.configured && <span className="gateway-hint">Add this provider’s keys to the server environment first.</span>}
+            </div>
+          </article>
+        ))}
+        {!gateways.length && <p className="dashboard-table-empty">Gateway settings are unavailable.</p>}
+      </div>
+      <p className="gateway-policy-note">Provider secrets are write-only environment values. PayPal and Stripe stay disabled until EVFC accounts are approved, and no gateway may be switched to live mode before sandbox end-to-end testing passes.</p>
+    </section>
+    <section className="dashboard-panel">
+      <PanelHeading title="Integration logs" subtitle="Signed webhook events received from the gateways, newest first." />
+      <div className="dashboard-table-wrap">
+        <table className="dashboard-table">
+          <thead><tr><th>Received</th><th>Provider</th><th>Event</th><th>Event ID</th></tr></thead>
+          <tbody>{events.length ? events.map((event) => <tr key={`${event.provider}-${event.eventId}`}><td>{formatDate(event.processedAt)}</td><td>{displayStatus(event.provider)}</td><td>{event.eventType}</td><td><code>{event.eventId}</code></td></tr>) : <tr><td colSpan={4} className="dashboard-table-empty">No webhook events have been received.</td></tr>}</tbody>
+        </table>
+      </div>
+    </section>
+  </div>;
+}
+
 function DonationsPanel({ donations, role }: { donations: Donation[]; role: AdminRole }) {
-  return <section className="dashboard-panel"><PanelHeading title="Donation ledger" subtitle="Amounts are stored as minor currency units. Refund or payment changes must be performed through the configured provider and verified ledger." /><div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Reference</th><th>Date</th><th>Donor</th><th>Designation</th><th>Amount</th><th>Status</th></tr></thead><tbody>{donations.length ? donations.map((donation) => <tr key={donation.id}><td><code>{donation.reference}</code></td><td>{formatDate(donation.createdAt)}</td><td>{donation.anonymous || role === 'AUDITOR' ? 'Private' : donation.donor?.fullName || donation.donor?.email || '—'}</td><td>{displayStatus(donation.designation)}</td><td>{formatMinor(donation.amountMinor, donation.currency)}</td><td><StatusBadge status={donation.status} /></td></tr>) : <tr><td colSpan={6} className="dashboard-table-empty">No donation records are available.</td></tr>}</tbody></table></div><p className="dashboard-footnote">No card details are stored or shown. Payment success is determined by server-side provider verification.</p></section>;
+  return <section className="dashboard-panel"><PanelHeading title="Donation ledger" subtitle="Amounts are stored as minor currency units. Only provider-verified Successful gifts count toward campaign totals. Refunds are performed in the provider dashboard and synced through webhooks." /><div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Reference</th><th>Date</th><th>Donor</th><th>Method</th><th>Designation</th><th>Amount</th><th>Status</th></tr></thead><tbody>{donations.length ? donations.map((donation) => <tr key={donation.id}><td><code>{donation.reference}</code>{donation.receiptNumber && <small className="dashboard-cell-sub">Receipt {donation.receiptNumber}</small>}</td><td>{formatDate(donation.createdAt)}</td><td>{donation.anonymous || role === 'AUDITOR' ? 'Private' : donation.donor?.fullName || donation.donor?.email || '—'}</td><td>{donation.provider ? displayStatus(donation.provider) : '—'}</td><td>{displayStatus(donation.designation)}</td><td>{formatMinor(donation.amountMinor, donation.currency)}</td><td><StatusBadge status={donation.status} /></td></tr>) : <tr><td colSpan={7} className="dashboard-table-empty">No donation records are available.</td></tr>}</tbody></table></div><p className="dashboard-footnote">No card details are stored or shown. Payment success is determined by server-side provider verification.</p></section>;
 }
 
 function CampaignsPanel({ campaigns, user, mutate }: { campaigns: Campaign[]; user: AdminUser; mutate: (path: string, body: unknown, method?: string) => Promise<boolean> }) {

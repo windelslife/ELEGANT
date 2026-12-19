@@ -14,6 +14,7 @@ enum DonationStatus {
   FAILED
   REFUNDED
   CANCELLED
+  PARTIALLY_REFUNDED
 }
 
 enum DonationFrequency {
@@ -109,6 +110,8 @@ model Donation {
   designation           String            @default("general") @db.VarChar(80)
   anonymous             Boolean           @default(false)
   failureCode           String?           @db.VarChar(80)
+  receiptNumber         String?           @unique @db.VarChar(40)
+  refundedAmountMinor   BigInt?
   createdAt             DateTime          @default(now())
   updatedAt             DateTime          @updatedAt
   confirmedAt           DateTime?
@@ -314,6 +317,13 @@ model WebhookEvent {
 
   @@unique([provider, eventId])
   @@index([processedAt])
+}
+
+model PaymentGatewayConfig {
+  provider          PaymentProvider @id
+  isEnabled         Boolean         @default(false)
+  allowedCurrencies String?         @db.VarChar(120)
+  updatedAt         DateTime        @updatedAt
 }
 
 model ContentPage {
