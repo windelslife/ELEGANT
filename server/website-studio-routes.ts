@@ -75,6 +75,10 @@ const categoryUpdateSchema = categorySchema.partial().strict().refine((body) => 
 const settingsSchema = z.object({
   announcement: z.string().trim().max(180),
   contactEmail: z.string().trim().max(254).refine((value) => value === '' || z.string().email().max(254).safeParse(value).success, 'Enter a valid email address or leave it blank.'),
+  newsletterKicker: z.string().trim().max(80).optional(),
+  newsletterTitle: z.string().trim().max(120).optional(),
+  newsletterDescription: z.string().trim().max(400).optional(),
+  newsletterConsent: z.string().trim().max(400).optional(),
 }).strict();
 const brandSchema = z.object({
   palette: z.enum(['forest', 'ocean', 'copper', 'sand']),
@@ -1900,9 +1904,20 @@ adminStudioRouter.get('/settings', requireCmsAccess(CmsArea.SETTINGS), async (_r
   const database = getPrisma();
   if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
   try {
-    const records = await database.siteSetting.findMany({ where: { key: { in: ['site.announcement', 'site.contactEmail', 'cms.brand', 'cms.navigation'] } }, select: { key: true, value: true } });
+    const records = await database.siteSetting.findMany({ where: { key: { in: ['site.announcement', 'site.contactEmail', 'site.newsletterKicker', 'site.newsletterTitle', 'site.newsletterDescription', 'site.newsletterConsent', 'cms.brand', 'cms.navigation'] } }, select: { key: true, value: true } });
     const values = Object.fromEntries(records.map((record) => [record.key, record.value]));
-    response.json({ settings: { announcement: typeof values['site.announcement'] === 'string' ? values['site.announcement'] : '', contactEmail: typeof values['site.contactEmail'] === 'string' ? values['site.contactEmail'] : '' }, brand: values['cms.brand'] || { palette: 'forest', tagline: '' }, navigation: values['cms.navigation'] || defaultNavigation });
+    response.json({
+      settings: {
+        announcement: typeof values['site.announcement'] === 'string' ? values['site.announcement'] : '',
+        contactEmail: typeof values['site.contactEmail'] === 'string' ? values['site.contactEmail'] : '',
+        newsletterKicker: typeof values['site.newsletterKicker'] === 'string' ? values['site.newsletterKicker'] : '',
+        newsletterTitle: typeof values['site.newsletterTitle'] === 'string' ? values['site.newsletterTitle'] : '',
+        newsletterDescription: typeof values['site.newsletterDescription'] === 'string' ? values['site.newsletterDescription'] : '',
+        newsletterConsent: typeof values['site.newsletterConsent'] === 'string' ? values['site.newsletterConsent'] : '',
+      },
+      brand: values['cms.brand'] || { palette: 'forest', tagline: '' },
+      navigation: values['cms.navigation'] || defaultNavigation,
+    });
   } catch { response.status(503).json({ error: 'CMS_SETTINGS_UNAVAILABLE' }); }
 });
 
@@ -1914,11 +1929,22 @@ adminStudioRouter.patch('/settings', requireTrustedMutation, requireCmsAccess(Cm
   const actor = currentAdmin(response)!;
   try {
     await database.$transaction(async (transaction) => {
-      const settings = { announcement: parsed.data.announcement, contactEmail: parsed.data.contactEmail };
+      const settings = {
+        announcement: parsed.data.announcement,
+        contactEmail: parsed.data.contactEmail,
+        newsletterKicker: parsed.data.newsletterKicker ?? '',
+        newsletterTitle: parsed.data.newsletterTitle ?? '',
+        newsletterDescription: parsed.data.newsletterDescription ?? '',
+        newsletterConsent: parsed.data.newsletterConsent ?? '',
+      };
       await upsertSetting(transaction, 'site.announcement', parsed.data.announcement, 'Public announcement message', actor.id);
       await upsertSetting(transaction, 'site.contactEmail', parsed.data.contactEmail, 'Public contact email', actor.id);
+      await upsertSetting(transaction, 'site.newsletterKicker', settings.newsletterKicker, 'Newsletter section kicker', actor.id);
+      await upsertSetting(transaction, 'site.newsletterTitle', settings.newsletterTitle, 'Newsletter section headline', actor.id);
+      await upsertSetting(transaction, 'site.newsletterDescription', settings.newsletterDescription, 'Newsletter section description', actor.id);
+      await upsertSetting(transaction, 'site.newsletterConsent', settings.newsletterConsent, 'Newsletter consent text', actor.id);
       await saveRevision(transaction, 'SITE_SETTINGS', 'website', settings, actor.id);
-      await recordAudit(transaction, actor.id, 'website.settings.updated', 'SiteSetting', 'website', { keys: ['site.announcement', 'site.contactEmail'] });
+      await recordAudit(transaction, actor.id, 'website.settings.updated', 'SiteSetting', 'website', { keys: ['site.announcement', 'site.contactEmail', 'site.newsletterKicker', 'site.newsletterTitle', 'site.newsletterDescription', 'site.newsletterConsent'] });
     });
     response.json({ settings: parsed.data });
   } catch { response.status(503).json({ error: 'CMS_SETTINGS_UPDATE_FAILED' }); }
@@ -2245,7 +2271,7 @@ publicStudioRouter.get('/settings', async (_request, response) => {
   const database = getPrisma();
   if (!database) { response.json({ settings: {} }); return; }
   try {
-    const records = await database.siteSetting.findMany({ where: { key: { in: ['site.announcement', 'site.contactEmail', 'cms.brand', 'cms.navigation'] } }, select: { key: true, value: true } });
+    const records = await database.siteSetting.findMany({ where: { key: { in: ['site.announcement', 'site.contactEmail', 'site.newsletterKicker', 'site.newsletterTitle', 'site.newsletterDescription', 'site.newsletterConsent', 'cms.brand', 'cms.navigation'] } }, select: { key: true, value: true } });
     const values = Object.fromEntries(records.map((record) => [record.key, record.value]));
     const navigation = decodeSetting(values['cms.navigation'] as Prisma.JsonValue | undefined) || defaultNavigation;
     const brand = decodeSetting(values['cms.brand'] as Prisma.JsonValue | undefined) || { palette: 'forest', tagline: '' };
@@ -2253,6 +2279,10 @@ publicStudioRouter.get('/settings', async (_request, response) => {
     response.json({ settings: {
       announcement: typeof values['site.announcement'] === 'string' ? values['site.announcement'] : '',
       contactEmail: typeof values['site.contactEmail'] === 'string' ? values['site.contactEmail'] : '',
+      newsletterKicker: typeof values['site.newsletterKicker'] === 'string' ? values['site.newsletterKicker'] : '',
+      newsletterTitle: typeof values['site.newsletterTitle'] === 'string' ? values['site.newsletterTitle'] : '',
+      newsletterDescription: typeof values['site.newsletterDescription'] === 'string' ? values['site.newsletterDescription'] : '',
+      newsletterConsent: typeof values['site.newsletterConsent'] === 'string' ? values['site.newsletterConsent'] : '',
       brand,
       navigation,
     } });

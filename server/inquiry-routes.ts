@@ -10,6 +10,8 @@ import {
   partnershipInquirySchema,
   volunteerInquirySchema,
 } from './inquiry-rules.js';
+import { confirmationUrl, doubleOptInEnabled, newToken } from './newsletter-rules.js';
+import { sendNewsletterConfirmation } from './email.js';
 
 export const inquiryRouter = Router();
 
@@ -87,12 +89,82 @@ inquiryRouter.post('/newsletter', inquiryLimiter, async (request, response) => {
   if (!database) { response.status(503).json({ error: 'INQUIRY_UNAVAILABLE' }); return; }
   try {
     const email = normalizeEmail(parsed.data.email);
+    const now = new Date();
+    const consentText = parsed.data.consentText?.trim() || 'I agree to receive email updates from EVFC. I understand that I can unsubscribe at any time.';
+    const source = parsed.data.source || 'footer_form';
+    const optIn = doubleOptInEnabled();
     const existing = await database.newsletterSubscriber.findUnique({ where: { email } });
+    let confirmationToken: string | null = null;
     if (!existing) {
-      await database.newsletterSubscriber.create({ data: { email, consentAt: new Date() } });
-    } else if (existing.unsubscribedAt) {
-      await database.newsletterSubscriber.update({ where: { email }, data: { unsubscribedAt: null, confirmedAt: null, consentAt: new Date() } });
+      const created = await database.newsletterSubscriber.create({
+        data: {
+          email,
+          source,
+          consentAt: now,
+          consentText,
+          status: optIn ? 'PENDING' : 'SUBSCRIBED',
+          confirmToken: optIn ? newToken() : null,
+          unsubscribeToken: newToken(),
+          ...(optIn ? {} : { confirmedAt: now }),
+        },
+      });
+      confirmationToken = created.confirmToken;
+    } else if (existing.status === 'UNSUBSCRIBED') {
+      const resubscribed = await database.newsletterSubscriber.update({
+        where: { email },
+        data: {
+          status: optIn ? 'PENDING' : 'SUBSCRIBED',
+          source,
+          consentAt: now,
+          consentText,
+          unsubscribedAt: null,
+          confirmedAt: optIn ? null : now,
+          confirmToken: optIn ? newToken() : null,
+          unsubscribeToken: existing.unsubscribeToken || newToken(),
+        },
+      });
+      confirmationToken = resubscribed.confirmToken;
     }
+    if (confirmationToken) {
+      const url = confirmationUrl(confirmationToken);
+      if (url) void sendNewsletterConfirmation(email, url).catch(() => undefined);
+    }
+    // Duplicate of an active subscription: acknowledge identically so addresses cannot be probed.
     response.json(inquiryAcceptedResponse);
   } catch { response.status(503).json({ error: 'INQUIRY_SUBMISSION_FAILED' }); }
+});
+
+inquiryRouter.get('/newsletter/confirm', inquiryLimiter, async (request, response) => {
+  const token = typeof request.query.token === 'string' ? request.query.token.trim() : '';
+  if (!/^[0-9a-f]{48}$/i.test(token)) { response.status(400).json({ error: 'INVALID_TOKEN' }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'INQUIRY_UNAVAILABLE' }); return; }
+  try {
+    const subscriber = await database.newsletterSubscriber.findUnique({ where: { confirmToken: token } });
+    if (!subscriber) { response.status(404).json({ error: 'TOKEN_NOT_FOUND' }); return; }
+    if (subscriber.status === 'UNSUBSCRIBED') { response.json({ confirmed: false, reason: 'UNSUBSCRIBED' }); return; }
+    await database.newsletterSubscriber.update({
+      where: { id: subscriber.id },
+      data: { status: 'SUBSCRIBED', confirmedAt: new Date(), confirmToken: null, unsubscribedAt: null },
+    });
+    response.json({ confirmed: true });
+  } catch { response.status(503).json({ error: 'INQUIRY_UNAVAILABLE' }); }
+});
+
+inquiryRouter.get('/newsletter/unsubscribe', inquiryLimiter, async (request, response) => {
+  const token = typeof request.query.token === 'string' ? request.query.token.trim() : '';
+  if (!/^[0-9a-f]{48}$/i.test(token)) { response.status(400).json({ error: 'INVALID_TOKEN' }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'INQUIRY_UNAVAILABLE' }); return; }
+  try {
+    const subscriber = await database.newsletterSubscriber.findUnique({ where: { unsubscribeToken: token } });
+    if (!subscriber) { response.status(404).json({ error: 'TOKEN_NOT_FOUND' }); return; }
+    if (subscriber.status !== 'UNSUBSCRIBED') {
+      await database.newsletterSubscriber.update({
+        where: { id: subscriber.id },
+        data: { status: 'UNSUBSCRIBED', unsubscribedAt: new Date(), confirmToken: null },
+      });
+    }
+    response.json({ unsubscribed: true });
+  } catch { response.status(503).json({ error: 'INQUIRY_UNAVAILABLE' }); }
 });

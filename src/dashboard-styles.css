@@ -471,3 +471,17 @@
   .studio-permission-row > strong, .studio-permission-row > label { font-size: 8px; }
   .studio-preview-body { padding: 18px 15px; }
 }
+
+/* Newsletter management */
+.newsletter-admin-tabs { display: inline-flex; border: 1px solid #dde2d8; background: #f6f7f3; }
+.newsletter-admin-tabs button { border: 0; background: transparent; padding: 8px 16px; font-size: 12px; font-weight: 600; color: #5c6b62; cursor: pointer; }
+.newsletter-admin-tabs button.active { background: #183f33; color: #fdfbf3; }
+.newsletter-count-chips { display: flex; flex-wrap: wrap; gap: 10px; margin: 4px 0 12px; }
+.newsletter-count-chips span { font-size: 12px; color: #5c6b62; background: #f4f6f2; border: 1px solid #e4e8e1; padding: 6px 12px; }
+.newsletter-count-chips strong { color: #1c2f25; font-size: 15px; margin-right: 4px; }
+.newsletter-admin-toolbar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+.newsletter-admin-toolbar input[type="search"] { flex: 1 1 240px; min-height: 38px; padding: 8px 12px; border: 1px solid #d5d9d1; background: #fff; font-size: 13px; color: #22302a; }
+.newsletter-admin-toolbar select { min-height: 38px; padding: 6px 10px; border: 1px solid #d5d9d1; background: #fff; font-size: 13px; color: #22302a; }
+.newsletter-campaign-actions { white-space: nowrap; }
+.newsletter-campaign-actions .dashboard-text-control + .dashboard-text-control { margin-left: 10px; }
+.studio-settings-divider { grid-column: 1 / -1; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #8a6f3c; border-top: 1px solid #e4e8e1; padding-top: 14px; margin-top: 4px; }

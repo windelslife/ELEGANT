@@ -39,6 +39,8 @@ export const newsletterSubscriptionSchema = z.object({
   email: emailSchema,
   consent: consentSchema,
   website: honeypotSchema,
+  source: z.enum(['footer_form', 'site_banner', 'admin_manual', 'import']).optional(),
+  consentText: z.string().trim().max(400).optional(),
 }).strict();
 
 export type ContactInquiryInput = z.infer<typeof contactInquirySchema>;

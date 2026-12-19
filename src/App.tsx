@@ -48,7 +48,7 @@ type PublicImpactMetric = { key: string; label: string; value: string; unit: str
 type PublicImpactReport = { id: string; title: string; reportingYear: number; fileUrl: string; reviewedAt: string | null; publishedAt: string | null };
 type PublicImpactData = { metrics: PublicImpactMetric[]; reports: PublicImpactReport[] };
 type PublicNavGroup = { title: string; links: PageLink[] };
-type PublicSiteSettings = { announcement?: string; contactEmail?: string; brand?: { palette?: string; tagline?: string }; navigation?: { main?: PublicNavGroup[]; footer?: PublicNavGroup[] } };
+type PublicSiteSettings = { announcement?: string; contactEmail?: string; newsletterKicker?: string; newsletterTitle?: string; newsletterDescription?: string; newsletterConsent?: string; brand?: { palette?: string; tagline?: string }; navigation?: { main?: PublicNavGroup[]; footer?: PublicNavGroup[] } };
 
 const currencyLocales: Record<Currency, string> = {
   NGN: 'en-NG', USD: 'en-US', GBP: 'en-GB', EUR: 'en-IE', CAD: 'en-CA',
@@ -186,13 +186,21 @@ const defaultFooterNavigation: PublicNavGroup[] = [
   { title: 'TAKE PART', links: [{ label: 'Donate', href: '/donate' }, { label: 'Volunteer', href: '/volunteer' }, { label: 'Become a partner', href: '/partners' }, { label: 'Fundraise for EVFC', href: '/fundraise' }, { label: 'Events', href: '/events' }, { label: 'Donation policy', href: '/donation-policy' }, { label: 'Donor portal', href: '/donor' }] },
 ];
 
-function SiteFooter({ contactEmail, footerGroups = defaultFooterNavigation, tagline }: { contactEmail?: string; footerGroups?: PublicNavGroup[]; tagline?: string }) {
+function SiteFooter({ contactEmail, footerGroups = defaultFooterNavigation, tagline, newsletter }: { contactEmail?: string; footerGroups?: PublicNavGroup[]; tagline?: string; newsletter?: { kicker?: string; title?: string; description?: string; consent?: string } }) {
+  const kicker = newsletter?.kicker?.trim() || 'STAY CONNECTED WITH EVFC';
+  const title = newsletter?.title?.trim() || 'Updates with Purpose.';
+  const description = newsletter?.description?.trim() || 'Receive our latest news, programme updates, inspiring stories, and opportunities to make a difference in the lives of others.';
+  const consent = newsletter?.consent?.trim() || 'I agree to receive email updates from EVFC. I understand that I can unsubscribe at any time.';
   return (
     <>
-      <section className="footer-newsletter">
+      <section className="footer-newsletter" aria-labelledby="newsletter-heading">
         <div className="newsletter-inner page-container">
-          <div><span className="newsletter-kicker">STAY CONNECTED WITH EVFC</span><h2>Updates with purpose.</h2><p>Our news, programme updates and ways to take part will be shared here.</p></div>
-          <NewsletterForm />
+          <div className="newsletter-intro">
+            <span className="newsletter-kicker"><span className="newsletter-kicker-line" aria-hidden="true" />{kicker}</span>
+            <h2 id="newsletter-heading">{title}</h2>
+            <p className="newsletter-description">{description}</p>
+          </div>
+          <NewsletterForm consentText={consent} />
         </div>
       </section>
       <footer className="site-footer">
@@ -337,7 +345,7 @@ function SiteShell({ children }: { children: ReactNode }) {
       <AnnouncementBar message={settings.announcement} />
       <SiteHeader navigation={settings.navigation?.main || defaultMainNavigation} />
       {cmsPage ? pathname === '/' ? <CmsHomePage page={cmsPage} partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : <CmsPublicPage page={cmsPage} /> : cmsArticle ? <CmsPostArticle post={cmsArticle} /> : pathname === '/stories' && cmsStories.length ? <CmsStoriesPage stories={cmsStories} /> : pathname === '/campaigns' && cmsCampaigns.length ? <CmsCampaignsPage campaigns={cmsCampaigns} /> : pathname === '/news' && cmsPosts.length ? <CmsPostsPage posts={cmsPosts} /> : pathname === '/' ? <HomePage partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : pathname === '/leadership' ? <LeadershipDirectoryPage data={leadershipData} /> : pathname === '/impact' ? <ImpactPage impact={impactData} /> : pathname === '/events' ? <EventsPage events={eventsData} /> : pathname.startsWith('/events/') ? eventDetailLoaded ? eventDetail ? <EventDetailPage event={eventDetail} /> : <EventNotFound /> : <EventDetailLoading /> : pathname === '/gallery' ? <GalleryPage images={galleryData} /> : pathname.startsWith('/leadership/') ? leadershipProfileLoaded ? leadershipMember ? <LeadershipProfilePage member={leadershipMember} /> : <LeadershipNotFound /> : <LeadershipProfileLoading /> : children}
-      <SiteFooter contactEmail={settings.contactEmail} footerGroups={settings.navigation?.footer || defaultFooterNavigation} tagline={settings.brand?.tagline} />
+      <SiteFooter contactEmail={settings.contactEmail} footerGroups={settings.navigation?.footer || defaultFooterNavigation} tagline={settings.brand?.tagline} newsletter={{ kicker: settings.newsletterKicker, title: settings.newsletterTitle, description: settings.newsletterDescription, consent: settings.newsletterConsent }} />
     </div>
   );
 }
@@ -1768,13 +1776,23 @@ function InterestForm({ mode }: { mode: InterestMode }) {
   );
 }
 
-function NewsletterForm() {
+function NewsletterForm({ consentText }: { consentText: string }) {
   const [phase, setPhase] = useState<'idle' | 'sending' | 'done'>('idle');
   const [error, setError] = useState('');
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (phase === 'sending') return;
     const form = event.currentTarget;
+    const email = String(new FormData(form).get('email') || '').trim();
+    const consent = new FormData(form).get('consent') === 'on';
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    if (!consent) {
+      setError('Please confirm your consent to receive email updates.');
+      return;
+    }
     setPhase('sending');
     setError('');
     const entries = Object.fromEntries(new FormData(form).entries());
@@ -1783,8 +1801,10 @@ function NewsletterForm() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: entries.email,
-          consent: entries.consent === 'on',
+          email,
+          consent,
+          source: 'footer_form',
+          consentText,
           website: typeof entries.website === 'string' ? entries.website : '',
         }),
       });
@@ -1795,17 +1815,75 @@ function NewsletterForm() {
       setError('We could not complete that just now. Please try again.');
     }
   };
-  if (phase === 'done') return <div className="newsletter-form newsletter-status" role="status"><span>YOU’RE ON THE LIST</span><small>Thank you — EVFC updates will arrive in your inbox.</small></div>;
+  if (phase === 'done') {
+    return (
+      <div className="newsletter-form newsletter-success" role="status">
+        <span className="newsletter-success-icon" aria-hidden="true"><Check size={18} /></span>
+        <div className="newsletter-success-copy">
+          <strong>You’re on the list.</strong>
+          <p>Thank you — EVFC updates will arrive in your inbox. You can unsubscribe at any time using the link in every email.</p>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="newsletter-form">
-      <form onSubmit={submit}>
-        <input type="email" name="email" required maxLength={254} placeholder="Your email address" aria-label="Email address" autoComplete="email" />
-        <button className="button button-dark" type="submit" disabled={phase === 'sending'}>{phase === 'sending' ? 'Joining…' : 'Subscribe'} <ArrowRight size={14} /></button>
-        <label className="newsletter-consent"><input type="checkbox" name="consent" required /> I agree to receive email updates from EVFC. Unsubscribe anytime.</label>
+      <form onSubmit={submit} noValidate>
+        <div className="newsletter-row">
+          <label className="sr-only" htmlFor="footer-newsletter-email">Email address</label>
+          <input id="footer-newsletter-email" type="email" name="email" required maxLength={254} placeholder="Your email address" autoComplete="email" inputMode="email" />
+          <button className="button newsletter-submit" type="submit" disabled={phase === 'sending'}>
+            {phase === 'sending' ? 'Joining…' : 'Subscribe'} <ArrowRight size={15} />
+          </button>
+        </div>
+        <label className="newsletter-consent">
+          <input type="checkbox" name="consent" required />
+          <span className="newsletter-consent-text">{consentText} <a href="/privacy">Privacy notice</a>.</span>
+        </label>
         <input type="text" name="website" className="interest-honeypot" tabIndex={-1} autoComplete="off" aria-hidden="true" />
-        {error && <p className="interest-form-error" role="alert">{error}</p>}
+        {error && <p className="newsletter-error" role="alert">{error}</p>}
       </form>
     </div>
+  );
+}
+
+function NewsletterTokenPage({ kind }: { kind: 'confirm' | 'unsubscribe' }) {
+  const token = new URLSearchParams(window.location.search).get('token') || '';
+  const [state, setState] = useState<'checking' | 'done' | 'error'>('checking');
+  const [message, setMessage] = useState('');
+  useEffect(() => {
+    if (!/^[0-9a-f]{48}$/i.test(token)) { setState('error'); setMessage('This link is invalid or incomplete.'); return; }
+    let active = true;
+    fetch(`/api/newsletter/${kind === 'confirm' ? 'confirm' : 'unsubscribe'}?token=${encodeURIComponent(token)}`, { cache: 'no-store' })
+      .then(async (response) => {
+        if (!response.ok) throw new Error('request failed');
+        const payload = await response.json() as { confirmed?: boolean; unsubscribed?: boolean };
+        if (!active) return;
+        setState('done');
+        setMessage(kind === 'confirm'
+          ? (payload.confirmed ? 'Your subscription is confirmed. EVFC updates will now arrive in your inbox.' : 'This subscription is no longer active. You can subscribe again from any page on this site.')
+          : 'You have been unsubscribed. You will not receive further EVFC email updates unless you subscribe again.');
+      })
+      .catch(() => { if (active) { setState('error'); setMessage('This link could not be processed right now. Please try again shortly.'); } });
+    return () => { active = false; };
+  }, [kind, token]);
+  const title = kind === 'confirm' ? <>Newsletter <em>confirmed.</em></> : <>You’ve been <em>unsubscribed.</em></>;
+  const description = state === 'checking' ? 'Checking your secure link…' : message;
+  return (
+    <main id="main-content" className="inner-page">
+      <PageHero kicker="NEWSLETTER" crumb={kind === 'confirm' ? 'Confirm subscription' : 'Unsubscribe'} title={title} description={description} />
+      <section className="page-section">
+        <div className="page-container newsletter-token-card">
+          {state === 'checking' && <p role="status">Checking your secure link…</p>}
+          {state === 'done' && <><span className="newsletter-success-icon" aria-hidden="true"><Check size={18} /></span><p>{message}</p></>}
+          {state === 'error' && <p role="alert">{message}</p>}
+          <div className="page-cta-row">
+            <a className="button button-dark" href="/">EVFC home <ArrowRight size={15} /></a>
+            <a className="text-link" href="/donate">Visit the giving page <ArrowUpRight size={14} /></a>
+          </div>
+        </div>
+      </section>
+    </main>
   );
 }
 function EmptyPage() {
@@ -1834,6 +1912,8 @@ function App() {
     '/events': 'Events — EVFC',
     '/news': 'News & Articles — EVFC',
     '/gallery': 'Gallery — EVFC',
+    '/newsletter/unsubscribe': 'Unsubscribe — EVFC newsletter',
+    '/newsletter/confirm': 'Confirm subscription — EVFC newsletter',
     '/contact': 'Contact — EVFC',
     '/donor': 'Donor Portal — EVFC',
     '/admin': 'Staff Sign-in — EVFC',
@@ -1863,6 +1943,8 @@ function App() {
     '/events': 'Find confirmed EVFC event dates and access information when they are published.',
     '/news': 'Read EVFC announcements and verified updates when articles are published.',
     '/gallery': 'View illustrative stock photography and EVFC’s standards for consent, captions and context.',
+    '/newsletter/unsubscribe': 'Unsubscribe from EVFC email updates using your secure personal link.',
+    '/newsletter/confirm': 'Confirm your EVFC newsletter subscription with your secure link.',
     '/contact': 'Check the site footer for current public contact details. The website contact form is not currently available.',
     '/privacy': 'Read the current website data disclosures and publication status of EVFC’s full privacy notice.',
     '/safeguarding': 'Read the current safeguarding disclosures and publication status of EVFC’s full policy and reporting contact.',
@@ -1894,6 +1976,8 @@ function App() {
   if (pathname === '/what-we-do' || pathname === '/causes') return <SiteShell><CausesPage /></SiteShell>;
   if (pathname.startsWith('/causes/')) return <SiteShell><CauseDetailPage slug={pathname.split('/').filter(Boolean).at(-1) || ''} /></SiteShell>;
   if (pathname === '/donate') return <SiteShell><DonatePage /></SiteShell>;
+  if (pathname === '/newsletter/unsubscribe') return <SiteShell><NewsletterTokenPage kind="unsubscribe" /></SiteShell>;
+  if (pathname === '/newsletter/confirm') return <SiteShell><NewsletterTokenPage kind="confirm" /></SiteShell>;
   if (pathname === '/donation/thank-you') return <SiteShell><DonationResultPage /></SiteShell>;
   if (pathname === '/donation/cancelled') return <SiteShell><DonationResultPage cancelled /></SiteShell>;
   if (pathname === '/impact') return <SiteShell><ImpactPage /></SiteShell>;

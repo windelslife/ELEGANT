@@ -307,18 +307,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .together-bottom a { display: inline-flex; align-items: center; gap: 9px; color: #e8d39f; font-size: 9px; font-weight: 700; }
 .together-bottom a:hover { color: white; }
 
-.newsletter-section { background: #eae8de; padding: 46px 0; }
-.newsletter-inner { display: flex; justify-content: space-between; align-items: center; gap: 30px; }
-.newsletter-kicker { color: #8e7650; font-size: 7px; font-weight: 700; letter-spacing: .16em; }
-.newsletter-inner h2 { margin: 6px 0 5px; color: #29382e; font-family: var(--serif); font-size: 25px; font-weight: 400; }
-.newsletter-inner p { margin: 0; color: #7d8379; font-size: 9px; }
-.newsletter-form { width: min(400px, 43%); position: relative; display: flex; border-bottom: 1px solid #8e968c; }
-.newsletter-form input { width: 100%; height: 44px; border: 0; outline: 0; background: transparent; color: #37463b; font-size: 10px; }
-.newsletter-form input::placeholder { color: #858a80; }
-.newsletter-form button { flex: 0 0 40px; border: 0; background: transparent; color: #315440; cursor: pointer; }
-.newsletter-form button:hover { color: #a17a3b; }
-.newsletter-note { position: absolute; top: 51px; left: 0; color: #898b81; font-size: 7px; }
-
 .site-footer { background: #112d25; color: white; }
 .footer-main { display: grid; grid-template-columns: 1.35fr .7fr .8fr 1.1fr; gap: 45px; padding-top: 54px; padding-bottom: 47px; }
 .footer-brand-col > p { margin: 21px 0 16px; color: rgba(255,255,255,.77); font-family: var(--serif); font-size: 19px; line-height: 1.22; }
@@ -644,10 +632,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .involvement-card { min-height: 136px; padding: 17px; }
   .together-bottom { align-items: flex-start; gap: 12px; font-size: 8px; }
   .together-bottom a { white-space: nowrap; }
-  .newsletter-section { padding: 34px 0 47px; }
-  .newsletter-inner { align-items: flex-start; flex-direction: column; gap: 19px; }
-  .newsletter-form { width: 100%; }
-  .newsletter-note { top: 47px; }
   .footer-main { grid-template-columns: 1fr 1fr; gap: 29px 18px; padding-top: 40px; padding-bottom: 30px; }
   .footer-brand-col { grid-column: 1 / 3; }
   .footer-brand-col > p { margin: 14px 0 8px; font-size: 16px; }

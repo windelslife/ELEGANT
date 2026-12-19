@@ -13,7 +13,50 @@
 .nav-dropdown a:hover { background: #f6f4ed; color: #936f37; }
 .main-nav > a:not(.mobile-nav-donate) { font-size: 11px; }
 .mobile-nav-donate { display: none; }
-.footer-newsletter { background: #eae8de; padding: 42px 0; }
+/* Footer newsletter — premium two-column band in EVFC forest / ivory / champagne-gold */
+.footer-newsletter { background: linear-gradient(180deg, #eef0e8 0%, #e8ebe1 100%); border-top: 2px solid #b79a5e; padding: 58px 0; }
+.newsletter-inner { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 48px; align-items: center; }
+.newsletter-intro { max-width: 540px; }
+.newsletter-kicker { display: inline-flex; align-items: center; gap: 10px; color: #8a6f3c; font-size: 11px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; }
+.newsletter-kicker-line { width: 34px; height: 1px; background: #b79a5e; display: inline-block; }
+.newsletter-intro h2 { margin: 14px 0 10px; color: #1c2f25; font-family: var(--serif); font-size: clamp(27px, 3vw, 37px); font-weight: 400; line-height: 1.14; letter-spacing: -.01em; }
+.newsletter-description { margin: 0; color: #5d6b61; font-size: 15px; line-height: 1.65; max-width: 47ch; }
+.newsletter-form { background: #fffefa; border: 1px solid #dde2d6; box-shadow: 0 22px 55px rgba(24, 63, 51, .10); padding: 26px 26px 22px; }
+.newsletter-row { display: flex; gap: 10px; align-items: stretch; }
+.newsletter-row input[type="email"] { flex: 1 1 auto; min-width: 0; min-height: 50px; padding: 12px 16px; border: 1px solid #cfd6cb; background: #ffffff; color: #22302a; font-size: 15px; outline: 0; transition: border-color .15s ease, box-shadow .15s ease; }
+.newsletter-row input[type="email"]::placeholder { color: #93a097; }
+.newsletter-row input[type="email"]:focus { border-color: #183f33; box-shadow: 0 0 0 3px rgba(24, 63, 51, .13); }
+.newsletter-submit { flex: 0 0 auto; min-height: 50px; padding: 0 26px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: #183f33; color: #fdfbf3; border: 1px solid #183f33; font-size: 14px; font-weight: 600; letter-spacing: .02em; cursor: pointer; transition: background .15s ease, border-color .15s ease, transform .15s ease; }
+.newsletter-submit:hover { background: #a9884c; border-color: #a9884c; }
+.newsletter-submit:active { transform: translateY(1px); }
+.newsletter-submit:disabled { opacity: .68; cursor: wait; }
+.newsletter-consent { display: flex; align-items: flex-start; gap: 10px; margin-top: 15px; cursor: pointer; }
+.newsletter-consent input[type="checkbox"] { appearance: none; -webkit-appearance: none; width: 18px; height: 18px; flex: 0 0 18px; margin: 2px 0 0; border: 1.5px solid #9aa89d; background: #ffffff; border-radius: 3px; cursor: pointer; position: relative; transition: background .15s ease, border-color .15s ease; }
+.newsletter-consent input[type="checkbox"]:hover { border-color: #183f33; }
+.newsletter-consent input[type="checkbox"]:checked { background: #183f33; border-color: #183f33; }
+.newsletter-consent input[type="checkbox"]:checked::after { content: ""; position: absolute; left: 5px; top: 1.5px; width: 5px; height: 10px; border: solid #fdfbf3; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.newsletter-consent input[type="checkbox"]:focus-visible { outline: 2px solid #b79a5e; outline-offset: 2px; }
+.newsletter-consent-text { font-size: 13px; line-height: 1.55; color: #5d6b61; }
+.newsletter-consent-text a { color: #183f33; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.newsletter-consent-text a:hover { color: #a9884c; }
+.newsletter-error { margin: 11px 0 0; color: #a4472f; font-size: 13px; line-height: 1.5; }
+.newsletter-success { display: flex; align-items: flex-start; gap: 14px; }
+.newsletter-success-icon { flex: 0 0 40px; width: 40px; height: 40px; border-radius: 50%; background: #183f33; color: #fdfbf3; display: inline-flex; align-items: center; justify-content: center; }
+.newsletter-success-copy strong { display: block; font-family: var(--serif); font-size: 21px; font-weight: 400; color: #1c2f25; margin-bottom: 5px; }
+.newsletter-success-copy p { margin: 0; font-size: 13.5px; line-height: 1.6; color: #5d6b61; }
+.newsletter-token-card { max-width: 640px; display: flex; flex-direction: column; align-items: flex-start; gap: 14px; background: #fffefa; border: 1px solid #dde2d6; box-shadow: 0 22px 55px rgba(24, 63, 51, .08); padding: 36px 34px; }
+.newsletter-token-card p { margin: 0; color: #46544a; font-size: 15px; line-height: 1.65; }
+@media (max-width: 980px) {
+  .newsletter-inner { grid-template-columns: minmax(0, 1fr); gap: 26px; }
+  .newsletter-intro { max-width: 640px; }
+}
+@media (max-width: 640px) {
+  .footer-newsletter { padding: 42px 0; }
+  .newsletter-form { padding: 20px 18px 18px; }
+  .newsletter-row { flex-direction: column; }
+  .newsletter-submit { width: 100%; min-height: 48px; }
+  .newsletter-row input[type="email"] { min-height: 48px; }
+}
 .footer-main-multipage { grid-template-columns: 1.15fr 1fr 1fr .9fr 1fr; gap: 28px; }
 .footer-main-multipage .footer-links-col { gap: 9px; }
 .footer-main-multipage .footer-heading { min-height: 18px; line-height: 1.4; }
@@ -188,15 +231,11 @@
 .interest-form-notice svg { flex: 0 0 auto; }
 .interest-form-wide { grid-column: 1 / -1; }
 .interest-form-grid label.interest-consent { flex-direction: row; align-items: flex-start; gap: 8px; font-weight: 600; line-height: 1.55; }
-.interest-consent input, .newsletter-consent input { width: auto; min-height: auto; margin-top: 2px; accent-color: #183f33; }
+.interest-consent input { width: auto; min-height: auto; margin-top: 2px; accent-color: #183f33; }
 .interest-honeypot { position: absolute; left: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden; }
 .interest-form-error { margin: 10px 0 0; color: #9c4a3c; font-size: 9px; line-height: 1.55; }
 .interest-form-success { color: #2c6b4f; border-color: #cfe3d6; background: #eef7f0; }
-.newsletter-form form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-.newsletter-form input[type="email"] { flex: 1 1 210px; min-height: 44px; padding: 10px 14px; border: 1px solid #d5d2c4; background: #fffefa; color: #39473c; font-size: 11px; outline: 0; }
-.newsletter-form input[type="email"]:focus { border-color: #a58b5d; }
-.newsletter-form .button { min-height: 44px; }
-.newsletter-consent { display: flex; align-items: flex-start; gap: 7px; flex: 1 1 100%; color: #6d7469; font-size: 9px; line-height: 1.5; }
+.newsletter-form form { display: block; }
 
 .fundraise-steps { display: grid; grid-template-columns: repeat(3, 1fr); margin: 38px 0 27px; border-top: 1px solid #dedcd2; border-bottom: 1px solid #dedcd2; }
 .fundraise-steps article { min-height: 180px; padding: 22px 24px 22px 0; }
@@ -417,7 +456,6 @@
   .footer-main-multipage .footer-brand-col { grid-column: 1 / -1; }
   .footer-main-multipage .footer-contact-col { grid-column: 1 / -1; }
   .footer-main-multipage .footer-heading { font-size: 7px; }
-  .footer-newsletter { padding: 34px 0 47px; }
 }
 @media (max-width: 420px) {
   .inner-hero h1 { font-size: 42px; }

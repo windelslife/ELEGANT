@@ -25,7 +25,7 @@ type NavigationLink = { label: string; href: string };
 type NavigationGroup = { title: string; links: NavigationLink[] };
 type Navigation = { main: NavigationGroup[]; footer: NavigationGroup[] };
 type Brand = { palette: 'forest' | 'ocean' | 'copper' | 'sand'; tagline: string };
-type WebsiteSettings = { announcement: string; contactEmail: string };
+type WebsiteSettings = { announcement: string; contactEmail: string; newsletterKicker?: string; newsletterTitle?: string; newsletterDescription?: string; newsletterConsent?: string };
 type Props = {
   user: StudioUser;
   data: Record<string, unknown>;
@@ -103,7 +103,7 @@ export function WebsiteStudioPanel({ user, data, mutate, refresh, setFlash }: Pr
   const impactReports = (data.impactReports as ImpactReport[] | undefined) || [];
   const events = (data.events as EventRecord[] | undefined) || [];
   const galleryImages = (data.galleryImages as GalleryImageRecord[] | undefined) || [];
-  const settings = (data.studioSettings as WebsiteSettings | undefined) || { announcement: '', contactEmail: '' };
+  const settings = (data.studioSettings as WebsiteSettings | undefined) || { announcement: '', contactEmail: '', newsletterKicker: '', newsletterTitle: '', newsletterDescription: '', newsletterConsent: '' };
   const brand = (data.brand as Brand | undefined) || { palette: 'forest', tagline: '' };
   const navigation = (data.navigation as Navigation | undefined) || { main: [], footer: [] };
   const permissionUsers = (data.cmsUsers as StudioUser[] | undefined) || [];
@@ -672,10 +672,21 @@ function moveArray<T>(items: T[], index: number, offset: number) { const target 
 function SettingsTab({ settings, permissionUsers, user, mutate }: { settings: WebsiteSettings; permissionUsers: StudioUser[]; user: StudioUser; mutate: Props['mutate'] }) {
   const [announcement, setAnnouncement] = useState(settings.announcement || '');
   const [contactEmail, setContactEmail] = useState(settings.contactEmail || '');
+  const [newsletterKicker, setNewsletterKicker] = useState(settings.newsletterKicker || '');
+  const [newsletterTitle, setNewsletterTitle] = useState(settings.newsletterTitle || '');
+  const [newsletterDescription, setNewsletterDescription] = useState(settings.newsletterDescription || '');
+  const [newsletterConsent, setNewsletterConsent] = useState(settings.newsletterConsent || '');
   const [notice, setNotice] = useState('');
-  useEffect(() => { setAnnouncement(settings.announcement || ''); setContactEmail(settings.contactEmail || ''); }, [settings]);
-  const save = async (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); setNotice(''); const ok = await mutate('/api/admin/content/studio/settings', { announcement, contactEmail }); setNotice(ok ? 'Website settings saved and added to the audit history.' : 'Settings could not be saved. Check the email address.'); };
-  return <div className="studio-area-content"><div className="studio-area-intro"><div><h3>Website Settings</h3><p>Manage public contact details and the short announcement shown above the website navigation.</p></div></div><form className="studio-form-card studio-settings-form" onSubmit={save}><label className="studio-field-label">Announcement text<input value={announcement} onChange={(event) => setAnnouncement(event.target.value)} maxLength={180} placeholder="A vision of hope. A mission of change." /></label><label className="studio-field-label">Public contact email<input type="email" value={contactEmail} onChange={(event) => setContactEmail(event.target.value)} maxLength={254} placeholder="contact@example.org" /></label>{notice && <p className="studio-success-note" role="status">{notice}</p>}<button type="submit" className="dashboard-button dashboard-button-primary"><Save size={14} /> Save website settings</button></form>
+  useEffect(() => {
+    setAnnouncement(settings.announcement || '');
+    setContactEmail(settings.contactEmail || '');
+    setNewsletterKicker(settings.newsletterKicker || '');
+    setNewsletterTitle(settings.newsletterTitle || '');
+    setNewsletterDescription(settings.newsletterDescription || '');
+    setNewsletterConsent(settings.newsletterConsent || '');
+  }, [settings]);
+  const save = async (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); setNotice(''); const ok = await mutate('/api/admin/content/studio/settings', { announcement, contactEmail, newsletterKicker, newsletterTitle, newsletterDescription, newsletterConsent }); setNotice(ok ? 'Website settings saved and added to the audit history.' : 'Settings could not be saved. Check the email address.'); };
+  return <div className="studio-area-content"><div className="studio-area-intro"><div><h3>Website Settings</h3><p>Manage public contact details, the announcement bar and the newsletter section shown immediately before the footer.</p></div></div><form className="studio-form-card studio-settings-form" onSubmit={save}><label className="studio-field-label">Announcement text<input value={announcement} onChange={(event) => setAnnouncement(event.target.value)} maxLength={180} placeholder="A vision of hope. A mission of change." /></label><label className="studio-field-label">Public contact email<input type="email" value={contactEmail} onChange={(event) => setContactEmail(event.target.value)} maxLength={254} placeholder="contact@example.org" /></label><div className="studio-settings-divider">Newsletter section (before footer)</div><label className="studio-field-label">Kicker<input value={newsletterKicker} onChange={(event) => setNewsletterKicker(event.target.value)} maxLength={80} placeholder="STAY CONNECTED WITH EVFC" /></label><label className="studio-field-label">Headline<input value={newsletterTitle} onChange={(event) => setNewsletterTitle(event.target.value)} maxLength={120} placeholder="Updates with Purpose." /></label><label className="studio-field-label">Description<textarea value={newsletterDescription} onChange={(event) => setNewsletterDescription(event.target.value)} maxLength={400} rows={3} placeholder="Receive our latest news, programme updates, inspiring stories…" /></label><label className="studio-field-label">Consent text<textarea value={newsletterConsent} onChange={(event) => setNewsletterConsent(event.target.value)} maxLength={400} rows={2} placeholder="I agree to receive email updates from EVFC. I understand that I can unsubscribe at any time." /></label>{notice && <p className="studio-success-note" role="status">{notice}</p>}<button type="submit" className="dashboard-button dashboard-button-primary"><Save size={14} /> Save website settings</button></form>
     {user.role === 'SUPER_ADMIN' && <section className="studio-permissions"><div className="studio-area-intro"><div><h3>Website Studio permissions</h3><p>Grant per-person edit and publish access. Server-side checks enforce these assignments for every request.</p></div><span className="studio-security-mark"><ShieldCheck size={16} /> Super Admin only</span></div>{permissionUsers.filter((member) => member.role !== 'SUPER_ADMIN').map((member) => <PermissionEditor key={member.id} member={member} mutate={mutate} />)}{!permissionUsers.filter((member) => member.role !== 'SUPER_ADMIN').length && <p className="studio-small-note">There are no non-Super Admin staff accounts to assign yet.</p>}</section>}
   </div>;
 }
