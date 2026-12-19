@@ -6,7 +6,9 @@ import helmet from 'helmet';
 import { z } from 'zod';
 import { DonationFrequency, DonationStatus, PaymentProvider } from '@prisma/client';
 import { getPrisma } from './db.js';
-import { getPaystackSettings } from './env.js';
+import { getPaystackSettings, supportedCurrencyCodes } from './env.js';
+import { currencyMeta, normalizeCurrencySettings } from './currency-rules.js';
+import { loadExchangeRateSnapshot, refreshExchangeRates, snapshotDonationReporting } from './exchange-rates.js';
 import { verifyPaystackTransaction } from './paystack.js';
 import { sha256Hex, toMinorUnits, verifyPaystackSignature } from './payment-helpers.js';
 import { donationRequestSchema } from './validation.js';
@@ -64,11 +66,25 @@ app.get('/api/payments/config', async (_request, response) => {
     const availability = await getProviderAvailability(database);
     const usable = availability.filter(isProviderAvailable);
     const supportedCurrencies = [...new Set(usable.flatMap((provider) => provider.currencies))];
+    let currencySettings = normalizeCurrencySettings(null);
+    try {
+      const record = await database.siteSetting.findUnique({ where: { key: 'currency.settings' } });
+      if (record) currencySettings = normalizeCurrencySettings(typeof record.value === 'string' ? JSON.parse(record.value) : record.value);
+    } catch { /* fall back to defaults */ }
+    const defaultCurrency = supportedCurrencies.includes(currencySettings.default)
+      ? currencySettings.default
+      : supportedCurrencies[0] ?? currencySettings.default;
+    // Cached snapshot only: this public endpoint must never wait on an external rate provider.
+    const { snapshot: exchangeRate } = await loadExchangeRateSnapshot({ refreshIfStale: false });
     response.json({
       paymentsEnabled: usable.length > 0,
       provider: usable[0]?.id ?? null,
       supportedCurrencies,
       recurringEnabled: usable.some((provider) => provider.recurring),
+      defaultCurrency,
+      countryMap: currencySettings.countryMap,
+      currencyMeta: supportedCurrencyCodes.map((code) => currencyMeta[code]),
+      exchangeRate: exchangeRate ? { base: exchangeRate.base, rates: exchangeRate.rates, fetchedAt: exchangeRate.fetchedAt } : null,
       providers: availability.map((provider) => ({
         id: provider.id,
         label: provider.label,
@@ -186,6 +202,11 @@ const websitePublicationTimer = setInterval(() => { void publishDueWebsiteConten
 websitePublicationTimer.unref();
 void publishDueWebsiteContent().catch(() => undefined);
 
+// Exchange rates refresh hourly on demand and every 30 minutes in the background.
+const exchangeRateTimer = setInterval(() => { void refreshExchangeRates().catch(() => undefined); }, 30 * 60_000);
+exchangeRateTimer.unref();
+void refreshExchangeRates().catch(() => undefined);
+
 app.post('/api/donations', donationLimiter, async (request, response) => {
   const body = typeof request.body === 'object' && request.body !== null ? request.body as Record<string, unknown> : {};
   const { provider: requestedProvider, ...donationBody } = body;
@@ -250,9 +271,12 @@ app.post('/api/donations', donationLimiter, async (request, response) => {
           designation: input.designation,
           anonymous: input.donor.anonymous,
         },
-        select: { id: true, reference: true },
+        select: { id: true, reference: true, currency: true, amountMinor: true, reportingCurrency: true },
       });
     });
+
+    // Record the reporting conversion for this gift without delaying checkout.
+    void snapshotDonationReporting(database, donation, { allowRefresh: true }).catch(() => undefined);
 
     try {
       const checkout = await initializeDonationCheckout({
@@ -260,6 +284,7 @@ app.post('/api/donations', donationLimiter, async (request, response) => {
         donation: { id: donation.id, reference: donation.reference, amountMinor, currency: input.currency, designation: input.designation },
         provider: selection.provider,
         donor: { email: donorEmail, fullName: donorName },
+        frequency: input.frequency,
       });
       if (checkout.providerReference !== reference) {
         await database.donation.update({ where: { id: donation.id }, data: { providerReference: checkout.providerReference } });

@@ -505,3 +505,29 @@
 .announcement-add-row { display: flex; gap: 8px; }
 .announcement-add-row input { flex: 1 1 auto; min-width: 0; min-height: 38px; padding: 8px 10px; border: 1px solid #d5d9d1; background: #fff; font-size: 13px; }
 .announcement-editor-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
+/* Multi-currency management */
+.currency-chip-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin: 4px 0 16px; }
+.currency-chip { display: flex; align-items: center; gap: 10px; padding: 11px 13px; border: 1px solid #d5d9d1; background: #fafaf6; cursor: pointer; }
+.currency-chip.is-enabled { border-color: #2d5a45; background: #f0f6f2; }
+.currency-chip input { accent-color: #2d5a45; }
+.currency-chip-symbol { display: inline-flex; align-items: center; justify-content: center; min-width: 34px; height: 26px; padding: 0 6px; border: 1px solid #d5d9d1; background: #fff; font-size: 12px; font-weight: 700; color: #2d3b31; }
+.currency-chip strong { color: #2d3b31; font-size: 13px; }
+.currency-chip span span, .currency-chip > span:not(.currency-chip-symbol) { display: flex; flex-direction: column; font-size: 12px; color: #566157; }
+.currency-chip small { color: #8b9489; font-size: 10px; }
+.currency-map-rows { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.currency-map-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.currency-map-row input[aria-label="Country code"] { width: 74px; min-height: 36px; padding: 6px 9px; border: 1px solid #d5d9d1; background: #fff; font-size: 13px; text-transform: uppercase; }
+.currency-map-row input[aria-label="Region name"] { flex: 1 1 200px; min-width: 140px; min-height: 36px; padding: 6px 9px; border: 1px solid #d5d9d1; background: #fff; font-size: 13px; }
+.currency-map-row select { min-height: 36px; padding: 6px 9px; border: 1px solid #d5d9d1; background: #fff; font-size: 13px; }
+.currency-chip-toggles { display: flex; flex-wrap: wrap; gap: 6px; }
+.currency-toggle { display: inline-flex; align-items: center; gap: 4px; padding: 5px 9px; border: 1px solid #d5d9d1; background: #fafaf6; font-size: 12px; color: #566157; cursor: pointer; }
+.currency-toggle.is-on { border-color: #2d5a45; background: #f0f6f2; color: #2d3b31; font-weight: 700; }
+.currency-toggle input { accent-color: #2d5a45; }
+.dashboard-inline-field { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; color: #566157; }
+.dashboard-inline-field select { min-height: 38px; padding: 6px 10px; border: 1px solid #d5d9d1; background: #fff; font-size: 13px; }
+
+/* Impact statistics preview renders the real public section inside a framed panel. */
+.impact-preview-frame { border: 1px solid #d5d9d1; overflow: hidden; }
+.impact-preview-frame .collective-impact-section { padding: 56px 24px 48px; }
+.impact-preview-frame .page-container.ci-inner { max-width: 980px; }

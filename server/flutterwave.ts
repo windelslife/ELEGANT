@@ -116,3 +116,19 @@ function timingSafeEqualBuffer(a: Buffer, b: Buffer) {
   for (let i = 0; i < a.length && i < b.length; i += 1) diff |= a[i] ^ b[i];
   return diff === 0;
 }
+
+const refundResponseSchema = z.object({
+  status: z.string(),
+  data: z.object({ id: z.union([z.string(), z.number()]) }).passthrough(),
+}).passthrough();
+
+/** Requests a full refund against the charge ID recorded at confirmation time. */
+export async function refundFlutterwaveTransaction(input: { secretKey: string; txid: string }) {
+  const result = await requestFlutterwave('https://api.flutterwave.com/v2/refunds', input.secretKey, {
+    method: 'POST',
+    body: JSON.stringify({ txid: input.txid }),
+  });
+  const parsed = refundResponseSchema.safeParse(result);
+  if (!parsed.success || parsed.data.status !== 'success') throw new FlutterwaveError('PROVIDER_REQUEST_FAILED');
+  return { providerRefundId: String(parsed.data.data.id) };
+}

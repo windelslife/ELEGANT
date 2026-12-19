@@ -111,6 +111,23 @@ export async function retrieveStripeCheckoutSession(secretKey: string, sessionId
   return parsed.data;
 }
 
+const subscriptionSchema = z.object({
+  id: z.string(),
+  status: z.string(),
+  metadata: z.record(z.string(), z.string()).optional(),
+}).passthrough();
+
+/**
+ * Reads a Stripe subscription. Recurring renewal invoices carry only the subscription id,
+ * so the original donation reference is recovered from the metadata we set at checkout.
+ */
+export async function retrieveStripeSubscription(secretKey: string, subscriptionId: string) {
+  const subscription = await stripeRequest<unknown>(secretKey, `/v1/subscriptions/${encodeURIComponent(subscriptionId)}`);
+  const parsed = subscriptionSchema.safeParse(subscription);
+  if (!parsed.success) throw new StripeError('PROVIDER_INVALID_RESPONSE');
+  return parsed.data;
+}
+
 /**
  * Stripe signs webhooks as `t=<unix>,v1=<hex>` where v1 = HMAC-SHA256 of `${t}.${payload}`.
  * The timestamp must be within the tolerance window to prevent replay.
@@ -133,4 +150,15 @@ export function verifyStripeWebhookSignature(rawBody: Buffer, header: string | u
       return false;
     }
   });
+}
+
+/** Refunds a charge or PaymentIntent in full. Returns the Stripe refund ID. */
+export async function createStripeRefund(input: { secretKey: string; target: { charge?: string; payment_intent?: string } }) {
+  if (!input.target.charge && !input.target.payment_intent) throw new StripeError('PROVIDER_REQUEST_FAILED');
+  const refund = await stripeRequest<{ id: string }>(input.secretKey, '/v1/refunds', {
+    method: 'POST',
+    body: formEncode({ ...(input.target.charge ? { charge: input.target.charge } : {}), ...(input.target.payment_intent ? { payment_intent: input.target.payment_intent } : {}) }),
+  });
+  if (!refund.id || !refund.id.startsWith('re_')) throw new StripeError('PROVIDER_INVALID_RESPONSE');
+  return { providerRefundId: refund.id };
 }

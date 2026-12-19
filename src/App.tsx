@@ -2,6 +2,7 @@ import { type CSSProperties, FormEvent, ReactNode, useEffect, useMemo, useRef, u
 import EvfcLogo from './EvfcLogo';
 import { AdminDashboard, DonorPortal } from './Dashboards';
 import { LeadershipDirectoryPage, LeadershipNotFound, LeadershipProfileLoading, LeadershipProfilePage, LeadershipShowcaseSection, type PublicLeadershipData, type PublicTeamMember } from './LeadershipShowcase';
+import { ImpactSection } from './ImpactSection';
 import {
   ArrowDownRight,
   ArrowLeft,
@@ -31,7 +32,7 @@ import {
   X,
 } from 'lucide-react';
 
-type Currency = 'NGN' | 'USD' | 'GBP' | 'EUR' | 'CAD';
+type Currency = 'NGN' | 'KES' | 'GHS' | 'ZAR' | 'USD' | 'GBP' | 'EUR' | 'CAD';
 type Frequency = 'once' | 'monthly';
 type PageLink = { label: string; href: string };
 type PublicCmsSection = { type?: 'text' | 'image' | 'video' | 'cta' | 'columns'; heading?: string; body?: string; imageUrl?: string | null; imageAlt?: string | null; videoUrl?: string | null; linkLabel?: string | null; href?: string | null; items?: { heading: string; body: string }[] };
@@ -70,15 +71,59 @@ const announcementColorHex: Record<string, string> = { forest: '#123C2E', gold: 
 type PublicSiteSettings = { announcement?: string; contactEmail?: string; newsletterKicker?: string; newsletterTitle?: string; newsletterDescription?: string; newsletterConsent?: string; announcementBar?: AnnouncementBarConfig | null; brand?: { palette?: string; tagline?: string }; navigation?: { main?: PublicNavGroup[]; footer?: PublicNavGroup[] } };
 
 const currencyLocales: Record<Currency, string> = {
-  NGN: 'en-NG', USD: 'en-US', GBP: 'en-GB', EUR: 'en-IE', CAD: 'en-CA',
+  NGN: 'en-NG', KES: 'en-KE', GHS: 'en-GH', ZAR: 'en-ZA', USD: 'en-US', GBP: 'en-GB', EUR: 'en-IE', CAD: 'en-CA',
 };
 const suggestedAmounts: Record<Currency, number[]> = {
   NGN: [5000, 10000, 25000, 50000],
+  KES: [1000, 2500, 5000, 10000],
+  GHS: [50, 100, 250, 500],
+  ZAR: [100, 250, 500, 1000],
   USD: [15, 30, 75, 150],
   GBP: [10, 25, 50, 100],
   EUR: [10, 25, 50, 100],
   CAD: [15, 35, 75, 150],
 };
+
+/** Selector order follows the EVFC currency brief: African local currencies first, then international. */
+const donationCurrencyOptions: { code: Currency; label: string }[] = [
+  { code: 'NGN', label: 'NGN · ₦ Nigerian naira' },
+  { code: 'KES', label: 'KES · KSh Kenyan shilling' },
+  { code: 'GHS', label: 'GHS · GH₵ Ghanaian cedi' },
+  { code: 'ZAR', label: 'ZAR · R South African rand' },
+  { code: 'USD', label: 'USD · $ US dollar' },
+  { code: 'GBP', label: 'GBP · £ British pound' },
+  { code: 'EUR', label: 'EUR · € Euro' },
+  { code: 'CAD', label: 'CAD · C$ Canadian dollar' },
+];
+
+type PaymentConfig = {
+  paymentsEnabled: boolean;
+  supportedCurrencies: Currency[];
+  recurringEnabled: boolean;
+  providers?: PaymentProviderOption[];
+  defaultCurrency?: Currency;
+  countryMap?: Record<string, string>;
+  exchangeRate?: { base: string; rates: Record<string, number>; fetchedAt: string } | null;
+};
+
+/** Best-effort local currency from timezone/language against the server's country map. */
+function suggestLocalCurrency(config: PaymentConfig): Currency | null {
+  const timezoneCountry: Record<string, string> = {
+    'Africa/Lagos': 'NG', 'Africa/Nairobi': 'KE', 'Africa/Accra': 'GH', 'Africa/Johannesburg': 'ZA',
+    'Europe/London': 'GB', 'America/Toronto': 'CA', 'America/New_York': 'US', 'America/Chicago': 'US',
+    'America/Denver': 'US', 'America/Los_Angeles': 'US',
+  };
+  let timezone: string | undefined;
+  try { timezone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { timezone = undefined; }
+  const languageRegion = /[-_]([A-Za-z]{2})$/.exec(navigator.language ?? '')?.[1]?.toUpperCase();
+  const candidates = [timezone ? timezoneCountry[timezone] : undefined, languageRegion];
+  for (const country of candidates) {
+    if (!country) continue;
+    const mapped = config.countryMap?.[country];
+    if (mapped && (config.supportedCurrencies as string[]).includes(mapped)) return mapped as Currency;
+  }
+  return null;
+}
 
 function formatCurrency(amount: number, currency: Currency) {
   return new Intl.NumberFormat(currencyLocales[currency], {
@@ -561,6 +606,9 @@ type PaymentProviderOption = {
 
 const providerSuggestionPriority: Record<string, string[]> = {
   NGN: ['FLUTTERWAVE', 'PAYSTACK', 'STRIPE', 'PAYPAL'],
+  KES: ['FLUTTERWAVE', 'PAYSTACK', 'STRIPE', 'PAYPAL'],
+  GHS: ['FLUTTERWAVE', 'PAYSTACK', 'STRIPE', 'PAYPAL'],
+  ZAR: ['FLUTTERWAVE', 'PAYSTACK', 'STRIPE', 'PAYPAL'],
   USD: ['STRIPE', 'PAYPAL', 'FLUTTERWAVE', 'PAYSTACK'],
   GBP: ['STRIPE', 'PAYPAL', 'FLUTTERWAVE', 'PAYSTACK'],
   EUR: ['STRIPE', 'PAYPAL', 'FLUTTERWAVE', 'PAYSTACK'],
@@ -580,6 +628,7 @@ function providerLogoClass(providerId: string) {
 function DonationForm({ compact = false }: { compact?: boolean }) {
   const [frequency, setFrequency] = useState<Frequency>('once');
   const [currency, setCurrency] = useState<Currency>('NGN');
+  const currencyTouchedRef = useRef(false);
   const [selectedAmount, setSelectedAmount] = useState<number | null>(10000);
   const [customAmount, setCustomAmount] = useState('');
   const [cause, setCause] = useState('General support');
@@ -590,7 +639,7 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
   const [notice, setNotice] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [selectedProvider, setSelectedProvider] = useState('');
-  const [paymentConfig, setPaymentConfig] = useState<{ paymentsEnabled: boolean; supportedCurrencies: Currency[]; recurringEnabled: boolean; providers?: PaymentProviderOption[] } | null>(null);
+  const [paymentConfig, setPaymentConfig] = useState<PaymentConfig | null>(null);
   const amount = selectedAmount ?? Number(customAmount);
   const amountIsValid = Number.isFinite(amount) && amount > 0;
 
@@ -599,9 +648,21 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
     fetch('/api/payments/config', { cache: 'no-store' })
       .then(async (response) => {
         if (!response.ok) throw new Error('PAYMENT_STATUS_UNAVAILABLE');
-        return await response.json() as { paymentsEnabled: boolean; supportedCurrencies: Currency[]; recurringEnabled: boolean; providers?: PaymentProviderOption[] };
+        return await response.json() as PaymentConfig;
       })
-      .then((config) => { if (active) setPaymentConfig(config); })
+      .then((config) => {
+        if (!active) return;
+        setPaymentConfig(config);
+        // Suggest the donor's local currency (or the Super Admin default) until they choose manually.
+        if (!currencyTouchedRef.current && config.paymentsEnabled) {
+          const suggestion = suggestLocalCurrency(config)
+            ?? (config.defaultCurrency && config.supportedCurrencies.includes(config.defaultCurrency) ? config.defaultCurrency : null);
+          if (suggestion && config.supportedCurrencies.includes(suggestion)) {
+            setCurrency(suggestion);
+            setSelectedAmount(suggestedAmounts[suggestion][1]);
+          }
+        }
+      })
       .catch(() => { if (active) setPaymentConfig({ paymentsEnabled: false, supportedCurrencies: [], recurringEnabled: false, providers: [] }); });
     return () => { active = false; };
   }, []);
@@ -692,7 +753,7 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
       setIsSubmitting(false);
     }
   };
-  const changeCurrency = (value: Currency) => { setCurrency(value); setSelectedAmount(suggestedAmounts[value][1]); setCustomAmount(''); setNotice(''); };
+  const changeCurrency = (value: Currency) => { currencyTouchedRef.current = true; setCurrency(value); setSelectedAmount(suggestedAmounts[value][1]); setCustomAmount(''); setNotice(''); };
 
   return (
     <>
@@ -703,7 +764,7 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
             <button type="button" className={frequency === 'once' ? 'selected' : ''} aria-pressed={frequency === 'once'} onClick={() => setFrequency('once')}>One-time</button>
             <button type="button" className={frequency === 'monthly' ? 'selected' : ''} aria-pressed={frequency === 'monthly'} disabled={!paymentConfig?.recurringEnabled} onClick={() => setFrequency('monthly')}>Monthly <span className="frequency-spark">{paymentConfig?.recurringEnabled ? '✳' : 'Not available'}</span></button>
           </div>
-          <div className="donation-field-row"><label className="field-label" htmlFor={compact ? 'home-currency' : 'page-currency'}>Currency</label><div className="select-wrap currency-select-wrap"><select id={compact ? 'home-currency' : 'page-currency'} value={currency} onChange={(event) => changeCurrency(event.target.value as Currency)}><option value="NGN" disabled={paymentConfig?.paymentsEnabled === true && !paymentConfig.supportedCurrencies.includes('NGN')}>NGN · Nigerian naira</option><option value="USD" disabled={paymentConfig?.paymentsEnabled === true && !paymentConfig.supportedCurrencies.includes('USD')}>USD · US dollar</option><option value="GBP" disabled={paymentConfig?.paymentsEnabled === true && !paymentConfig.supportedCurrencies.includes('GBP')}>GBP · British pound</option><option value="EUR" disabled={paymentConfig?.paymentsEnabled === true && !paymentConfig.supportedCurrencies.includes('EUR')}>EUR · Euro</option><option value="CAD" disabled={paymentConfig?.paymentsEnabled === true && !paymentConfig.supportedCurrencies.includes('CAD')}>CAD · Canadian dollar</option></select><ChevronDown size={15} aria-hidden="true" /></div></div>
+          <div className="donation-field-row"><label className="field-label" htmlFor={compact ? 'home-currency' : 'page-currency'}>Currency</label><div className="select-wrap currency-select-wrap"><select id={compact ? 'home-currency' : 'page-currency'} value={currency} onChange={(event) => changeCurrency(event.target.value as Currency)}>{donationCurrencyOptions.filter((option) => paymentConfig?.paymentsEnabled !== true || paymentConfig.supportedCurrencies.includes(option.code)).map((option) => <option key={option.code} value={option.code}>{option.label}</option>)}</select><ChevronDown size={15} aria-hidden="true" /></div>{paymentConfig?.exchangeRate && paymentConfig.exchangeRate.base !== currency && paymentConfig.exchangeRate.rates[currency] ? <small className="currency-rate-note" role="status">Indicative rate: 1 {paymentConfig.exchangeRate.base} = {new Intl.NumberFormat(currencyLocales[currency], { maximumFractionDigits: 2 }).format(paymentConfig.exchangeRate.rates[currency])} {currency} · updated {new Date(paymentConfig.exchangeRate.fetchedAt).toLocaleDateString()}</small> : null}</div>
           {paymentReadyForCurrency && availableProviders.length > 0 && (
             <fieldset className="provider-picker">
               <legend className="field-label">Payment method</legend>
@@ -816,6 +877,9 @@ function HomePage({ partnerShowcase = null, leadership = null, news = [] }: { pa
 
 
       <section className="focus-section section-pad"><div className="section-heading page-container"><div><p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> OUR PRIORITIES</p><h2>What we do starts with <em>people and opportunity.</em></h2></div><p className="section-heading-copy">Our strategic priorities bring together education, health, women and youth empowerment, and social support. We will share programme details and results when they are confirmed and reviewed.</p></div><div className="focus-grid page-container">{causeAreas.map((cause, index) => { const Icon = cause.icon; return <article className={`focus-card${index === 0 ? ' focus-card-large' : ''}`} key={cause.slug}><img src={cause.image || 'https://images.unsplash.com/photo-1559027615-cd4628902d4a?auto=format&fit=crop&w=1100&q=85'} alt={`Illustrative image representing EVFC’s ${cause.title.toLowerCase()} priority`} loading="lazy" /><div className="focus-card-overlay" /><div className="focus-card-top"><span>PRIORITY 0{index + 1}</span><span className="focus-icon"><Icon size={18} /></span></div><div className="focus-card-content"><span className="proposal-label">STRATEGIC PRIORITY</span><h3>{cause.title}</h3><p>{cause.short}</p><a href={`/causes/${cause.slug}`}>Read about this priority <ArrowUpRight size={15} /></a></div></article>; })}</div><div className="focus-disclaimer page-container"><span className="disclaimer-mark"><CircleHelp size={16} /></span><p><strong>Our commitment to clear reporting:</strong> These priorities guide our direction. We will publish programme scope, partners, budgets and results once each has been confirmed and approved for public reporting. <a href="/what-we-do">Explore all our priorities <ArrowRight size={13} /></a></p></div></section>
+
+      {/* The Giving Impact — live verified statistics */}
+      <ImpactSection />
 
       <section className="giving-section" id="home-giving"><div className="giving-decoration" aria-hidden="true"><span>EVFC</span></div><div className="giving-layout page-container"><div className="giving-copy"><p className="eyebrow eyebrow-light"><span className="eyebrow-line" /> MAKE A DIFFERENCE</p><h2>Give with intention.<br /><em>Make room for hope.</em></h2><p className="giving-lead">Your generosity helps advance our priorities and strengthen community wellbeing. Every gift deserves careful stewardship and clear information.</p><div className="giving-reassurance"><span className="reassurance-icon"><ShieldCheck size={19} /></span><div><strong>Responsible giving</strong><p>We are committed to explaining each appeal, verifying payments and reporting confirmed progress.</p></div></div><div className="currency-note"><Globe2 size={15} /> Currency availability is confirmed before secure checkout</div><a className="giving-details-link" href="/donate">Explore the donation experience <ArrowRight size={15} /></a></div><DonationForm compact /></div><div className="giving-bottom page-container"><span>THE ELEGANT VISION FOUNDATION &amp; CHARITY</span><span>GIVING IS A CHOICE. TRUST IS OUR RESPONSIBILITY.</span></div></section>
 
@@ -1169,23 +1233,139 @@ function ImpactPage({ impact = null }: { impact?: PublicImpactData | null }) {
   );
 }
 
+type DirectoryProject = {
+  slug: string;
+  title: string;
+  summary: string;
+  location: string | null;
+  timeframe: string | null;
+  publishedAt: string | null;
+};
+
+type ProjectProfile = DirectoryProject & {
+  description: string;
+  participants: string | null;
+  partners: string | null;
+  measurement: string | null;
+  imageUrl: string | null;
+};
+
+function formatProjectDate(value: string | null) {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+}
+
 function ProjectsPage() {
+  const [projects, setProjects] = useState<DirectoryProject[] | null>(null);
+  useEffect(() => {
+    let active = true;
+    fetch('/api/content/projects', { headers: { Accept: 'application/json' } })
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error('projects unavailable'))))
+      .then((body: { projects?: DirectoryProject[] }) => { if (active) setProjects(Array.isArray(body.projects) ? body.projects : []); })
+      .catch(() => { if (active) setProjects([]); });
+    return () => { active = false; };
+  }, []);
   return (
     <main id="main-content" className="inner-page">
       <PageHero kicker="OUR PROJECTS" crumb="Projects" title={<>Projects shaped by purpose.<br /><em>Progress with evidence.</em></>} description="We aim to design projects around clearly understood needs, community insight and measurable goals." />
       <section className="page-section">
         <div className="page-container">
-          <div className="empty-state-panel">
-            <span className="empty-state-icon"><Building2 size={25} /></span>
-            <span className="proposal-label proposal-label-green">PROJECT DIRECTORY</span>
-            <h2>No project profiles are currently published.</h2>
-            <p>When a project is approved for publication, its profile will set out the purpose, location, intended participants, timeframe, partners and how progress will be measured.</p>
-            <a className="button button-dark" href="/what-we-do">Explore our priorities <ArrowRight size={16} /></a>
-          </div>
+          {projects === null ? (
+            <div className="project-directory-status" role="status">Loading published projects…</div>
+          ) : projects.length ? (
+            <div className="project-directory">
+              {projects.map((project) => (
+                <a key={project.slug} className="project-card" href={`/projects/${project.slug}`}>
+                  <span className="proposal-label proposal-label-green">PROJECT</span>
+                  <h3>{project.title}</h3>
+                  <p>{project.summary}</p>
+                  <div className="project-card-footer">
+                    <span className="project-card-location">{project.location || 'Location to be confirmed'}{project.timeframe ? ` · ${project.timeframe}` : ''}</span>
+                    <span className="project-card-cta">Read profile <ArrowRight size={14} /></span>
+                  </div>
+                </a>
+              ))}
+            </div>
+          ) : (
+            <div className="empty-state-panel">
+              <span className="empty-state-icon"><Building2 size={25} /></span>
+              <span className="proposal-label proposal-label-green">PROJECT DIRECTORY</span>
+              <h2>No project profiles are currently published.</h2>
+              <p>When a project is approved for publication, its profile will set out the purpose, location, intended participants, timeframe, partners and how progress will be measured.</p>
+              <a className="button button-dark" href="/what-we-do">Explore our priorities <ArrowRight size={16} /></a>
+            </div>
+          )}
           <div className="project-guidance-grid">
             <article><span>01</span><h3>Purpose &amp; context</h3><p>Each project will explain the need it addresses and the community context.</p></article>
             <article><span>02</span><h3>Delivery &amp; learning</h3><p>We will share confirmed activities, timelines and what we learn along the way.</p></article>
             <article><span>03</span><h3>Progress &amp; stewardship</h3><p>Updates will connect verified results with clear information on how resources are used.</p></article>
+          </div>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function ProjectDetailPage({ slug }: { slug: string }) {
+  const [project, setProject] = useState<ProjectProfile | null | undefined>(undefined);
+  useEffect(() => {
+    let active = true;
+    fetch(`/api/content/projects/${encodeURIComponent(slug)}`, { headers: { Accept: 'application/json' } })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((body: { project?: ProjectProfile } | null) => { if (active) setProject(body?.project ?? null); })
+      .catch(() => { if (active) setProject(null); });
+    return () => { active = false; };
+  }, [slug]);
+  useEffect(() => {
+    if (project) document.title = `${project.title} — EVFC`;
+  }, [project]);
+  if (project === undefined) {
+    return (
+      <main id="main-content" className="inner-page">
+        <section className="page-section"><div className="page-container"><div className="project-directory-status" role="status">Loading project profile…</div></div></section>
+      </main>
+    );
+  }
+  if (project === null) {
+    return (
+      <main id="main-content" className="inner-page">
+        <section className="page-section">
+          <div className="page-container">
+            <div className="empty-state-panel">
+              <span className="empty-state-icon"><Building2 size={25} /></span>
+              <span className="proposal-label proposal-label-green">PROJECTS</span>
+              <h2>This project profile could not be found.</h2>
+              <p>It may have been unpublished, or the address may be incorrect. Confirmed project profiles are listed on the projects page.</p>
+              <a className="button button-dark" href="/projects">See all projects <ArrowRight size={16} /></a>
+            </div>
+          </div>
+        </section>
+      </main>
+    );
+  }
+  const published = formatProjectDate(project.publishedAt);
+  return (
+    <main id="main-content" className="inner-page">
+      <PageHero kicker="PROJECT PROFILE" crumb="Projects" title={project.title} description={project.summary} />
+      <section className="page-section">
+        <div className="page-container">
+          {project.imageUrl ? <img className="project-detail-image" src={project.imageUrl} alt="" /> : null}
+          <div className="event-detail-meta">
+            <div><span>LOCATION</span><strong>{project.location || 'To be confirmed'}</strong></div>
+            <div><span>TIMEFRAME</span><strong>{project.timeframe || 'To be confirmed'}</strong></div>
+            <div><span>PUBLISHED</span><strong>{published || 'Date to be confirmed'}</strong></div>
+          </div>
+          <div className="event-detail-body">{project.description}</div>
+          <div className="project-detail-facts">
+            {project.participants ? <div><h3>Intended participants</h3><p>{project.participants}</p></div> : null}
+            {project.partners ? <div><h3>Partners</h3><p>{project.partners}</p></div> : null}
+            {project.measurement ? <div><h3>How progress will be measured</h3><p>{project.measurement}</p></div> : null}
+          </div>
+          <div className="event-detail-footer">
+            <a className="button button-outline" href="/projects">Back to all projects</a>
+            <a className="button button-dark" href="/what-we-do">Explore our priorities <ArrowRight size={16} /></a>
           </div>
         </div>
       </section>
@@ -2016,9 +2196,10 @@ function App() {
   };
   const causeSlug = pathname.startsWith('/causes/') ? pathname.slice('/causes/'.length) : '';
   const causePage = causeAreas.find((cause) => cause.slug === causeSlug);
+  const isProjectProfile = pathname.startsWith('/projects/');
   useEffect(() => {
-    const title = pageTitles[pathname] || (causePage ? `${causePage.title} — EVFC` : 'Page not found — EVFC');
-    const descriptionText = pageDescriptions[pathname] || causePage?.short || 'This address does not match a page in the EVFC website.';
+    const title = pageTitles[pathname] || (causePage ? `${causePage.title} — EVFC` : isProjectProfile ? 'Project profile — EVFC' : 'Page not found — EVFC');
+    const descriptionText = pageDescriptions[pathname] || causePage?.short || (isProjectProfile ? 'A published EVFC project profile.' : 'This address does not match a page in the EVFC website.');
     document.title = title;
     const description = document.querySelector<HTMLMetaElement>('meta[name="description"]');
     if (description) description.content = descriptionText;
@@ -2043,6 +2224,7 @@ function App() {
   if (pathname === '/impact') return <SiteShell><ImpactPage /></SiteShell>;
   if (pathname === '/standing-for-justice') return <SiteShell><JusticePage /></SiteShell>;
   if (pathname === '/projects') return <SiteShell><ProjectsPage /></SiteShell>;
+  if (pathname.startsWith('/projects/')) return <SiteShell><ProjectDetailPage slug={decodeURIComponent(pathname.slice('/projects/'.length))} /></SiteShell>;
   if (pathname === '/campaigns') return <SiteShell><CampaignsPage /></SiteShell>;
   if (pathname === '/stories') return <SiteShell><StoriesPage /></SiteShell>;
   if (pathname === '/a-call-for-courage') return <SiteShell><CouragePage /></SiteShell>;

@@ -1,10 +1,15 @@
-import { DonationStatus, PaymentProvider, type Donation, type Prisma } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
+import { DonationFrequency, DonationStatus, PaymentProvider, type Donation, type Prisma } from '@prisma/client';
 import { getFlutterwaveSettings, getPayPalSettings, getPaystackSettings, getStripeSettings, type ProviderMode } from './env.js';
-import { chooseDefaultProvider, deriveGatewayState, providerCurrenciesFor, providerMeta, receiptNumberFor, type GatewayState, type ProviderId } from './gateway-rules.js';
-import { FlutterwaveError, initializeFlutterwaveCheckout, verifyFlutterwaveTransaction } from './flutterwave.js';
-import { PayPalError, capturePayPalOrder, createPayPalOrder, getPayPalOrder } from './paypal.js';
-import { PaystackError, initializePaystackTransaction, verifyPaystackTransaction } from './paystack.js';
-import { StripeError, createStripeCheckoutSession, retrieveStripeCheckoutSession } from './stripe.js';
+import { chooseDefaultProvider, deriveGatewayState, majorDecimalToMinor, providerCurrenciesFor, providerMeta, receiptNumberFor, type GatewayState, type ProviderId } from './gateway-rules.js';
+import { FlutterwaveError, initializeFlutterwaveCheckout, refundFlutterwaveTransaction, verifyFlutterwaveTransaction } from './flutterwave.js';
+import { PayPalError, capturePayPalOrder, createPayPalOrder, createPayPalSubscription, getPayPalOrder, getPayPalSubscription, paypalSubscriptionOutcome, refundPayPalPayment } from './paypal.js';
+import { PaystackError, initializePaystackTransaction, refundPaystackTransaction, verifyPaystackTransaction } from './paystack.js';
+import { StripeError, createStripeCheckoutSession, createStripeRefund, retrieveStripeCheckoutSession } from './stripe.js';
+import { refundableStripeTarget } from './donation-controls.js';
+import { applyEnabledCurrencies, normalizeCurrencySettings } from './currency-rules.js';
+import { snapshotDonationReporting } from './exchange-rates.js';
+import { invalidateImpactStats } from './impact-stats.js';
 import { sendDonationReceipt } from './email.js';
 
 type Database = Prisma.TransactionClient;
@@ -17,6 +22,11 @@ export type ProviderAvailability = {
   mode: ProviderMode | null;
   configured: boolean;
   enabled: boolean;
+  /** Raw currencies configured for the provider account via environment, before any admin gates. */
+  accountCurrencies: string[];
+  /** Account currencies after the per-gateway allowed-currencies configuration. */
+  envCurrencies: string[];
+  /** Final offer: allowed currencies narrowed by Super Admin's enabled-currency list. */
   currencies: string[];
   recurring: boolean;
   checkoutHosts: string[];
@@ -31,6 +41,13 @@ function paystackMode(secretKey: string | null): ProviderMode {
 export async function getProviderAvailability(database: Database): Promise<ProviderAvailability[]> {
   const configs = await database.paymentGatewayConfig.findMany();
   const configByProvider = new Map(configs.map((config) => [config.provider as PaymentProvider, config]));
+
+  // Super Admin's enabled-currency list narrows every provider before anything is displayed or charged.
+  let enabledCurrencies: string[] | null = null;
+  try {
+    const currencySetting = await database.siteSetting.findUnique({ where: { key: 'currency.settings' } });
+    if (currencySetting) enabledCurrencies = normalizeCurrencySettings(typeof currencySetting.value === 'string' ? JSON.parse(currencySetting.value) : currencySetting.value).enabled;
+  } catch { enabledCurrencies = null; }
 
   const flw = getFlutterwaveSettings();
   const paypal = getPayPalSettings();
@@ -54,6 +71,7 @@ export async function getProviderAvailability(database: Database): Promise<Provi
   return definitions.map((definition) => {
     const config = configByProvider.get(definition.id as PaymentProvider);
     const enabled = config ? config.isEnabled : definition.enabledByDefault;
+    const envCurrencies = providerCurrenciesFor(definition.envCurrencies, config?.allowedCurrencies);
     return {
       id: definition.id,
       label: providerMeta[definition.id].label,
@@ -62,7 +80,9 @@ export async function getProviderAvailability(database: Database): Promise<Provi
       mode: definition.configured ? definition.mode : null,
       configured: definition.configured,
       enabled,
-      currencies: providerCurrenciesFor(definition.envCurrencies, config?.allowedCurrencies),
+      accountCurrencies: definition.envCurrencies,
+      envCurrencies,
+      currencies: enabledCurrencies ? applyEnabledCurrencies(envCurrencies, enabledCurrencies) : envCurrencies,
       recurring: definition.recurring,
       checkoutHosts: providerMeta[definition.id].checkoutHosts,
     };
@@ -124,6 +144,7 @@ export async function initializeDonationCheckout(input: {
   donation: { id: string; reference: string; amountMinor: bigint; currency: string; designation: string };
   provider: ProviderId;
   donor: { email: string; fullName: string | null };
+  frequency: 'once' | 'monthly';
 }): Promise<{ checkoutUrl: string; providerReference: string }> {
   const { provider } = input;
   if (provider === 'PAYSTACK') {
@@ -165,13 +186,25 @@ export async function initializeDonationCheckout(input: {
       currency: input.donation.currency,
       reference: input.donation.reference,
       email: input.donor.email,
-      mode: 'payment',
+      mode: input.frequency === 'monthly' ? 'subscription' : 'payment',
       successUrl: urls.successUrl,
       cancelUrl: urls.cancelUrl,
     });
   }
   const settings = getPayPalSettings();
   if (!settings.clientId || !settings.clientSecret) throw new PayPalError('PROVIDER_NOT_CONFIGURED');
+  if (input.frequency === 'monthly') {
+    return createPayPalSubscription({
+      clientId: settings.clientId,
+      clientSecret: settings.clientSecret,
+      mode: settings.mode,
+      amountMinor: input.donation.amountMinor,
+      currency: input.donation.currency,
+      reference: input.donation.reference,
+      returnUrl: urls.successUrl,
+      cancelUrl: urls.cancelUrl,
+    });
+  }
   return createPayPalOrder({
     clientId: settings.clientId,
     clientSecret: settings.clientSecret,
@@ -223,6 +256,23 @@ export async function verifyDonationWithProvider(donation: Donation): Promise<Pr
   }
   const settings = getPayPalSettings();
   if (!settings.clientId || !settings.clientSecret || !donation.providerReference) throw new PayPalError('PROVIDER_NOT_CONFIGURED');
+  if (donation.frequency === DonationFrequency.MONTHLY || donation.providerReference.startsWith('I-')) {
+    const subscription = await getPayPalSubscription({
+      clientId: settings.clientId,
+      clientSecret: settings.clientSecret,
+      mode: settings.mode,
+      subscriptionId: donation.providerReference,
+    });
+    const fixedPrice = subscription.plan?.billing_cycles?.[0]?.pricing_scheme?.fixed_price;
+    const amountMinor = fixedPrice ? majorDecimalToMinor(fixedPrice.value) : donation.amountMinor;
+    const currency = fixedPrice ? fixedPrice.currency_code.toUpperCase() : donation.currency;
+    return {
+      outcome: paypalSubscriptionOutcome(subscription.status),
+      providerTransactionId: subscription.id,
+      amountMinor,
+      currency,
+    };
+  }
   const order = await getPayPalOrder({ clientId: settings.clientId, clientSecret: settings.clientSecret, mode: settings.mode, orderId: donation.providerReference });
   const capture = order.purchase_units?.[0]?.captures?.[0];
   if (order.status === 'COMPLETED' && capture?.status === 'COMPLETED') {
@@ -276,6 +326,9 @@ export async function confirmDonationSuccess(
     provider: providerMeta[donation.provider as ProviderId]?.label ?? donation.provider,
     confirmedAt,
   }).catch(() => undefined);
+  // Stamp the reporting-currency conversion from the cached rate snapshot (no network in webhook transactions).
+  await snapshotDonationReporting(database, updated, { allowRefresh: false }).catch(() => undefined);
+  invalidateImpactStats();
   return updated;
 }
 
@@ -288,17 +341,111 @@ export async function markDonationFailed(database: Database, donation: Donation,
 
 export async function applyDonationRefund(database: Database, donation: Donation, refundedAmountMinor: bigint | null) {
   const fullRefund = refundedAmountMinor === null || refundedAmountMinor >= donation.amountMinor;
-  return database.donation.update({
+  const updated = await database.donation.update({
     where: { id: donation.id },
     data: fullRefund
       ? { status: DonationStatus.REFUNDED, refundedAt: new Date(), refundedAmountMinor: donation.amountMinor }
       : { status: DonationStatus.PARTIALLY_REFUNDED, refundedAmountMinor },
   });
+  invalidateImpactStats();
+  return updated;
+}
+
+/**
+ * Records a verified renewal charge for an existing monthly gift as its own SUCCEEDED
+ * donation, linked to the same donor and designation, and sends the donor a receipt.
+ * Called only from signature-verified webhook flows after the original gift is confirmed.
+ */
+export async function recordRecurringRenewal(
+  database: Database,
+  input: {
+    original: Pick<Donation, 'donorId' | 'provider' | 'designation' | 'anonymous' | 'currency'>;
+    amountMinor: bigint;
+    currency: string;
+    providerReference: string;
+    providerTransactionId: string | null;
+  },
+) {
+  if (input.currency !== input.original.currency) throw new Error('RENEWAL_CURRENCY_MISMATCH');
+  if (input.amountMinor <= 0n) throw new Error('RENEWAL_AMOUNT_INVALID');
+  const reference = `EVFC-${randomUUID()}`;
+  const receiptNumber = receiptNumberFor();
+  const confirmedAt = new Date();
+  const renewal = await database.donation.create({
+    data: {
+      reference,
+      providerReference: input.providerReference,
+      providerTransactionId: input.providerTransactionId,
+      donorId: input.original.donorId,
+      provider: input.original.provider,
+      status: DonationStatus.SUCCEEDED,
+      frequency: DonationFrequency.MONTHLY,
+      currency: input.currency,
+      amountMinor: input.amountMinor,
+      designation: input.original.designation,
+      anonymous: input.original.anonymous,
+      receiptNumber,
+      confirmedAt,
+    },
+    include: { donor: { select: { email: true } } },
+  });
+  void sendDonationReceipt({
+    email: renewal.donor.email,
+    receiptNumber,
+    amountLabel: amountLabel(input.amountMinor, input.currency),
+    reference,
+    provider: providerMeta[input.original.provider as ProviderId]?.label ?? input.original.provider,
+    confirmedAt,
+  }).catch(() => undefined);
+  invalidateImpactStats();
+  return renewal;
 }
 
 export function paymentErrorCode(error: unknown): string {
-  if (error instanceof PaystackError || error instanceof FlutterwaveError || error instanceof PayPalError || error instanceof StripeError) {
+  if (error instanceof PaystackError || error instanceof FlutterwaveError || error instanceof PayPalError || error instanceof StripeError || error instanceof RefundOperationError) {
     return error.code.slice(0, 80);
   }
   return 'provider_initialization_failed';
+}
+
+/** Raised when a refund cannot be attempted at all (missing transaction ID, unusable provider ID). */
+export class RefundOperationError extends Error {
+  readonly code: string;
+  constructor(code: string) {
+    super(code);
+    this.name = 'RefundOperationError';
+    this.code = code;
+  }
+}
+
+/**
+ * Executes a full refund against the provider that took the payment. Throws
+ * PROVIDER_NOT_CONFIGURED when keys are absent so callers can answer honestly
+ * instead of pretending the money moved.
+ */
+export async function requestProviderRefund(donation: Donation): Promise<{ providerRefundId: string | null }> {
+  if (donation.provider === PaymentProvider.PAYSTACK) {
+    const settings = getPaystackSettings();
+    if (!settings.secretKey) throw new PaystackError('PROVIDER_NOT_CONFIGURED');
+    const target = donation.providerTransactionId || donation.providerReference;
+    if (!target) throw new RefundOperationError('DONATION_MISSING_PROVIDER_TRANSACTION');
+    return refundPaystackTransaction({ secret: settings.secretKey, transaction: target });
+  }
+  if (donation.provider === PaymentProvider.FLUTTERWAVE) {
+    const settings = getFlutterwaveSettings();
+    if (!settings.secretKey) throw new FlutterwaveError('PROVIDER_NOT_CONFIGURED');
+    if (!donation.providerTransactionId) throw new RefundOperationError('DONATION_MISSING_PROVIDER_TRANSACTION');
+    return refundFlutterwaveTransaction({ secretKey: settings.secretKey, txid: donation.providerTransactionId });
+  }
+  if (donation.provider === PaymentProvider.STRIPE) {
+    const settings = getStripeSettings();
+    if (!settings.secretKey) throw new StripeError('PROVIDER_NOT_CONFIGURED');
+    const target = refundableStripeTarget(donation.providerTransactionId);
+    if (!target) throw new RefundOperationError('DONATION_MISSING_PROVIDER_TRANSACTION');
+    return createStripeRefund({ secretKey: settings.secretKey, target });
+  }
+  const settings = getPayPalSettings();
+  if (!settings.clientId || !settings.clientSecret) throw new PayPalError('PROVIDER_NOT_CONFIGURED');
+  if (!donation.providerTransactionId) throw new RefundOperationError('DONATION_MISSING_PROVIDER_TRANSACTION');
+  return refundPayPalPayment({ clientId: settings.clientId, clientSecret: settings.clientSecret, mode: settings.mode, paymentId: donation.providerTransactionId });
 }

@@ -1,5 +1,5 @@
 import express from 'express';
-import { DonationStatus, PaymentProvider, type Prisma } from '@prisma/client';
+import { DonationFrequency, DonationStatus, PaymentProvider, type Prisma } from '@prisma/client';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { getPrisma } from './db.js';
@@ -7,9 +7,9 @@ import { getFlutterwaveSettings, getPayPalSettings, getStripeSettings } from './
 import { majorDecimalToMinor, majorNumberToMinor } from './gateway-rules.js';
 import { verifyFlutterwaveSignature, verifyFlutterwaveTransaction } from './flutterwave.js';
 import { verifyPayPalWebhookSignature } from './paypal.js';
-import { verifyStripeWebhookSignature } from './stripe.js';
-import { sha256Hex } from './payment-helpers.js';
-import { applyDonationRefund, confirmDonationSuccess, markDonationFailed } from './payment-gateways.js';
+import { retrieveStripeSubscription, verifyStripeWebhookSignature } from './stripe.js';
+import { isInitialSubscriptionPayment, sha256Hex } from './payment-helpers.js';
+import { applyDonationRefund, confirmDonationSuccess, markDonationFailed, recordRecurringRenewal } from './payment-gateways.js';
 
 export const gatewayWebhookRouter = express.Router();
 const webhookLimiter = rateLimit({ windowMs: 60 * 1000, limit: 120, standardHeaders: true, legacyHeaders: false });
@@ -166,6 +166,55 @@ gatewayWebhookRouter.post('/stripe/webhook', webhookLimiter, express.raw({ type:
       response.status(200).json({ received: true });
       return;
     }
+    if (event.type === 'invoice.paid') {
+      const billingReason = typeof object.billing_reason === 'string' ? object.billing_reason : null;
+      const subscriptionId = typeof object.subscription === 'string' ? object.subscription : null;
+      const invoiceId = typeof object.id === 'string' ? object.id : null;
+      const amountPaid = typeof object.amount_paid === 'number' && object.amount_paid > 0 ? object.amount_paid : null;
+      const currency = typeof object.currency === 'string' ? object.currency.toUpperCase() : '';
+      if (billingReason === 'subscription_cycle' && subscriptionId && invoiceId && amountPaid !== null && currency) {
+        const stripeSettings = getStripeSettings();
+        if (!stripeSettings.secretKey) { response.status(503).json({ error: 'WEBHOOK_NOT_CONFIGURED' }); return; }
+        try {
+          const subscription = await retrieveStripeSubscription(stripeSettings.secretKey, subscriptionId);
+          const originalReference = subscription.metadata?.reference;
+          if (!originalReference) { response.status(202).json({ received: true, verified: false }); return; }
+          let recorded = false;
+          await database.$transaction(async (transaction) => {
+            const original = await transaction.donation.findUnique({
+              where: { reference: originalReference },
+              select: { id: true, reference: true, provider: true, status: true, frequency: true, donorId: true, designation: true, anonymous: true, currency: true },
+            });
+            if (!original || original.provider !== PaymentProvider.STRIPE || original.frequency !== DonationFrequency.MONTHLY) throw new WebhookDonationNotFoundError();
+            // The opening gift is confirmed by checkout.session.completed; only later cycles are renewals.
+            if (original.status !== DonationStatus.SUCCEEDED) return;
+            const existing = await transaction.donation.findUnique({ where: { providerReference: invoiceId }, select: { id: true } });
+            if (existing) return;
+            await recordWebhook(transaction, PaymentProvider.STRIPE, event.id, event.type, payloadSha256);
+            await recordRecurringRenewal(transaction, {
+              original,
+              amountMinor: BigInt(amountPaid),
+              currency,
+              providerReference: invoiceId,
+              providerTransactionId: subscriptionId,
+            });
+            recorded = true;
+          });
+          response.status(recorded ? 200 : 202).json({ received: true, verified: recorded });
+          return;
+        } catch (error) {
+          if (isUniqueConstraintError(error)) { response.status(200).json({ received: true, duplicate: true }); return; }
+          if (error instanceof WebhookDonationNotFoundError) { response.status(404).json({ error: 'DONATION_NOT_FOUND' }); return; }
+          if (error instanceof Error && (error.message === 'RENEWAL_CURRENCY_MISMATCH' || error.message === 'RENEWAL_AMOUNT_INVALID')) {
+            response.status(409).json({ error: 'PAYMENT_DETAILS_MISMATCH' });
+            return;
+          }
+          response.status(500).json({ error: 'WEBHOOK_PROCESSING_FAILED' });
+          return;
+        }
+      }
+      // First-cycle invoices, voids and zero-value invoices are acknowledged by the generic path below.
+    }
     if (event.type === 'charge.refunded') {
       const paymentIntent = typeof object.payment_intent === 'string' ? object.payment_intent : null;
       const amountRefunded = typeof object.amount_refunded === 'number' ? BigInt(object.amount_refunded) : null;
@@ -278,19 +327,65 @@ gatewayWebhookRouter.post('/paypal/webhook', webhookLimiter, express.raw({ type:
       return;
     }
     if (event.event_type === 'BILLING.SUBSCRIPTION.ACTIVATED' && customId) {
-      const plan = resource.plan as { price?: { value?: string; currency_code?: string } } | undefined;
-      if (!plan?.price?.value || !plan.price.currency_code) { response.status(202).json({ received: true, verified: false }); return; }
-      const amountMinor = majorDecimalToMinor(plan.price.value);
-      const currency = plan.price.currency_code.toUpperCase();
+      const plan = resource.plan as {
+        price?: { value?: string; currency_code?: string };
+        billing_cycles?: Array<{ pricing_scheme?: { fixed_price?: { value?: string; currency_code?: string } } }>;
+      } | undefined;
+      // The plan price is defence-in-depth: custom_id was set by this server when the
+      // subscription was created, so activation still confirms the gift if the price shape
+      // differs across PayPal event versions.
+      const fixedPrice = plan?.price ?? plan?.billing_cycles?.[0]?.pricing_scheme?.fixed_price;
+      const checkedAmount = fixedPrice?.value && fixedPrice.currency_code
+        ? { amountMinor: majorDecimalToMinor(fixedPrice.value), currency: fixedPrice.currency_code.toUpperCase() }
+        : null;
       await database.$transaction(async (transaction) => {
         const donation = await transaction.donation.findUnique({ where: { reference: customId } });
         if (!donation || donation.provider !== PaymentProvider.PAYPAL) throw new WebhookDonationNotFoundError();
-        if (donation.amountMinor !== amountMinor || donation.currency !== currency) throw new WebhookPaymentMismatchError();
+        if (checkedAmount && (donation.amountMinor !== checkedAmount.amountMinor || donation.currency !== checkedAmount.currency)) throw new WebhookPaymentMismatchError();
         await recordWebhook(transaction, PaymentProvider.PAYPAL, event.id, event.event_type, payloadSha256);
         await confirmDonationSuccess(transaction, donation, { providerTransactionId: typeof resource.id === 'string' ? resource.id : null });
       });
       response.status(200).json({ received: true, verified: true });
       return;
+    }
+    if (event.event_type === 'PAYMENT.SALE.COMPLETED') {
+      const agreementId = typeof resource.billing_agreement_id === 'string' ? resource.billing_agreement_id : null;
+      const saleId = typeof resource.id === 'string' ? resource.id : null;
+      const saleAmount = resource.amount as { value?: string; currency_code?: string } | undefined;
+      if (agreementId && saleId && saleAmount?.value && saleAmount.currency_code) {
+        const amountMinor = majorDecimalToMinor(saleAmount.value);
+        const currency = saleAmount.currency_code.toUpperCase();
+        const saleTimeMs = typeof resource.create_time === 'string' ? Date.parse(resource.create_time) : Number.NaN;
+        let recorded = false;
+        await database.$transaction(async (transaction) => {
+          const original = await transaction.donation.findFirst({
+            where: {
+              provider: PaymentProvider.PAYPAL,
+              frequency: DonationFrequency.MONTHLY,
+              OR: [{ providerReference: agreementId }, { providerTransactionId: agreementId }],
+            },
+            select: { id: true, provider: true, status: true, donorId: true, designation: true, anonymous: true, currency: true, amountMinor: true, confirmedAt: true },
+          });
+          // Not one of our subscriptions, or the activation event still owns the first payment.
+          if (!original || original.status !== DonationStatus.SUCCEEDED || !original.confirmedAt) return;
+          if (isInitialSubscriptionPayment(original.confirmedAt, saleTimeMs)) return;
+          if (currency !== original.currency || amountMinor !== original.amountMinor) throw new WebhookPaymentMismatchError();
+          const existing = await transaction.donation.findUnique({ where: { providerReference: saleId }, select: { id: true } });
+          if (existing) return;
+          await recordWebhook(transaction, PaymentProvider.PAYPAL, event.id, event.event_type, payloadSha256);
+          await recordRecurringRenewal(transaction, {
+            original,
+            amountMinor,
+            currency,
+            providerReference: saleId,
+            providerTransactionId: agreementId,
+          });
+          recorded = true;
+        });
+        response.status(recorded ? 200 : 202).json({ received: true, verified: recorded });
+        return;
+      }
+      // Sales from one-time captures fall through to the generic acknowledgement below.
     }
     try {
       await recordWebhook(database, PaymentProvider.PAYPAL, event.id, event.event_type, payloadSha256);

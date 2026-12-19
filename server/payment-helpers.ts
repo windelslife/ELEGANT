@@ -20,3 +20,20 @@ export function verifyPaystackSignature(rawBody: Buffer, signature: string | und
 export function sha256Hex(value: Buffer) {
   return createHash('sha256').update(value).digest('hex');
 }
+
+/**
+ * A subscription's first payment is reported both by the activation event and by the
+ * provider's payment-sale/invoice events within a short window of the original
+ * confirmation. Renewal bookkeeping must ignore that first window so the opening gift is
+ * never recorded twice; later renewals fall outside it and are recorded.
+ */
+export function isInitialSubscriptionPayment(
+  confirmedAt: Date | null | undefined,
+  eventTimeMs: number,
+  nowMs = Date.now(),
+  windowMs = 10 * 60 * 1000,
+): boolean {
+  if (!confirmedAt) return true;
+  const time = Number.isFinite(eventTimeMs) ? eventTimeMs : nowMs;
+  return time - confirmedAt.getTime() < windowMs;
+}

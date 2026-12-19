@@ -100,3 +100,19 @@ export async function verifyPaystackTransaction(secret: string, reference: strin
     currency: transaction.currency.toUpperCase(),
   };
 }
+
+const refundResponseSchema = z.object({
+  status: z.boolean(),
+  data: z.object({ refund_id: z.union([z.string(), z.number()]) }).passthrough(),
+}).passthrough();
+
+/** Requests a full refund of a verified transaction. Refund IDs feed the audit trail. */
+export async function refundPaystackTransaction(input: { secret: string; transaction: string }) {
+  const result = await requestPaystack('https://api.paystack.co/refund', input.secret, {
+    method: 'POST',
+    body: JSON.stringify({ transaction: input.transaction }),
+  });
+  const parsed = refundResponseSchema.safeParse(result);
+  if (!parsed.success || !parsed.data.status) throw new PaystackError('PROVIDER_REQUEST_FAILED');
+  return { providerRefundId: String(parsed.data.data.refund_id) };
+}

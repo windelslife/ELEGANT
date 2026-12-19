@@ -6,6 +6,9 @@ import { getPrisma } from './db.js';
 import { requireAdmin, requirePasswordChangeComplete } from './auth-routes.js';
 import { hasTrustedOrigin } from './auth-security.js';
 import { cmsPermissionAllows, storyIsReviewed, storyRevisionSnapshot, storyRevisionWasPublished, type StoryRevisionSource } from './cms-rules.js';
+import { getImpactSettings, getImpactStats } from './impact-stats.js';
+import { currencyMeta } from './currency-rules.js';
+import { supportedCurrencyCodes } from './env.js';
 
 export const adminContentRouter = express.Router();
 export const publicContentRouter = express.Router();
@@ -355,6 +358,16 @@ publicContentRouter.get('/campaigns', async (_request, response) => {
     response.json({ campaigns: campaigns.map((campaign) => ({ ...campaign, targetAmountMinor: campaign.targetAmountMinor?.toString() ?? null })) });
   } catch {
     response.status(503).json({ error: 'PUBLIC_CONTENT_UNAVAILABLE' });
+  }
+});
+
+publicContentRouter.get('/impact-stats', async (_request, response) => {
+  try {
+    const [stats, settings] = await Promise.all([getImpactStats(), getImpactSettings()]);
+    response.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=120');
+    response.json({ stats, settings, currencyMeta: supportedCurrencyCodes.map((code) => currencyMeta[code]) });
+  } catch {
+    response.status(503).json({ error: 'IMPACT_STATS_UNAVAILABLE' });
   }
 });
 

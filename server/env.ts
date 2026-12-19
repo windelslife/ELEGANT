@@ -1,4 +1,4 @@
-export const supportedCurrencyCodes = ['NGN', 'USD', 'GBP', 'EUR', 'CAD'] as const;
+export const supportedCurrencyCodes = ['NGN', 'KES', 'GHS', 'ZAR', 'USD', 'GBP', 'EUR', 'CAD'] as const;
 export type SupportedCurrency = (typeof supportedCurrencyCodes)[number];
 
 const supportedCurrencySet = new Set<string>(supportedCurrencyCodes);
@@ -41,7 +41,7 @@ export function getFlutterwaveSettings() {
     webhookSecretHash,
     callbackUrl,
     mode,
-    currencies: parseCurrencyList(process.env.FLW_SUPPORTED_CURRENCIES, 'NGN,USD,GBP,EUR'),
+    currencies: parseCurrencyList(process.env.FLW_SUPPORTED_CURRENCIES, 'NGN,USD,GBP,EUR,KES,GHS,ZAR'),
     configured: Boolean(secretKey && callbackUrl),
   };
 }
@@ -56,7 +56,7 @@ export function getPayPalSettings() {
     clientSecret,
     webhookId,
     mode,
-    currencies: parseCurrencyList(process.env.PAYPAL_SUPPORTED_CURRENCIES, 'USD,GBP,EUR,CAD'),
+    currencies: parseCurrencyList(process.env.PAYPAL_SUPPORTED_CURRENCIES, 'USD,GBP,EUR,CAD,ZAR'),
     configured: Boolean(clientId && clientSecret),
   };
 }
@@ -69,7 +69,7 @@ export function getStripeSettings() {
     secretKey,
     webhookSecret,
     mode,
-    currencies: parseCurrencyList(process.env.STRIPE_SUPPORTED_CURRENCIES, 'NGN,USD,GBP,EUR,CAD'),
+    currencies: parseCurrencyList(process.env.STRIPE_SUPPORTED_CURRENCIES, 'NGN,USD,GBP,EUR,CAD,KES,GHS,ZAR'),
     configured: Boolean(secretKey),
   };
 }
@@ -78,7 +78,7 @@ export function getPaystackSettings() {
   const secretKey = process.env.PAYSTACK_SECRET_KEY?.trim() || null;
   const callback = process.env.PAYSTACK_CALLBACK_URL?.trim() || null;
   const callbackUrl = callback ? safeCallbackUrl(callback) : null;
-  const configured = (process.env.PAYSTACK_SUPPORTED_CURRENCIES || 'NGN')
+  const configured = (process.env.PAYSTACK_SUPPORTED_CURRENCIES || 'NGN,GHS,KES,ZAR')
     .split(',')
     .map((value) => value.trim().toUpperCase())
     .filter((value): value is SupportedCurrency => supportedCurrencySet.has(value));

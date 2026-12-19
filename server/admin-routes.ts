@@ -1,5 +1,5 @@
 import express, { type Request, type Response, type NextFunction } from 'express';
-import { AdminRole, CampaignStatus, CmsArea, DonationStatus, InquiryStatus, PaymentProvider } from '@prisma/client';
+import { AdminRole, CampaignStatus, CmsArea, ContentStatus, DonationStatus, InquiryStatus, PaymentProvider, type Donation, type Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { getPrisma } from './db.js';
@@ -9,6 +9,13 @@ import { roleCan, type AdminPermission } from './permissions.js';
 import { getProviderAvailability } from './payment-gateways.js';
 import { providerIds } from './gateway-rules.js';
 import { csvEscape, newsletterCampaignSchema, subscriberQuerySchema, unsubscribeUrl } from './newsletter-rules.js';
+import { nextPublishState, projectInputSchema, projectUpdateSchema } from './project-rules.js';
+import { canManuallySetStatus, isRefundEligible, refundRequestSchema, statusChangeSchema } from './donation-controls.js';
+import { currencyMeta, currencySettingsSchema, normalizeCurrencySettings } from './currency-rules.js';
+import { ExchangeRateError, loadExchangeRateSnapshot, rateBetween, refreshExchangeRates, snapshotDonationReporting } from './exchange-rates.js';
+import { getImpactSettings, getImpactStats, invalidateImpactStats, impactSettingsSchema } from './impact-stats.js';
+import { supportedCurrencyCodes } from './env.js';
+import { RefundOperationError, applyDonationRefund, paymentErrorCode, requestProviderRefund } from './payment-gateways.js';
 import { isEmailDeliveryConfigured, sendNewsletterCampaignEmail } from './email.js';
 
 export const adminRouter = express.Router();
@@ -218,6 +225,27 @@ adminRouter.post('/users/:id/reset-password', requireTrustedMutation, requirePer
   }
 });
 
+adminRouter.post('/users/:id/reset-mfa', requireTrustedMutation, requirePermission('team:manage'), async (request, response) => {
+  const userId = singleRouteParam(request.params.id);
+  if (!/^[a-z0-9]{20,32}$/i.test(userId)) { response.status(400).json({ error: 'INVALID_MFA_RESET' }); return; }
+  const actor = response.locals.adminUser as { id: string };
+  // Self-service reset would bypass the second factor, so an account can only turn its own
+  // MFA off by proving possession of the authenticator code.
+  if (actor.id === userId) { response.status(409).json({ error: 'CANNOT_RESET_OWN_MFA' }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    await database.$transaction(async (transaction) => {
+      const user = await transaction.adminUser.update({ where: { id: userId }, data: { mfaEnabled: false, mfaSecret: null }, select: { id: true } });
+      await transaction.adminMfaChallenge.deleteMany({ where: { adminUserId: user.id } });
+      await transaction.auditLog.create({ data: { actorId: actor.id, action: 'admin.user.mfa_reset', entityType: 'AdminUser', entityId: user.id, requestId: randomUUID(), details: { mfaEnabled: false } } });
+    });
+    response.json({ reset: true });
+  } catch {
+    response.status(404).json({ error: 'USER_NOT_FOUND' });
+  }
+});
+
 adminRouter.patch('/users/:id', requireTrustedMutation, requirePermission('team:manage'), async (request, response) => {
   const parsed = updateUserSchema.safeParse(request.body);
   const userId = singleRouteParam(request.params.id);
@@ -284,10 +312,19 @@ adminRouter.get('/donations', requirePermission('donations:read'), async (reques
         id: true, reference: true, status: true, provider: true, frequency: true, currency: true, amountMinor: true,
         designation: true, anonymous: true, receiptNumber: true, failureCode: true,
         createdAt: true, confirmedAt: true, refundedAt: true,
+        exchangeRate: true, exchangeRateAt: true, reportingCurrency: true, reportingAmountMinor: true,
         donor: { select: { fullName: true, email: true } },
       },
     });
-    response.json({ donations: donations.map((donation) => ({ ...donation, amountMinor: donation.amountMinor.toString(), donor: donation.anonymous || admin.role === AdminRole.AUDITOR ? null : donation.donor })) });
+    response.json({
+      donations: donations.map((donation) => ({
+        ...donation,
+        amountMinor: donation.amountMinor.toString(),
+        exchangeRate: donation.exchangeRate ? String(donation.exchangeRate) : null,
+        reportingAmountMinor: donation.reportingAmountMinor?.toString() ?? null,
+        donor: donation.anonymous || admin.role === AdminRole.AUDITOR ? null : donation.donor,
+      })),
+    });
   } catch {
     response.status(503).json({ error: 'DONATION_DATA_UNAVAILABLE' });
   }
@@ -730,6 +767,40 @@ adminRouter.patch('/volunteers/:id/status', requireTrustedMutation, requirePermi
   }
 });
 
+const inquiryStatusUpdateSchema = z.object({ status: z.nativeEnum(InquiryStatus) }).strict();
+const inquiryKinds = ['contact', 'partnership'] as const;
+
+adminRouter.patch('/inquiries/:kind/:id/status', requireTrustedMutation, requirePermission('content:manage'), async (request, response) => {
+  const kind = String(request.params.kind ?? '');
+  const inquiryId = singleRouteParam(request.params.id);
+  const parsed = inquiryStatusUpdateSchema.safeParse(request.body);
+  if (!parsed.success || !/^[a-z0-9]{20,32}$/i.test(inquiryId) || !inquiryKinds.includes(kind as (typeof inquiryKinds)[number])) {
+    response.status(400).json({ error: 'INVALID_INQUIRY_UPDATE' });
+    return;
+  }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  const actor = response.locals.adminUser as { id: string };
+  const entityType = kind === 'contact' ? 'ContactInquiry' : 'PartnershipInquiry';
+  try {
+    await database.$transaction(async (transaction) => {
+      const data = { status: parsed.data.status, reviewedById: actor.id };
+      let inquiryIdUpdated: string;
+      if (kind === 'contact') {
+        const updated = await transaction.contactInquiry.update({ where: { id: inquiryId }, data, select: { id: true } });
+        inquiryIdUpdated = updated.id;
+      } else {
+        const updated = await transaction.partnershipInquiry.update({ where: { id: inquiryId }, data, select: { id: true } });
+        inquiryIdUpdated = updated.id;
+      }
+      await transaction.auditLog.create({ data: { actorId: actor.id, action: kind === 'contact' ? 'contact.status_changed' : 'partnership.status_changed', entityType, entityId: inquiryIdUpdated, requestId: randomUUID(), details: { status: parsed.data.status } } });
+    });
+    response.json({ updated: true });
+  } catch {
+    response.status(404).json({ error: 'INQUIRY_NOT_FOUND' });
+  }
+});
+
 adminRouter.get('/inquiries', requirePermission('content:manage'), async (_request, response) => {
   const database = getPrisma();
   if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
@@ -741,6 +812,369 @@ adminRouter.get('/inquiries', requirePermission('content:manage'), async (_reque
     ]);
     response.json({ contact, partnerships, newsletter });
   } catch { response.status(503).json({ error: 'INQUIRY_DATA_UNAVAILABLE' }); }
+});
+
+adminRouter.get('/projects', requirePermission('content:manage'), async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const projects = await database.project.findMany({
+      orderBy: { updatedAt: 'desc' },
+      select: { id: true, slug: true, title: true, summary: true, description: true, location: true, participants: true, timeframe: true, partners: true, measurement: true, imageUrl: true, status: true, publishedAt: true, completedAt: true, createdAt: true, updatedAt: true },
+    });
+    response.json({ projects });
+  } catch {
+    response.status(503).json({ error: 'PROJECTS_UNAVAILABLE' });
+  }
+});
+
+adminRouter.post('/projects', requireTrustedMutation, requirePermission('content:manage'), async (request, response) => {
+  const parsed = projectInputSchema.safeParse(request.body);
+  if (!parsed.success) {
+    response.status(400).json({ error: 'INVALID_PROJECT', fields: parsed.error.issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message })) });
+    return;
+  }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  const actor = response.locals.adminUser as { id: string };
+  try {
+    const project = await database.$transaction(async (transaction) => {
+      // New projects always start as drafts; publication is an explicit second step.
+      const created = await transaction.project.create({ data: { ...parsed.data, status: ContentStatus.DRAFT } });
+      await transaction.auditLog.create({ data: { actorId: actor.id, action: 'project.created', entityType: 'Project', entityId: created.id, requestId: randomUUID(), details: { slug: created.slug, status: created.status } } });
+      return created;
+    });
+    response.status(201).json({ project });
+  } catch (error) {
+    if (isUniqueConstraintError(error)) { response.status(409).json({ error: 'PROJECT_SLUG_ALREADY_EXISTS' }); return; }
+    response.status(503).json({ error: 'PROJECT_CREATE_FAILED' });
+  }
+});
+
+adminRouter.patch('/projects/:id', requireTrustedMutation, requirePermission('content:manage'), async (request, response) => {
+  const projectId = singleRouteParam(request.params.id);
+  const parsed = projectUpdateSchema.safeParse(request.body);
+  if (!parsed.success || !/^[a-z0-9]{20,32}$/i.test(projectId)) {
+    response.status(400).json({ error: 'INVALID_PROJECT_UPDATE', fields: parsed.success ? [] : parsed.error.issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message })) });
+    return;
+  }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  const actor = response.locals.adminUser as { id: string };
+  try {
+    const project = await database.$transaction(async (transaction) => {
+      const current = await transaction.project.findUnique({ where: { id: projectId }, select: { id: true, slug: true, status: true, publishedAt: true, completedAt: true } });
+      if (!current) throw new ProjectNotFoundError();
+      const transition = parsed.data.status ? nextPublishState(current, parsed.data.status) : null;
+      const { completed, ...fields } = parsed.data;
+      const completion = completed === undefined ? {} : completed
+        ? { completedAt: current.completedAt ?? new Date() }
+        : { completedAt: null };
+      const updated = await transaction.project.update({
+        where: { id: projectId },
+        data: {
+          ...fields,
+          ...(transition ? { status: transition.status, publishedAt: transition.publishedAt } : {}),
+          ...completion,
+        },
+      });
+      await transaction.auditLog.create({ data: { actorId: actor.id, action: 'project.updated', entityType: 'Project', entityId: updated.id, requestId: randomUUID(), details: { slug: updated.slug, status: updated.status, ...(completed === undefined ? {} : { completed }) } } });
+      invalidateImpactStats();
+      return updated;
+    });
+    response.json({ project });
+  } catch (error) {
+    if (error instanceof ProjectNotFoundError) { response.status(404).json({ error: 'PROJECT_NOT_FOUND' }); return; }
+    if (isUniqueConstraintError(error)) { response.status(409).json({ error: 'PROJECT_SLUG_ALREADY_EXISTS' }); return; }
+    response.status(503).json({ error: 'PROJECT_UPDATE_FAILED' });
+  }
+});
+
+adminRouter.delete('/projects/:id', requireTrustedMutation, requirePermission('content:manage'), async (request, response) => {
+  const projectId = singleRouteParam(request.params.id);
+  if (!/^[a-z0-9]{20,32}$/i.test(projectId)) { response.status(400).json({ error: 'INVALID_PROJECT_UPDATE' }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  const actor = response.locals.adminUser as { id: string };
+  try {
+    await database.$transaction(async (transaction) => {
+      const current = await transaction.project.findUnique({ where: { id: projectId }, select: { id: true, slug: true, status: true } });
+      if (!current) throw new ProjectNotFoundError();
+      // A live project must be explicitly unpublished before it can be removed.
+      if (current.status === ContentStatus.PUBLISHED) throw new ProjectPublishedError();
+      await transaction.project.delete({ where: { id: projectId } });
+      await transaction.auditLog.create({ data: { actorId: actor.id, action: 'project.deleted', entityType: 'Project', entityId: projectId, requestId: randomUUID(), details: { slug: current.slug } } });
+    });
+    response.json({ deleted: true });
+  } catch (error) {
+    if (error instanceof ProjectNotFoundError) { response.status(404).json({ error: 'PROJECT_NOT_FOUND' }); return; }
+    if (error instanceof ProjectPublishedError) { response.status(409).json({ error: 'PROJECT_PUBLISHED_UNPUBLISH_FIRST' }); return; }
+    response.status(503).json({ error: 'PROJECT_DELETE_FAILED' });
+  }
+});
+
+adminRouter.post('/donations/:id/status', requireTrustedMutation, requirePermission('donations:manage'), async (request, response) => {
+  const donationId = singleRouteParam(request.params.id);
+  const parsed = statusChangeSchema.safeParse(request.body);
+  if (!parsed.success || !/^[a-z0-9]{20,32}$/i.test(donationId)) {
+    response.status(400).json({ error: 'INVALID_DONATION_STATUS_CHANGE', fields: parsed.success ? [] : parsed.error.issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message })) });
+    return;
+  }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  const actor = response.locals.adminUser as { id: string };
+  try {
+    const donation = await database.$transaction(async (transaction) => {
+      const current = await transaction.donation.findUnique({ where: { id: donationId }, select: { id: true, reference: true, status: true, confirmedAt: true } });
+      if (!current) throw new DonationNotFoundError();
+      // Money-confirmed states are out of reach for manual corrections (see donation-controls).
+      if (!canManuallySetStatus(current.status, parsed.data.status)) throw new DonationTransitionError();
+      const updated = await transaction.donation.update({
+        where: { id: donationId },
+        data: {
+          status: parsed.data.status,
+          ...(parsed.data.status === DonationStatus.SUCCEEDED && !current.confirmedAt ? { confirmedAt: new Date() } : {}),
+        },
+        select: { id: true, reference: true, status: true, confirmedAt: true, refundedAt: true, currency: true, amountMinor: true, reportingCurrency: true },
+      });
+      if (parsed.data.status === DonationStatus.SUCCEEDED) {
+        await snapshotDonationReporting(transaction, updated, { allowRefresh: false }).catch(() => undefined);
+      }
+      await transaction.auditLog.create({ data: { actorId: actor.id, action: 'donation.status_changed', entityType: 'Donation', entityId: updated.id, requestId: randomUUID(), details: { reference: updated.reference, from: current.status, to: updated.status, reason: parsed.data.reason } } });
+      invalidateImpactStats();
+      return updated;
+    });
+    response.json({ donation: { ...donation, amountMinor: donation.amountMinor.toString() } });
+  } catch (error) {
+    if (error instanceof DonationNotFoundError) { response.status(404).json({ error: 'DONATION_NOT_FOUND' }); return; }
+    if (error instanceof DonationTransitionError) { response.status(409).json({ error: 'INVALID_DONATION_STATUS_TRANSITION' }); return; }
+    response.status(503).json({ error: 'DONATION_UPDATE_FAILED' });
+  }
+});
+
+adminRouter.post('/donations/:id/refund', requireTrustedMutation, requirePermission('donations:manage'), async (request, response) => {
+  const donationId = singleRouteParam(request.params.id);
+  const parsed = refundRequestSchema.safeParse(request.body ?? {});
+  if (!parsed.success || !/^[a-z0-9]{20,32}$/i.test(donationId)) { response.status(400).json({ error: 'INVALID_REFUND_REQUEST' }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  const actor = response.locals.adminUser as { id: string };
+  let donation: (Donation & { donor: { email: string } }) | null = null;
+  try {
+    donation = await database.donation.findUnique({ where: { id: donationId }, include: { donor: { select: { email: true } } } });
+  } catch {
+    response.status(503).json({ error: 'DONATION_UPDATE_FAILED' }); return;
+  }
+  if (!donation) { response.status(404).json({ error: 'DONATION_NOT_FOUND' }); return; }
+  if (!isRefundEligible(donation.status)) { response.status(409).json({ error: 'DONATION_NOT_REFUNDABLE' }); return; }
+  try {
+    // Provider first: the ledger only moves after the provider confirms the refund.
+    const { providerRefundId } = await requestProviderRefund(donation);
+    await database.$transaction(async (transaction) => {
+      await applyDonationRefund(transaction, donation!, null);
+      await transaction.auditLog.create({ data: { actorId: actor.id, action: 'donation.refunded', entityType: 'Donation', entityId: donation!.id, requestId: randomUUID(), details: { reference: donation!.reference, provider: donation!.provider, providerRefundId, reason: parsed.data.reason ?? null } } });
+    });
+    response.json({ refunded: true, donation: { id: donation.id, reference: donation.reference, status: DonationStatus.REFUNDED, refundedAt: new Date() } });
+  } catch (error) {
+    if (error instanceof RefundOperationError && error.code === 'DONATION_MISSING_PROVIDER_TRANSACTION') {
+      response.status(409).json({ error: 'DONATION_MISSING_PROVIDER_TRANSACTION' }); return;
+    }
+    if (error instanceof RefundOperationError) { response.status(502).json({ error: 'REFUND_PROVIDER_FAILED' }); return; }
+    const code = paymentErrorCode(error);
+    if (code === 'PROVIDER_NOT_CONFIGURED') { response.status(503).json({ error: 'REFUND_PROVIDER_NOT_CONFIGURED' }); return; }
+    response.status(502).json({ error: 'REFUND_PROVIDER_FAILED' });
+  }
+});
+
+adminRouter.get('/currencies', requireSuperAdmin, async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const [currencyRecord, rates] = await Promise.all([
+      database.siteSetting.findUnique({ where: { key: 'currency.settings' } }),
+      loadExchangeRateSnapshot({ refreshIfStale: false }),
+    ]);
+    const settings = normalizeCurrencySettings(currencyRecord ? (typeof currencyRecord.value === 'string' ? JSON.parse(currencyRecord.value) : currencyRecord.value) : null);
+    const availability = await getProviderAvailability(database);
+    const totals = await database.donation.groupBy({ by: ['currency', 'status'], _sum: { amountMinor: true }, _count: { _all: true } });
+    response.json({
+      settings,
+      supported: supportedCurrencyCodes.map((code) => currencyMeta[code]),
+      rates: rates.snapshot
+        ? { base: rates.snapshot.base, rates: rates.snapshot.rates, fetchedAt: rates.snapshot.fetchedAt, providerTime: rates.snapshot.providerTime, stale: rates.stale }
+        : null,
+      providers: availability.map((provider) => ({
+        id: provider.id,
+        label: provider.label,
+        state: provider.state,
+        mode: provider.mode,
+        configured: provider.configured,
+        enabled: provider.enabled,
+        currencies: provider.currencies,
+        accountCurrencies: provider.accountCurrencies,
+        envCurrencies: provider.envCurrencies,
+        recurring: provider.recurring,
+      })),
+      totalsByCurrency: totals.map((item) => ({ currency: item.currency, status: item.status, amountMinor: item._sum.amountMinor?.toString() ?? '0', count: item._count._all })),
+    });
+  } catch {
+    response.status(503).json({ error: 'CURRENCY_DATA_UNAVAILABLE' });
+  }
+});
+
+adminRouter.put('/currencies/settings', requireTrustedMutation, requireSuperAdmin, async (request, response) => {
+  const parsed = currencySettingsSchema.safeParse(request.body);
+  if (!parsed.success) {
+    response.status(400).json({ error: 'INVALID_CURRENCY_SETTINGS', fields: parsed.error.issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message })) });
+    return;
+  }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  const actor = response.locals.adminUser as { id: string };
+  try {
+    await database.$transaction(async (transaction) => {
+      await transaction.siteSetting.upsert({
+        where: { key: 'currency.settings' },
+        create: { key: 'currency.settings', value: parsed.data as unknown as Prisma.InputJsonValue, description: 'Enabled currencies, defaults, country mapping and regional groups.', updatedById: actor.id },
+        update: { value: parsed.data as unknown as Prisma.InputJsonValue, description: 'Enabled currencies, defaults, country mapping and regional groups.', updatedById: actor.id },
+      });
+      await transaction.auditLog.create({ data: { actorId: actor.id, action: 'currency.settings_updated', entityType: 'SiteSetting', entityId: 'currency.settings', requestId: randomUUID(), details: { enabled: parsed.data.enabled, default: parsed.data.default, reporting: parsed.data.reporting } } });
+    });
+    response.json({ settings: parsed.data });
+  } catch {
+    response.status(503).json({ error: 'CURRENCY_SETTINGS_UPDATE_FAILED' });
+  }
+});
+
+adminRouter.post('/currencies/rates/refresh', requireTrustedMutation, requireSuperAdmin, async (_request, response) => {
+  try {
+    const snapshot = await refreshExchangeRates();
+    response.json({ rates: { base: snapshot.base, rates: snapshot.rates, fetchedAt: snapshot.fetchedAt, providerTime: snapshot.providerTime, stale: false } });
+  } catch (error) {
+    if (error instanceof ExchangeRateError) { response.status(502).json({ error: error.code }); return; }
+    response.status(502).json({ error: 'RATE_PROVIDER_UNAVAILABLE' });
+  }
+});
+
+adminRouter.get('/donations/report', requirePermission('donations:read'), async (request, response) => {
+  const currency = String(request.query.currency ?? '').trim().toUpperCase();
+  if (!(supportedCurrencyCodes as readonly string[]).includes(currency)) { response.status(400).json({ error: 'CURRENCY_UNSUPPORTED' }); return; }
+  const format = request.query.format === 'csv' ? 'csv' : 'json';
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const [totals, rows, currencyRecord, rates] = await Promise.all([
+      database.donation.groupBy({ by: ['status'], where: { currency }, _sum: { amountMinor: true }, _count: { _all: true } }),
+      database.donation.findMany({ where: { currency }, orderBy: { createdAt: 'desc' }, take: 500, select: { reference: true, createdAt: true, status: true, amountMinor: true, currency: true, reportingCurrency: true, reportingAmountMinor: true, exchangeRate: true, exchangeRateAt: true, provider: true, receiptNumber: true } }),
+      database.siteSetting.findUnique({ where: { key: 'currency.settings' } }),
+      loadExchangeRateSnapshot({ refreshIfStale: false }),
+    ]);
+    const settings = normalizeCurrencySettings(currencyRecord ? (typeof currencyRecord.value === 'string' ? JSON.parse(currencyRecord.value) : currencyRecord.value) : null);
+    const rate = rates.snapshot ? rateBetween(currency, settings.reporting, rates.snapshot) : null;
+    const serializedRows = rows.map((row) => ({
+      reference: row.reference,
+      createdAt: row.createdAt.toISOString(),
+      status: row.status,
+      amountMinor: row.amountMinor.toString(),
+      currency: row.currency,
+      reportingCurrency: row.reportingCurrency,
+      reportingAmountMinor: row.reportingAmountMinor?.toString() ?? null,
+      exchangeRate: row.exchangeRate ? String(row.exchangeRate) : null,
+      exchangeRateAt: row.exchangeRateAt?.toISOString() ?? null,
+      provider: row.provider,
+      receiptNumber: row.receiptNumber,
+    }));
+    if (format === 'csv') {
+      const header = ['Reference', 'Created at', 'Status', 'Amount (minor)', 'Currency', 'Reporting currency', 'Reporting amount (minor)', 'Exchange rate', 'Exchange rate at', 'Provider', 'Receipt'];
+      const lines = [header.map(csvEscape).join(',')];
+      for (const row of serializedRows) {
+        lines.push([row.reference, row.createdAt, row.status, row.amountMinor, row.currency, row.reportingCurrency ?? '', row.reportingAmountMinor ?? '', row.exchangeRate ?? '', row.exchangeRateAt ?? '', row.provider, row.receiptNumber ?? ''].map(csvEscape).join(','));
+      }
+      response.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      response.setHeader('Content-Disposition', `attachment; filename="evfc-donations-${currency}.csv"`);
+      response.send(`${lines.join('\n')}\n`);
+      return;
+    }
+    response.json({
+      currency,
+      generatedAt: new Date().toISOString(),
+      totals: totals.map((item) => ({ status: item.status, amountMinor: item._sum.amountMinor?.toString() ?? '0', count: item._count._all })),
+      reporting: { currency: settings.reporting, rate, rateAt: rates.snapshot?.fetchedAt ?? null },
+      rows: serializedRows,
+    });
+  } catch {
+    response.status(503).json({ error: 'DONATION_REPORT_UNAVAILABLE' });
+  }
+});
+
+adminRouter.get('/impact-stats', requirePermission('donations:summary'), async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const [stats, settings, currencyRecord] = await Promise.all([
+      getImpactStats(),
+      getImpactSettings(),
+      database.siteSetting.findUnique({ where: { key: 'currency.settings' } }),
+    ]);
+    const currencySettings = normalizeCurrencySettings(currencyRecord ? (typeof currencyRecord.value === 'string' ? JSON.parse(currencyRecord.value) : currencyRecord.value) : null);
+    response.json({
+      stats,
+      settings,
+      reportingCurrency: currencySettings.reporting,
+      availableReporting: [...supportedCurrencyCodes],
+      currencyMeta: supportedCurrencyCodes.map((code) => currencyMeta[code]),
+    });
+  } catch {
+    response.status(503).json({ error: 'IMPACT_STATS_UNAVAILABLE' });
+  }
+});
+
+adminRouter.put('/impact-settings', requireTrustedMutation, requireSuperAdmin, async (request, response) => {
+  const body = typeof request.body === 'object' && request.body !== null ? request.body as { settings?: unknown; reporting?: unknown } : {};
+  const parsed = impactSettingsSchema.safeParse(body.settings);
+  const reporting = typeof body.reporting === 'string' && body.reporting.trim() ? body.reporting.trim().toUpperCase() : null;
+  if (!parsed.success || (reporting !== null && !(supportedCurrencyCodes as readonly string[]).includes(reporting))) {
+    response.status(400).json({
+      error: 'INVALID_IMPACT_SETTINGS',
+      fields: parsed.success ? [{ path: ['reporting'], message: 'Choose a supported reporting currency.' }] : parsed.error.issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message })),
+    });
+    return;
+  }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  const actor = response.locals.adminUser as { id: string };
+  try {
+    let savedReporting = reporting;
+    await database.$transaction(async (transaction) => {
+      await transaction.siteSetting.upsert({
+        where: { key: 'impact.settings' },
+        create: { key: 'impact.settings', value: parsed.data as unknown as Prisma.InputJsonValue, description: 'Homepage impact section heading, description and card visibility.', updatedById: actor.id },
+        update: { value: parsed.data as unknown as Prisma.InputJsonValue, description: 'Homepage impact section heading, description and card visibility.', updatedById: actor.id },
+      });
+      await transaction.auditLog.create({ data: { actorId: actor.id, action: 'impact.settings_updated', entityType: 'SiteSetting', entityId: 'impact.settings', requestId: randomUUID(), details: { kicker: parsed.data.kicker, cards: { donors: parsed.data.showDonors, funds: parsed.data.showFunds, count: parsed.data.showCount, projects: parsed.data.showProjects } } } });
+      if (reporting) {
+        const currencyRecord = await transaction.siteSetting.findUnique({ where: { key: 'currency.settings' } });
+        const currencySettings = normalizeCurrencySettings(currencyRecord ? (typeof currencyRecord.value === 'string' ? JSON.parse(currencyRecord.value) : currencyRecord.value) : null);
+        if (currencySettings.reporting !== reporting) {
+          const next = { ...currencySettings, reporting };
+          await transaction.siteSetting.upsert({
+            where: { key: 'currency.settings' },
+            create: { key: 'currency.settings', value: next as unknown as Prisma.InputJsonValue, description: 'Enabled currencies, defaults, country mapping and regional groups.', updatedById: actor.id },
+            update: { value: next as unknown as Prisma.InputJsonValue, updatedById: actor.id },
+          });
+          await transaction.auditLog.create({ data: { actorId: actor.id, action: 'currency.settings_updated', entityType: 'SiteSetting', entityId: 'currency.settings', requestId: randomUUID(), details: { reporting } } });
+          invalidateImpactStats();
+        }
+      } else {
+        const currencyRecord = await transaction.siteSetting.findUnique({ where: { key: 'currency.settings' } });
+        const currencySettings = normalizeCurrencySettings(currencyRecord ? (typeof currencyRecord.value === 'string' ? JSON.parse(currencyRecord.value) : currencyRecord.value) : null);
+        savedReporting = currencySettings.reporting;
+      }
+    });
+    response.json({ settings: parsed.data, reporting: savedReporting });
+  } catch {
+    response.status(503).json({ error: 'IMPACT_SETTINGS_UPDATE_FAILED' });
+  }
 });
 
 adminRouter.get('/audit', requirePermission('audit:read'), async (request, response) => {
@@ -765,6 +1199,11 @@ function singleRouteParam(value: string | string[]) {
 
 class LastSuperAdminError extends Error {}
 class CampaignConfigurationError extends Error {}
+class ProjectNotFoundError extends Error {}
+class ProjectPublishedError extends Error {}
+class DonationNotFoundError extends Error {}
+class DonationTransitionError extends Error {}
+class DonationNotRefundableError extends Error {}
 
 function isSerializationConflict(error: unknown) {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2034';
