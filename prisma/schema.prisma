@@ -73,6 +73,7 @@ enum CmsArea {
   CAMPAIGNS
   PARTNERS
   LEADERSHIP
+  IMPACT
 }
 
 model Donor {

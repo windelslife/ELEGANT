@@ -10,6 +10,7 @@ import { hasTrustedOrigin } from './auth-security.js';
 import { cmsPermissionAllows } from './cms-rules.js';
 import { isSafePartnerLogoUrl, isSafePartnerWebsiteUrl, partnerContentSchema, partnerPublicContent, publicPartnerRecords, publicPartnerReferencesMedia, samePublishedPartner, samePublishedShowcase, showcaseContentSchema, showcasePublicContent, type PartnerContent } from './partner-rules.js';
 import { isSafeLinkedInUrl, isSafeSocialLink, isSafeTeamPortraitUrl, leadershipShowcaseContentSchema, leadershipShowcasePublicContent, publicTeamMembers, publicTeamMemberReferencesMedia, samePublishedLeadershipShowcase, samePublishedTeamMember, teamMemberContentSchema, teamMemberPublicContent, type LeadershipShowcaseContent, type LeadershipShowcaseFields, type TeamMemberContent } from './team-rules.js';
+import { impactMetricInputSchema, impactReportInputSchema, isSafeReportFileUrl, publicImpactMetrics, publicImpactReports, todayIsoDate } from './impact-rules.js';
 
 export const adminStudioRouter = express.Router();
 export const publicStudioRouter = express.Router();
@@ -599,6 +600,212 @@ adminStudioRouter.delete('/partners/:id', requireTrustedMutation, requireCmsAcce
     });
     response.status(204).end();
   } catch { response.status(503).json({ error: 'CMS_PARTNER_DELETE_FAILED' }); }
+});
+
+const impactMetricCreateSchema = impactMetricInputSchema;
+const impactMetricUpdateSchema = impactMetricInputSchema.partial().extend({ status: z.nativeEnum(ContentStatus).optional() }).strict().refine((value) => Object.keys(value).length > 0, 'Provide at least one metric change.');
+const impactReportCreateSchema = impactReportInputSchema;
+const impactReportUpdateSchema = impactReportInputSchema.partial().extend({ status: z.nativeEnum(ContentStatus).optional() }).strict().refine((value) => Object.keys(value).length > 0, 'Provide at least one report change.');
+const impactDateOrNull = (value: string | null | undefined) => (value ? new Date(value) : null);
+const impactIso = (value: Date | null) => (value ? value.toISOString().slice(0, 10) : null);
+
+function impactUniqueViolation(error: unknown) {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+}
+
+adminStudioRouter.get('/impact', requireCmsAccess(CmsArea.IMPACT), async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const [metrics, reports] = await Promise.all([
+      database.impactMetric.findMany({ orderBy: [{ status: 'asc' }, { label: 'asc' }] }),
+      database.financialReport.findMany({ orderBy: [{ reportingYear: 'desc' }, { title: 'asc' }] }),
+    ]);
+    response.json({ metrics, reports });
+  } catch { response.status(503).json({ error: 'IMPACT_DATA_UNAVAILABLE' }); }
+});
+
+adminStudioRouter.post('/impact/metrics', requireTrustedMutation, requireCmsAccess(CmsArea.IMPACT), async (request, response) => {
+  const parsed = impactMetricCreateSchema.safeParse(request.body);
+  if (!parsed.success) { response.status(400).json({ error: 'INVALID_IMPACT_METRIC' }); return; }
+  const actor = currentAdmin(response)!;
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const metric = await database.$transaction(async (transaction) => {
+      const created = await transaction.impactMetric.create({
+        data: {
+          key: parsed.data.key,
+          label: parsed.data.label,
+          value: parsed.data.value,
+          unit: parsed.data.unit ?? null,
+          periodStart: impactDateOrNull(parsed.data.periodStart),
+          periodEnd: impactDateOrNull(parsed.data.periodEnd),
+          sourceReference: parsed.data.sourceReference,
+          verifiedAt: impactDateOrNull(parsed.data.verifiedAt),
+          status: ContentStatus.DRAFT,
+        },
+      });
+      await saveRevision(transaction, 'IMPACT_METRIC', created.id, { key: created.key, label: created.label, value: String(created.value), unit: created.unit, periodStart: impactIso(created.periodStart), periodEnd: impactIso(created.periodEnd), sourceReference: created.sourceReference, verifiedAt: impactIso(created.verifiedAt), status: created.status }, actor.id);
+      await recordAudit(transaction, actor.id, 'website.impact_metric.created', 'ImpactMetric', created.id, { key: created.key });
+      return created;
+    });
+    response.status(201).json({ metric });
+  } catch (error) {
+    if (impactUniqueViolation(error)) { response.status(409).json({ error: 'IMPACT_METRIC_KEY_EXISTS' }); return; }
+    response.status(503).json({ error: 'IMPACT_METRIC_CREATE_FAILED' });
+  }
+});
+
+adminStudioRouter.patch('/impact/metrics/:id', requireTrustedMutation, requireCmsAccess(CmsArea.IMPACT), async (request, response) => {
+  const id = routeId(request.params.id);
+  const parsed = impactMetricUpdateSchema.safeParse(request.body);
+  if (!validId(id) || !parsed.success) { response.status(400).json({ error: 'INVALID_IMPACT_METRIC_UPDATE' }); return; }
+  const actor = currentAdmin(response)!;
+  if (parsed.data.status !== undefined && !canAccessCms(actor, CmsArea.IMPACT, 'publish')) { response.status(403).json({ error: 'INSUFFICIENT_CMS_PERMISSION', area: CmsArea.IMPACT, access: 'publish' }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const metric = await database.$transaction(async (transaction) => {
+      const existing = await transaction.impactMetric.findUnique({ where: { id } });
+      if (!existing) return null;
+      const nextKey = parsed.data.key ?? existing.key;
+      const nextLabel = parsed.data.label ?? existing.label;
+      const nextValue = parsed.data.value ?? Number(String(existing.value));
+      const nextUnit = parsed.data.unit === undefined ? existing.unit : parsed.data.unit;
+      const nextPeriodStart = parsed.data.periodStart === undefined ? existing.periodStart : impactDateOrNull(parsed.data.periodStart);
+      const nextPeriodEnd = parsed.data.periodEnd === undefined ? existing.periodEnd : impactDateOrNull(parsed.data.periodEnd);
+      const nextSource = parsed.data.sourceReference ?? existing.sourceReference;
+      const nextVerifiedAt = parsed.data.verifiedAt === undefined ? existing.verifiedAt : impactDateOrNull(parsed.data.verifiedAt);
+      const status = parsed.data.status ?? existing.status;
+      const figureChanged = nextKey !== existing.key
+        || nextLabel !== existing.label
+        || Number(String(existing.value)) !== nextValue
+        || (nextUnit ?? null) !== (existing.unit ?? null)
+        || (nextPeriodStart?.toISOString() ?? null) !== (existing.periodStart?.toISOString() ?? null)
+        || (nextPeriodEnd?.toISOString() ?? null) !== (existing.periodEnd?.toISOString() ?? null)
+        || nextSource !== existing.sourceReference;
+      if (status === ContentStatus.PUBLISHED && !nextVerifiedAt) throw new CmsValidationError('IMPACT_METRIC_VERIFICATION_REQUIRED');
+      if (status === ContentStatus.PUBLISHED && figureChanged && (!nextVerifiedAt || impactIso(nextVerifiedAt)! < todayIsoDate())) throw new CmsValidationError('IMPACT_REVERIFICATION_REQUIRED');
+      const updated = await transaction.impactMetric.update({
+        where: { id },
+        data: { key: nextKey, label: nextLabel, value: nextValue, unit: nextUnit, periodStart: nextPeriodStart, periodEnd: nextPeriodEnd, sourceReference: nextSource, verifiedAt: nextVerifiedAt, status },
+      });
+      await saveRevision(transaction, 'IMPACT_METRIC', id, { key: updated.key, label: updated.label, value: String(updated.value), unit: updated.unit, periodStart: impactIso(updated.periodStart), periodEnd: impactIso(updated.periodEnd), sourceReference: updated.sourceReference, verifiedAt: impactIso(updated.verifiedAt), status: updated.status }, actor.id);
+      await recordAudit(transaction, actor.id, parsed.data.status === ContentStatus.PUBLISHED ? 'website.impact_metric.published' : parsed.data.status === ContentStatus.DRAFT ? 'website.impact_metric.unpublished' : 'website.impact_metric.updated', 'ImpactMetric', id, { key: updated.key, status: updated.status });
+      return updated;
+    });
+    if (!metric) { response.status(404).json({ error: 'IMPACT_METRIC_NOT_FOUND' }); return; }
+    response.json({ metric });
+  } catch (error) {
+    if (error instanceof CmsValidationError) { response.status(400).json({ error: error.message }); return; }
+    if (impactUniqueViolation(error)) { response.status(409).json({ error: 'IMPACT_METRIC_KEY_EXISTS' }); return; }
+    response.status(503).json({ error: 'IMPACT_METRIC_UPDATE_FAILED' });
+  }
+});
+
+adminStudioRouter.delete('/impact/metrics/:id', requireTrustedMutation, requireCmsAccess(CmsArea.IMPACT), async (request, response) => {
+  const id = routeId(request.params.id);
+  if (!validId(id)) { response.status(400).json({ error: 'INVALID_IMPACT_METRIC' }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  const actor = currentAdmin(response)!;
+  try {
+    const metric = await database.impactMetric.findUnique({ where: { id }, select: { key: true, status: true } });
+    if (!metric) { response.status(404).json({ error: 'IMPACT_METRIC_NOT_FOUND' }); return; }
+    if (metric.status === ContentStatus.PUBLISHED && !canAccessCms(actor, CmsArea.IMPACT, 'publish')) { response.status(403).json({ error: 'INSUFFICIENT_CMS_PERMISSION', area: CmsArea.IMPACT, access: 'publish' }); return; }
+    await database.$transaction(async (transaction) => {
+      await transaction.impactMetric.delete({ where: { id } });
+      await recordAudit(transaction, actor.id, 'website.impact_metric.deleted', 'ImpactMetric', id, { key: metric.key, priorStatus: metric.status });
+    });
+    response.status(204).end();
+  } catch { response.status(503).json({ error: 'IMPACT_METRIC_DELETE_FAILED' }); }
+});
+
+adminStudioRouter.post('/impact/reports', requireTrustedMutation, requireCmsAccess(CmsArea.IMPACT), async (request, response) => {
+  const parsed = impactReportCreateSchema.safeParse(request.body);
+  if (!parsed.success) { response.status(400).json({ error: 'INVALID_IMPACT_REPORT' }); return; }
+  if (!isSafeReportFileUrl(parsed.data.fileUrl)) { response.status(400).json({ error: 'IMPACT_REPORT_FILE_URL_NOT_ALLOWED' }); return; }
+  const actor = currentAdmin(response)!;
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const report = await database.$transaction(async (transaction) => {
+      const created = await transaction.financialReport.create({
+        data: {
+          title: parsed.data.title,
+          reportingYear: parsed.data.reportingYear,
+          fileUrl: parsed.data.fileUrl,
+          reviewedAt: impactDateOrNull(parsed.data.reviewedAt),
+          status: ContentStatus.DRAFT,
+        },
+      });
+      await saveRevision(transaction, 'IMPACT_REPORT', created.id, { title: created.title, reportingYear: created.reportingYear, fileUrl: created.fileUrl, reviewedAt: impactIso(created.reviewedAt), status: created.status }, actor.id);
+      await recordAudit(transaction, actor.id, 'website.impact_report.created', 'FinancialReport', created.id, { title: created.title, reportingYear: created.reportingYear });
+      return created;
+    });
+    response.status(201).json({ report });
+  } catch (error) {
+    if (impactUniqueViolation(error)) { response.status(409).json({ error: 'IMPACT_REPORT_EXISTS_FOR_YEAR' }); return; }
+    response.status(503).json({ error: 'IMPACT_REPORT_CREATE_FAILED' });
+  }
+});
+
+adminStudioRouter.patch('/impact/reports/:id', requireTrustedMutation, requireCmsAccess(CmsArea.IMPACT), async (request, response) => {
+  const id = routeId(request.params.id);
+  const parsed = impactReportUpdateSchema.safeParse(request.body);
+  if (!validId(id) || !parsed.success) { response.status(400).json({ error: 'INVALID_IMPACT_REPORT_UPDATE' }); return; }
+  if (parsed.data.fileUrl !== undefined && !isSafeReportFileUrl(parsed.data.fileUrl)) { response.status(400).json({ error: 'IMPACT_REPORT_FILE_URL_NOT_ALLOWED' }); return; }
+  const actor = currentAdmin(response)!;
+  if (parsed.data.status !== undefined && !canAccessCms(actor, CmsArea.IMPACT, 'publish')) { response.status(403).json({ error: 'INSUFFICIENT_CMS_PERMISSION', area: CmsArea.IMPACT, access: 'publish' }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const report = await database.$transaction(async (transaction) => {
+      const existing = await transaction.financialReport.findUnique({ where: { id } });
+      if (!existing) return null;
+      const nextTitle = parsed.data.title ?? existing.title;
+      const nextYear = parsed.data.reportingYear ?? existing.reportingYear;
+      const nextFileUrl = parsed.data.fileUrl ?? existing.fileUrl;
+      const nextReviewedAt = parsed.data.reviewedAt === undefined ? existing.reviewedAt : impactDateOrNull(parsed.data.reviewedAt);
+      const status = parsed.data.status ?? existing.status;
+      const figureChanged = nextTitle !== existing.title || nextYear !== existing.reportingYear || nextFileUrl !== existing.fileUrl;
+      if (status === ContentStatus.PUBLISHED && !nextReviewedAt) throw new CmsValidationError('IMPACT_REPORT_REVIEW_REQUIRED');
+      if (status === ContentStatus.PUBLISHED && figureChanged && (!nextReviewedAt || impactIso(nextReviewedAt)! < todayIsoDate())) throw new CmsValidationError('IMPACT_REVERIFICATION_REQUIRED');
+      const publishedAt = status === ContentStatus.PUBLISHED ? existing.publishedAt ?? new Date() : null;
+      const updated = await transaction.financialReport.update({
+        where: { id },
+        data: { title: nextTitle, reportingYear: nextYear, fileUrl: nextFileUrl, reviewedAt: nextReviewedAt, status, publishedAt },
+      });
+      await saveRevision(transaction, 'IMPACT_REPORT', id, { title: updated.title, reportingYear: updated.reportingYear, fileUrl: updated.fileUrl, reviewedAt: impactIso(updated.reviewedAt), status: updated.status }, actor.id);
+      await recordAudit(transaction, actor.id, parsed.data.status === ContentStatus.PUBLISHED ? 'website.impact_report.published' : parsed.data.status === ContentStatus.DRAFT ? 'website.impact_report.unpublished' : 'website.impact_report.updated', 'FinancialReport', id, { title: updated.title, status: updated.status });
+      return updated;
+    });
+    if (!report) { response.status(404).json({ error: 'IMPACT_REPORT_NOT_FOUND' }); return; }
+    response.json({ report });
+  } catch (error) {
+    if (error instanceof CmsValidationError) { response.status(400).json({ error: error.message }); return; }
+    if (impactUniqueViolation(error)) { response.status(409).json({ error: 'IMPACT_REPORT_EXISTS_FOR_YEAR' }); return; }
+    response.status(503).json({ error: 'IMPACT_REPORT_UPDATE_FAILED' });
+  }
+});
+
+adminStudioRouter.delete('/impact/reports/:id', requireTrustedMutation, requireCmsAccess(CmsArea.IMPACT), async (request, response) => {
+  const id = routeId(request.params.id);
+  if (!validId(id)) { response.status(400).json({ error: 'INVALID_IMPACT_REPORT' }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  const actor = currentAdmin(response)!;
+  try {
+    const report = await database.financialReport.findUnique({ where: { id }, select: { title: true, status: true } });
+    if (!report) { response.status(404).json({ error: 'IMPACT_REPORT_NOT_FOUND' }); return; }
+    if (report.status === ContentStatus.PUBLISHED && !canAccessCms(actor, CmsArea.IMPACT, 'publish')) { response.status(403).json({ error: 'INSUFFICIENT_CMS_PERMISSION', area: CmsArea.IMPACT, access: 'publish' }); return; }
+    await database.$transaction(async (transaction) => {
+      await transaction.financialReport.delete({ where: { id } });
+      await recordAudit(transaction, actor.id, 'website.impact_report.deleted', 'FinancialReport', id, { title: report.title, priorStatus: report.status });
+    });
+    response.status(204).end();
+  } catch { response.status(503).json({ error: 'IMPACT_REPORT_DELETE_FAILED' }); }
 });
 
 adminStudioRouter.get('/leadership/categories', requireCmsAccess(CmsArea.LEADERSHIP), async (_request, response) => {
@@ -1582,6 +1789,25 @@ publicStudioRouter.get('/partners', async (_request, response) => {
     response.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     response.json({ showcase: parsedShowcase.data, partners });
   } catch { response.status(503).json({ error: 'PUBLIC_PARTNER_SHOWCASE_UNAVAILABLE' }); }
+});
+
+publicStudioRouter.get('/impact', async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.json({ metrics: [], reports: [] }); return; }
+  try {
+    const [metrics, reports] = await Promise.all([
+      database.impactMetric.findMany({
+        where: { status: ContentStatus.PUBLISHED, verifiedAt: { not: null } },
+        select: { key: true, label: true, value: true, unit: true, periodStart: true, periodEnd: true, sourceReference: true, verifiedAt: true, status: true },
+      }),
+      database.financialReport.findMany({
+        where: { status: ContentStatus.PUBLISHED, reviewedAt: { not: null }, publishedAt: { not: null } },
+        select: { id: true, title: true, reportingYear: true, fileUrl: true, reviewedAt: true, publishedAt: true, status: true },
+      }),
+    ]);
+    response.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    response.json({ metrics: publicImpactMetrics(metrics), reports: publicImpactReports(reports) });
+  } catch { response.status(503).json({ error: 'PUBLIC_IMPACT_UNAVAILABLE' }); }
 });
 
 publicStudioRouter.get('/leadership', async (_request, response) => {

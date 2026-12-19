@@ -1,7 +1,7 @@
 import { type ChangeEvent, type FormEvent, type MouseEvent, useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Building2, Check, Copy, Eye, FileText, ImagePlus, Layers3, Link2, Plus, RotateCcw, Save, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
 
-type CmsArea = 'PAGES' | 'MEDIA' | 'POSTS' | 'BRAND' | 'NAVIGATION' | 'SETTINGS' | 'CAMPAIGNS' | 'PARTNERS' | 'LEADERSHIP';
+type CmsArea = 'PAGES' | 'MEDIA' | 'POSTS' | 'BRAND' | 'NAVIGATION' | 'SETTINGS' | 'CAMPAIGNS' | 'PARTNERS' | 'LEADERSHIP' | 'IMPACT';
 type StudioGrant = { area: CmsArea; canEdit: boolean; canPublish: boolean };
 type StudioUser = { id: string; fullName: string; email: string; role: string; cmsPermissions?: StudioGrant[] };
 type Section = { type?: 'text' | 'image' | 'video' | 'cta' | 'columns'; heading?: string; body?: string; imageUrl?: string | null; imageAlt?: string | null; videoUrl?: string | null; linkLabel?: string | null; href?: string | null; items?: { heading: string; body: string }[] };
@@ -12,6 +12,8 @@ type Story = { id: string; slug: string; title: string; excerpt: string; body: s
 type MediaAsset = { id: string; originalName: string; mimeType: string; sizeBytes: number; altText: string | null; isPublic: boolean; createdAt: string; url: string };
 type Partner = { id: string; name: string; description: string | null; websiteUrl: string | null; logoUrl: string | null; sortOrder: number; isEnabled: boolean; showOnHomepage: boolean; status: string; publishedAt: string | null; updatedAt: string; hasUnpublishedChanges?: boolean };
 type PartnerShowcase = { id: string; eyebrow: string; headline: string; description: string; direction: 'LEFT' | 'RIGHT'; speedSeconds: number; layout: 'CAROUSEL' | 'GRID'; status: string; publishedAt: string | null; hasUnpublishedChanges?: boolean };
+type ImpactMetric = { id: string; key: string; label: string; value: string; unit: string | null; periodStart: string | null; periodEnd: string | null; sourceReference: string; verifiedAt: string | null; status: string; updatedAt: string };
+type ImpactReport = { id: string; title: string; reportingYear: number; fileUrl: string; status: string; reviewedAt: string | null; publishedAt: string | null; updatedAt: string };
 type TeamSocialLink = { label: string; url: string };
 type TeamCategory = { id: string; slug: string; name: string; description: string | null; sortOrder: number; _count?: { teamMembers: number } };
 type TeamMember = { id: string; slug: string; fullName: string; title: string; category: string; categoryName: string; categoryOrder: number; department: string | null; summary: string; biography: string; portraitUrl: string | null; qualifications: string | null; experience: string | null; responsibilities: string | null; expertise: string | null; achievements: string | null; linkedinUrl: string | null; publicEmail: string | null; socialLinks: TeamSocialLink[]; sortOrder: number; isEnabled: boolean; featuredOnHomepage: boolean; status: string; publishedAt: string | null; updatedAt: string; hasUnpublishedChanges?: boolean };
@@ -30,20 +32,21 @@ type Props = {
   setFlash: (message: string) => void;
 };
 
-type StudioTab = 'pages' | 'media' | 'posts' | 'partners' | 'leadership' | 'brand' | 'navigation' | 'settings';
+type StudioTab = 'pages' | 'media' | 'posts' | 'partners' | 'leadership' | 'impact' | 'brand' | 'navigation' | 'settings';
 const areaTabs: { id: StudioTab; label: string; area: CmsArea }[] = [
   { id: 'pages', label: 'Pages & Sections', area: 'PAGES' },
   { id: 'media', label: 'Media Library', area: 'MEDIA' },
   { id: 'posts', label: 'Posts & News', area: 'POSTS' },
   { id: 'partners', label: 'Partners & Sponsors', area: 'PARTNERS' },
   { id: 'leadership', label: 'Leadership & Team', area: 'LEADERSHIP' },
+  { id: 'impact', label: 'Impact & Reports', area: 'IMPACT' },
   { id: 'brand', label: 'Brand & Design', area: 'BRAND' },
   { id: 'navigation', label: 'Navigation', area: 'NAVIGATION' },
   { id: 'settings', label: 'Website Settings', area: 'SETTINGS' },
 ];
 const allCmsAreas: { id: CmsArea; label: string }[] = [
   { id: 'PAGES', label: 'Pages & Sections' }, { id: 'MEDIA', label: 'Media Library' }, { id: 'POSTS', label: 'Posts & News' },
-  { id: 'PARTNERS', label: 'Partners & Sponsors' }, { id: 'LEADERSHIP', label: 'Leadership & Team' }, { id: 'BRAND', label: 'Brand & Design' }, { id: 'NAVIGATION', label: 'Navigation' }, { id: 'SETTINGS', label: 'Website Settings' }, { id: 'CAMPAIGNS', label: 'Campaigns & Programmes' },
+  { id: 'PARTNERS', label: 'Partners & Sponsors' }, { id: 'LEADERSHIP', label: 'Leadership & Team' }, { id: 'IMPACT', label: 'Impact & Reports' }, { id: 'BRAND', label: 'Brand & Design' }, { id: 'NAVIGATION', label: 'Navigation' }, { id: 'SETTINGS', label: 'Website Settings' }, { id: 'CAMPAIGNS', label: 'Campaigns & Programmes' },
 ];
 const paletteOptions: { id: Brand['palette']; label: string; color: string; description: string }[] = [
   { id: 'forest', label: 'Forest', color: '#274d3e', description: 'EVFC evergreen with warm gold' },
@@ -92,6 +95,8 @@ export function WebsiteStudioPanel({ user, data, mutate, refresh, setFlash }: Pr
   const teamMembers = (data.teamMembers as TeamMember[] | undefined) || [];
   const teamCategories = (data.teamCategories as TeamCategory[] | undefined) || [];
   const leadershipShowcase = (data.leadershipShowcase as LeadershipShowcase | undefined) || { id: 'homepage', eyebrow: 'MEET THE PEOPLE BEHIND THE VISION', headline: 'Leadership Driven by Purpose. People United by Impact.', description: 'Behind every meaningful change is a team of passionate individuals committed to making a difference. Meet the leadership and dedicated people driving the mission of Elegant Vision Foundation & Charity.', direction: 'LEFT', speedSeconds: 32, status: 'DRAFT', publishedAt: null };
+  const impactMetrics = (data.impactMetrics as ImpactMetric[] | undefined) || [];
+  const impactReports = (data.impactReports as ImpactReport[] | undefined) || [];
   const settings = (data.studioSettings as WebsiteSettings | undefined) || { announcement: '', contactEmail: '' };
   const brand = (data.brand as Brand | undefined) || { palette: 'forest', tagline: '' };
   const navigation = (data.navigation as Navigation | undefined) || { main: [], footer: [] };
@@ -107,6 +112,7 @@ export function WebsiteStudioPanel({ user, data, mutate, refresh, setFlash }: Pr
       {tab === 'posts' && hasArea(user, 'POSTS') && <PostsTab posts={posts} categories={categories} stories={stories} media={media} user={user} mutate={mutate} />}
       {tab === 'partners' && hasArea(user, 'PARTNERS') && <PartnersTab partners={partners} showcase={partnerShowcase} user={user} mutate={mutate} refresh={refresh} setFlash={setFlash} />}
       {tab === 'leadership' && hasArea(user, 'LEADERSHIP') && <LeadershipTab members={teamMembers} categories={teamCategories} showcase={leadershipShowcase} user={user} mutate={mutate} refresh={refresh} setFlash={setFlash} />}
+      {tab === 'impact' && hasArea(user, 'IMPACT') && <ImpactTab metrics={impactMetrics} reports={impactReports} user={user} mutate={mutate} refresh={refresh} setFlash={setFlash} />}
       {tab === 'brand' && hasArea(user, 'BRAND') && <BrandTab brand={brand} mutate={mutate} />}
       {tab === 'navigation' && hasArea(user, 'NAVIGATION') && <NavigationTab navigation={navigation} mutate={mutate} />}
       {tab === 'settings' && hasArea(user, 'SETTINGS') && <SettingsTab settings={settings} permissionUsers={permissionUsers} user={user} mutate={mutate} />}
@@ -674,6 +680,182 @@ function PermissionEditor({ member, mutate }: { member: StudioUser; mutate: Prop
   const setGrant = (area: CmsArea, patch: Partial<StudioGrant>) => setGrants((items) => { const current = value(area); const next = { ...current, ...patch }; const rest = items.filter((item) => item.area !== area); return next.canEdit || next.canPublish ? [...rest, next] : rest; });
   const save = async () => { setNotice(''); const ok = await mutate(`/api/admin/content/studio/permissions/${member.id}`, { grants }); setNotice(ok ? 'Access updated.' : 'Permission update failed.'); };
   return <article className="studio-permission-card"><div className="studio-permission-head"><div><strong>{member.fullName}</strong><span>{member.email} · {member.role.replaceAll('_', ' ')}</span></div><button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => void save()}><Save size={13} /> Save access</button></div><div className="studio-permission-grid"><span>Website area</span><span>Edit</span><span>Publish</span>{allCmsAreas.map((area) => { const grant = value(area.id); return <div className="studio-permission-row" key={area.id}><strong>{area.label}</strong><label><input type="checkbox" checked={grant.canEdit} onChange={(event) => setGrant(area.id, { canEdit: event.target.checked, canPublish: event.target.checked ? grant.canPublish : false })} /> Edit</label><label><input type="checkbox" checked={grant.canPublish} onChange={(event) => setGrant(area.id, { canEdit: event.target.checked || grant.canEdit, canPublish: event.target.checked })} /> Publish</label></div>; })}</div>{notice && <small className={notice === 'Access updated.' ? 'studio-success-note' : 'dashboard-form-error'} role="status">{notice}</small>}</article>;
+}
+
+type ImpactEditorKind = { kind: 'metric'; metric: ImpactMetric | null } | { kind: 'report'; report: ImpactReport | null };
+
+function ImpactTab({ metrics, reports, user, mutate, refresh, setFlash }: { metrics: ImpactMetric[]; reports: ImpactReport[]; user: StudioUser; mutate: Props['mutate']; refresh: () => void; setFlash: (message: string) => void }) {
+  const [editor, setEditor] = useState<ImpactEditorKind | null>(null);
+  const publishAccess = canPublish(user, 'IMPACT');
+  const removeMetric = async (metric: ImpactMetric) => {
+    if (!window.confirm(`Delete the “${metric.label}” metric? This removes it from the impact page.`)) return;
+    const ok = await mutate(`/api/admin/content/studio/impact/metrics/${metric.id}`, {}, 'DELETE');
+    if (ok) setFlash('Metric deleted.');
+    refresh();
+  };
+  const removeReport = async (report: ImpactReport) => {
+    if (!window.confirm(`Delete “${report.title}” (${report.reportingYear})? This removes it from the impact page.`)) return;
+    const ok = await mutate(`/api/admin/content/studio/impact/reports/${report.id}`, {}, 'DELETE');
+    if (ok) setFlash('Report deleted.');
+    refresh();
+  };
+  const setStatus = async (kind: 'metric' | 'report', id: string, status: 'PUBLISHED' | 'DRAFT') => {
+    const path = kind === 'metric' ? `/api/admin/content/studio/impact/metrics/${id}` : `/api/admin/content/studio/impact/reports/${id}`;
+    const ok = await mutate(path, { status }, 'PATCH');
+    if (ok) setFlash(status === 'PUBLISHED' ? (kind === 'metric' ? 'Metric published to the impact page.' : 'Report published to the impact page.') : 'Removed from the public impact page.');
+    else setFlash('The server rejected this change. Published figures and reports need a current verification or review date.');
+    refresh();
+  };
+  return (
+    <div className="studio-area-content studio-impact-area">
+      <div className="studio-area-intro">
+        <div><h3>Impact &amp; Reports Management</h3><p>Publish only figures backed by verified records and reports that have been reviewed. Changing a live figure requires a current verification date, and every action is audited.</p></div>
+        <button className="dashboard-button dashboard-button-primary" type="button" onClick={() => setEditor({ kind: 'metric', metric: null })}><Plus size={15} /> Add metric</button>
+      </div>
+      <div className="studio-partner-toolbar"><div><strong>Impact metrics</strong><span>{metrics.length} records · only verified, published figures appear on /impact</span></div></div>
+      <div className="studio-list">
+        {metrics.map((metric) => (
+          <article className="studio-item studio-partner-item" key={metric.id}>
+            <div className="studio-partner-thumb"><FileText size={21} /></div>
+            <div className="studio-item-main">
+              <div className="studio-item-title"><strong>{metric.label}</strong><StudioStatus status={metric.status} /></div>
+              <span>{metric.key} · {metric.value}{metric.unit ? ` ${metric.unit}` : ''}{metric.periodStart && metric.periodEnd ? ` · ${metric.periodStart.slice(0, 10)} → ${metric.periodEnd.slice(0, 10)}` : ''}</span>
+              <small className="studio-draft-note">{metric.verifiedAt ? `Verified ${metric.verifiedAt.slice(0, 10)}` : 'Not verified yet'} · {metric.sourceReference}</small>
+            </div>
+            <div className="studio-item-actions">
+              <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => setEditor({ kind: 'metric', metric })}>Edit</button>
+              {publishAccess && metric.status !== 'PUBLISHED' && <button type="button" className="dashboard-button dashboard-button-primary" onClick={() => void setStatus('metric', metric.id, 'PUBLISHED')}><Check size={13} /> Publish</button>}
+              {publishAccess && metric.status === 'PUBLISHED' && <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => void setStatus('metric', metric.id, 'DRAFT')}>Unpublish</button>}
+              {publishAccess && <button type="button" className="studio-icon-button studio-danger" title="Delete metric" aria-label={`Delete ${metric.label}`} onClick={() => void removeMetric(metric)}><Trash2 size={14} /></button>}
+            </div>
+          </article>
+        ))}
+        {!metrics.length && <div className="studio-empty"><FileText size={22} /><strong>No impact metrics yet.</strong><span>Add a figure only when its source records have been verified and can be explained.</span></div>}
+      </div>
+      <div className="studio-area-intro">
+        <div><h4>Financial reports</h4><p>Link each reviewed report to a durable HTTPS file. Reports stay private until they are reviewed and published.</p></div>
+        <button className="dashboard-button dashboard-button-primary" type="button" onClick={() => setEditor({ kind: 'report', report: null })}><Plus size={15} /> Add report</button>
+      </div>
+      <div className="studio-list">
+        {reports.map((report) => (
+          <article className="studio-item studio-partner-item" key={report.id}>
+            <div className="studio-partner-thumb"><FileText size={21} /></div>
+            <div className="studio-item-main">
+              <div className="studio-item-title"><strong>{report.title}</strong><StudioStatus status={report.status} /></div>
+              <span>Reporting year {report.reportingYear} · {report.fileUrl}</span>
+              <small className="studio-draft-note">{report.reviewedAt ? `Reviewed ${report.reviewedAt.slice(0, 10)}` : 'Not reviewed yet'}{report.publishedAt ? ` · published ${report.publishedAt.slice(0, 10)}` : ''}</small>
+            </div>
+            <div className="studio-item-actions">
+              <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => setEditor({ kind: 'report', report })}>Edit</button>
+              {publishAccess && report.status !== 'PUBLISHED' && <button type="button" className="dashboard-button dashboard-button-primary" onClick={() => void setStatus('report', report.id, 'PUBLISHED')}><Check size={13} /> Publish</button>}
+              {publishAccess && report.status === 'PUBLISHED' && <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => void setStatus('report', report.id, 'DRAFT')}>Unpublish</button>}
+              {publishAccess && <button type="button" className="studio-icon-button studio-danger" title="Delete report" aria-label={`Delete ${report.title}`} onClick={() => void removeReport(report)}><Trash2 size={14} /></button>}
+            </div>
+          </article>
+        ))}
+        {!reports.length && <div className="studio-empty"><FileText size={22} /><strong>No financial reports yet.</strong><span>Add a report only after it has been reviewed and its file location confirmed.</span></div>}
+      </div>
+      {editor?.kind === 'metric' && <ImpactMetricEditor metric={editor.metric} onClose={() => setEditor(null)} mutate={mutate} refresh={refresh} setFlash={setFlash} />}
+      {editor?.kind === 'report' && <ImpactReportEditor report={editor.report} onClose={() => setEditor(null)} mutate={mutate} refresh={refresh} setFlash={setFlash} />}
+    </div>
+  );
+}
+
+function ImpactMetricEditor({ metric, onClose, mutate, refresh, setFlash }: { metric: ImpactMetric | null; onClose: () => void; mutate: Props['mutate']; refresh: () => void; setFlash: (message: string) => void }) {
+  const [key, setKey] = useState(metric?.key ?? '');
+  const [label, setLabel] = useState(metric?.label ?? '');
+  const [value, setValue] = useState(metric ? String(metric.value) : '');
+  const [unit, setUnit] = useState(metric?.unit ?? '');
+  const [periodStart, setPeriodStart] = useState(metric?.periodStart?.slice(0, 10) ?? '');
+  const [periodEnd, setPeriodEnd] = useState(metric?.periodEnd?.slice(0, 10) ?? '');
+  const [sourceReference, setSourceReference] = useState(metric?.sourceReference ?? '');
+  const [verifiedAt, setVerifiedAt] = useState(metric?.verifiedAt?.slice(0, 10) ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const save = async (publish: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    const body = {
+      key, label, value: Number(value), unit: unit.trim() || null,
+      periodStart: periodStart || null, periodEnd: periodEnd || null,
+      sourceReference: sourceReference.trim(), verifiedAt: verifiedAt || null,
+      ...(publish ? { status: 'PUBLISHED' } : {}),
+    };
+    const path = metric ? `/api/admin/content/studio/impact/metrics/${metric.id}` : '/api/admin/content/studio/impact/metrics';
+    const ok = await mutate(path, body, metric ? 'PATCH' : 'POST');
+    setBusy(false);
+    if (ok) {
+      setFlash(publish ? 'Metric published to the impact page.' : metric?.status === 'PUBLISHED' ? 'Published metric updated on the impact page.' : 'Metric saved as a draft.');
+      refresh();
+      onClose();
+    } else {
+      setError('The server rejected this change. A published figure needs a verification date, and changing a live figure requires re-verifying it today.');
+    }
+  };
+  return (
+    <form className="studio-editor" onSubmit={(event) => { event.preventDefault(); void save(false); }}>
+      <div className="studio-editor-head"><div><span className="dashboard-section-kicker">IMPACT METRIC</span><h4>{metric ? `Edit ${metric.label}` : 'New impact metric'}</h4><p>Every published figure must include its source reference and verification date.</p></div><button type="button" className="studio-icon-button" aria-label="Close metric editor" onClick={onClose}><X size={17} /></button></div>
+      <div className="studio-form-grid">
+        <label>Key<input value={key} onChange={(event) => setKey(event.target.value)} disabled={Boolean(metric)} pattern="[a-z0-9][a-z0-9-]*" maxLength={100} required placeholder="people-supported" /><small>Stable identifier{metric ? ' · cannot change after creation' : ''}</small></label>
+        <label>Label<input value={label} onChange={(event) => setLabel(event.target.value)} minLength={2} maxLength={160} required placeholder="People supported" /></label>
+        <label>Value<input type="number" step="any" value={value} onChange={(event) => setValue(event.target.value)} required placeholder="1250" /></label>
+        <label>Unit<input value={unit} onChange={(event) => setUnit(event.target.value)} maxLength={40} placeholder="people, %, projects…" /></label>
+        <label>Period start<input type="date" value={periodStart} onChange={(event) => setPeriodStart(event.target.value)} /></label>
+        <label>Period end<input type="date" value={periodEnd} onChange={(event) => setPeriodEnd(event.target.value)} /></label>
+        <label>Verified at<input type="date" value={verifiedAt} onChange={(event) => setVerifiedAt(event.target.value)} /></label>
+        <label className="studio-wide">Source reference<input value={sourceReference} onChange={(event) => setSourceReference(event.target.value)} minLength={3} maxLength={500} required placeholder="Report, dataset or record location that backs this figure" /></label>
+      </div>
+      {error && <p className="dashboard-form-error" role="alert">{error}</p>}
+      <div className="studio-editor-submit">
+        <button className="dashboard-button dashboard-button-primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save'} <Save size={14} /></button>
+        {(!metric || metric.status !== 'PUBLISHED') && <button className="dashboard-button dashboard-button-primary" type="button" disabled={busy} onClick={() => void save(true)}><Check size={14} /> Save &amp; publish</button>}
+        <button className="dashboard-button dashboard-button-secondary" type="button" onClick={onClose}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function ImpactReportEditor({ report, onClose, mutate, refresh, setFlash }: { report: ImpactReport | null; onClose: () => void; mutate: Props['mutate']; refresh: () => void; setFlash: (message: string) => void }) {
+  const [title, setTitle] = useState(report?.title ?? '');
+  const [reportingYear, setReportingYear] = useState(String(report?.reportingYear ?? new Date().getFullYear()));
+  const [fileUrl, setFileUrl] = useState(report?.fileUrl ?? '');
+  const [reviewedAt, setReviewedAt] = useState(report?.reviewedAt?.slice(0, 10) ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const save = async (publish: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    const body = { title: title.trim(), reportingYear: Number(reportingYear), fileUrl: fileUrl.trim(), reviewedAt: reviewedAt || null, ...(publish ? { status: 'PUBLISHED' } : {}) };
+    const path = report ? `/api/admin/content/studio/impact/reports/${report.id}` : '/api/admin/content/studio/impact/reports';
+    const ok = await mutate(path, body, report ? 'PATCH' : 'POST');
+    setBusy(false);
+    if (ok) {
+      setFlash(publish ? 'Report published to the impact page.' : report?.status === 'PUBLISHED' ? 'Published report updated on the impact page.' : 'Report saved as a draft.');
+      refresh();
+      onClose();
+    } else {
+      setError('The server rejected this change. Use an HTTPS file link, and re-review the report today before changing a published entry.');
+    }
+  };
+  return (
+    <form className="studio-editor" onSubmit={(event) => { event.preventDefault(); void save(false); }}>
+      <div className="studio-editor-head"><div><span className="dashboard-section-kicker">FINANCIAL REPORT</span><h4>{report ? `Edit ${report.title}` : 'New financial report'}</h4><p>Link the reviewed file and record the review date before publishing.</p></div><button type="button" className="studio-icon-button" aria-label="Close report editor" onClick={onClose}><X size={17} /></button></div>
+      <div className="studio-form-grid">
+        <label>Title<input value={title} onChange={(event) => setTitle(event.target.value)} minLength={3} maxLength={180} required placeholder="Annual report 2025" /></label>
+        <label>Reporting year<input type="number" min={2000} max={2100} value={reportingYear} onChange={(event) => setReportingYear(event.target.value)} required /></label>
+        <label className="studio-wide">File URL (HTTPS)<input value={fileUrl} onChange={(event) => setFileUrl(event.target.value)} maxLength={1000} required placeholder="https://…/annual-report-2025.pdf" /></label>
+        <label>Reviewed at<input type="date" value={reviewedAt} onChange={(event) => setReviewedAt(event.target.value)} /></label>
+      </div>
+      {error && <p className="dashboard-form-error" role="alert">{error}</p>}
+      <div className="studio-editor-submit">
+        <button className="dashboard-button dashboard-button-primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save'} <Save size={14} /></button>
+        {(!report || report.status !== 'PUBLISHED') && <button className="dashboard-button dashboard-button-primary" type="button" disabled={busy} onClick={() => void save(true)}><Check size={14} /> Save &amp; publish</button>}
+        <button className="dashboard-button dashboard-button-secondary" type="button" onClick={onClose}>Cancel</button>
+      </div>
+    </form>
+  );
 }
 
 function StudioStatus({ status }: { status: string }) {

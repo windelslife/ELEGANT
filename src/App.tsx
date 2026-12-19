@@ -42,6 +42,9 @@ type PublicCampaign = { slug: string; title: string; summary: string; descriptio
 type PublicPartner = { id: string; name: string; description: string | null; websiteUrl: string | null; logoUrl: string; sortOrder: number };
 type PublicPartnerShowcase = { eyebrow: string; headline: string; description: string; direction: 'LEFT' | 'RIGHT'; speedSeconds: number; layout: 'CAROUSEL' | 'GRID' };
 type PublicPartnerShowcaseData = { showcase: PublicPartnerShowcase | null; partners: PublicPartner[] };
+type PublicImpactMetric = { key: string; label: string; value: string; unit: string | null; periodStart: string | null; periodEnd: string | null; sourceReference: string; verifiedAt: string | null };
+type PublicImpactReport = { id: string; title: string; reportingYear: number; fileUrl: string; reviewedAt: string | null; publishedAt: string | null };
+type PublicImpactData = { metrics: PublicImpactMetric[]; reports: PublicImpactReport[] };
 type PublicNavGroup = { title: string; links: PageLink[] };
 type PublicSiteSettings = { announcement?: string; contactEmail?: string; brand?: { palette?: string; tagline?: string }; navigation?: { main?: PublicNavGroup[]; footer?: PublicNavGroup[] } };
 
@@ -214,6 +217,7 @@ function SiteShell({ children }: { children: ReactNode }) {
   const [cmsArticle, setCmsArticle] = useState<PublicCmsPost | null>(null);
   const [cmsCampaigns, setCmsCampaigns] = useState<PublicCampaign[]>([]);
   const [partnerShowcase, setPartnerShowcase] = useState<PublicPartnerShowcaseData | null>(null);
+  const [impactData, setImpactData] = useState<PublicImpactData | null>(null);
   const [leadershipData, setLeadershipData] = useState<PublicLeadershipData | null>(null);
   const [leadershipMember, setLeadershipMember] = useState<PublicTeamMember | null>(null);
   const [leadershipProfileLoaded, setLeadershipProfileLoaded] = useState(false);
@@ -227,6 +231,7 @@ function SiteShell({ children }: { children: ReactNode }) {
     setCmsArticle(null);
     setCmsCampaigns([]);
     setPartnerShowcase(null);
+    setImpactData(null);
     setLeadershipData(null);
     setLeadershipMember(null);
     setLeadershipProfileLoaded(false);
@@ -278,13 +283,19 @@ function SiteShell({ children }: { children: ReactNode }) {
           .then((payload) => { if (active && payload) setLeadershipData(payload); })
           .catch(() => undefined)
         : Promise.resolve();
+      const impactRequest = pathname === '/impact'
+        ? fetch('/api/content/impact', { cache: 'no-store' })
+          .then((response) => response.ok ? response.json() as Promise<PublicImpactData> : null)
+          .then((payload) => { if (active && payload) setImpactData(payload); })
+          .catch(() => undefined)
+        : Promise.resolve();
       const leadershipMemberRequest = leadershipSlug
         ? fetch(`/api/content/leadership/${encodeURIComponent(leadershipSlug)}`, { cache: 'no-store' })
           .then((response) => response.ok ? response.json() as Promise<{ member: PublicTeamMember }> : null)
           .then((payload) => { if (active) { setLeadershipMember(payload?.member || null); setLeadershipProfileLoaded(true); } })
           .catch(() => { if (active) setLeadershipProfileLoaded(true); })
         : Promise.resolve();
-      await Promise.all([settingsRequest, pageRequest, storiesRequest, postsRequest, articleRequest, campaignsRequest, partnersRequest, leadershipRequest, leadershipMemberRequest]);
+      await Promise.all([settingsRequest, pageRequest, storiesRequest, postsRequest, articleRequest, campaignsRequest, partnersRequest, leadershipRequest, leadershipMemberRequest, impactRequest]);
     };
     void load();
     return () => { active = false; };
@@ -295,7 +306,7 @@ function SiteShell({ children }: { children: ReactNode }) {
       <a className="skip-link" href="#main-content">Skip to content</a>
       <AnnouncementBar message={settings.announcement} />
       <SiteHeader navigation={settings.navigation?.main || defaultMainNavigation} />
-      {cmsPage ? pathname === '/' ? <CmsHomePage page={cmsPage} partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : <CmsPublicPage page={cmsPage} /> : cmsArticle ? <CmsPostArticle post={cmsArticle} /> : pathname === '/stories' && cmsStories.length ? <CmsStoriesPage stories={cmsStories} /> : pathname === '/campaigns' && cmsCampaigns.length ? <CmsCampaignsPage campaigns={cmsCampaigns} /> : pathname === '/news' && cmsPosts.length ? <CmsPostsPage posts={cmsPosts} /> : pathname === '/' ? <HomePage partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : pathname === '/leadership' ? <LeadershipDirectoryPage data={leadershipData} /> : pathname.startsWith('/leadership/') ? leadershipProfileLoaded ? leadershipMember ? <LeadershipProfilePage member={leadershipMember} /> : <LeadershipNotFound /> : <LeadershipProfileLoading /> : children}
+      {cmsPage ? pathname === '/' ? <CmsHomePage page={cmsPage} partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : <CmsPublicPage page={cmsPage} /> : cmsArticle ? <CmsPostArticle post={cmsArticle} /> : pathname === '/stories' && cmsStories.length ? <CmsStoriesPage stories={cmsStories} /> : pathname === '/campaigns' && cmsCampaigns.length ? <CmsCampaignsPage campaigns={cmsCampaigns} /> : pathname === '/news' && cmsPosts.length ? <CmsPostsPage posts={cmsPosts} /> : pathname === '/' ? <HomePage partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : pathname === '/leadership' ? <LeadershipDirectoryPage data={leadershipData} /> : pathname === '/impact' ? <ImpactPage impact={impactData} /> : pathname.startsWith('/leadership/') ? leadershipProfileLoaded ? leadershipMember ? <LeadershipProfilePage member={leadershipMember} /> : <LeadershipNotFound /> : <LeadershipProfileLoading /> : children}
       <SiteFooter contactEmail={settings.contactEmail} footerGroups={settings.navigation?.footer || defaultFooterNavigation} tagline={settings.brand?.tagline} />
     </div>
   );
@@ -933,7 +944,17 @@ function DonatePage() {
     </main>
   );
 }
-function ImpactPage() {
+const impactDateFormat = new Intl.DateTimeFormat('en-NG', { dateStyle: 'medium', timeZone: 'UTC' });
+const impactDateLabel = (iso: string | null) => (iso ? impactDateFormat.format(new Date(`${iso}T00:00:00Z`)) : '');
+
+function ImpactPage({ impact = null }: { impact?: PublicImpactData | null }) {
+  const metrics = impact?.metrics || [];
+  const reports = impact?.reports || [];
+  const formatMetricValue = (metric: PublicImpactMetric) => {
+    const numeric = Number(metric.value);
+    const formatted = Number.isFinite(numeric) ? new Intl.NumberFormat('en-NG', { maximumFractionDigits: 4 }).format(numeric) : metric.value;
+    return `${formatted}${metric.unit === '%' ? '%' : metric.unit ? ` ${metric.unit}` : ''}`;
+  };
   return (
     <main id="main-content" className="inner-page">
       <PageHero kicker="IMPACT & ACCOUNTABILITY" crumb="Impact" title={<>Trust is built <em>with evidence.</em></>} description="We are committed to reporting progress with evidence, context and candour. Figures are published only when the underlying records have been verified and approved." />
@@ -941,14 +962,30 @@ function ImpactPage() {
         <div className="page-container">
           <div className="impact-intro-grid">
             <div><p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> OUR REPORTING COMMITMENT</p><h2>We will not fill the gaps <em>with estimates.</em></h2></div>
-            <p>We do not currently publish verified totals for people reached, projects completed, communities served or active volunteers. We will add figures when reliable records are available and their meaning can be explained clearly.</p>
+            <p>{metrics.length ? 'Each figure below is backed by a verified source record and an approved verification date. Where a figure is not yet published, it is because the supporting records are not yet ready — never because of an estimate.' : 'We do not currently publish verified totals for people reached, projects completed, communities served or active volunteers. We will add figures when reliable records are available and their meaning can be explained clearly.'}</p>
           </div>
           <div className="impact-stat-grid">
-            <article><span>PEOPLE SUPPORTED</span><strong>—</strong><p>Figure not yet published</p></article>
-            <article><span>PROJECTS COMPLETED</span><strong>—</strong><p>Figure not yet published</p></article>
-            <article><span>COMMUNITIES REACHED</span><strong>—</strong><p>Figure not yet published</p></article>
-            <article><span>ACTIVE VOLUNTEERS</span><strong>—</strong><p>Figure not yet published</p></article>
+            {metrics.length
+              ? metrics.map((metric) => <article key={metric.key}><span>{metric.label.toUpperCase()}</span><strong>{formatMetricValue(metric)}</strong><p>{metric.periodStart && metric.periodEnd ? `${impactDateLabel(metric.periodStart)} – ${impactDateLabel(metric.periodEnd)}` : `Verified ${impactDateLabel(metric.verifiedAt)}`}</p></article>)
+              : <>
+                <article><span>PEOPLE SUPPORTED</span><strong>—</strong><p>Figure not yet published</p></article>
+                <article><span>PROJECTS COMPLETED</span><strong>—</strong><p>Figure not yet published</p></article>
+                <article><span>COMMUNITIES REACHED</span><strong>—</strong><p>Figure not yet published</p></article>
+                <article><span>ACTIVE VOLUNTEERS</span><strong>—</strong><p>Figure not yet published</p></article>
+              </>}
           </div>
+          {reports.length > 0 && <>
+            <h2 className="section-subheading">Published reports</h2>
+            <div className="transparency-library">
+              {reports.map((report) => (
+                <article key={report.id}>
+                  <span className="library-icon"><FileText size={18} /></span>
+                  <div><h3>{report.title}</h3><p>Reporting year {report.reportingYear}{report.reviewedAt ? ` · Reviewed ${impactDateLabel(report.reviewedAt)}` : ''}</p></div>
+                  <a className="library-download" href={report.fileUrl} target="_blank" rel="noopener noreferrer">VIEW REPORT <ArrowUpRight size={13} /></a>
+                </article>
+              ))}
+            </div>
+          </>}
           <h2 className="section-subheading">Our transparency library</h2>
           <div className="transparency-library">
             <article><span className="library-icon"><FileText size={18} /></span><div><h3>Annual &amp; financial reporting</h3><p>We will publish reviewed reports and explain how resources are allocated.</p></div><span className="pending-tag-dark">NOT YET PUBLISHED</span></article>
