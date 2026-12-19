@@ -1,11 +1,12 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, ChevronRight, CircleHelp,
-  CreditCard, FileText, HandHeart, Heart, LayoutDashboard, LockKeyhole, LogOut, Mail,
-  RefreshCw, ShieldCheck, UsersRound, Wallet, X,
+  Coins, CreditCard, FileText, FolderOpen, HandHeart, Heart, Inbox, LayoutDashboard, LockKeyhole, LogOut, Mail,
+  RefreshCw, ShieldCheck, TrendingUp, UsersRound, Wallet, X,
 } from 'lucide-react';
 import EvfcLogo from './EvfcLogo';
 import { WebsiteStudioPanel } from './WebsiteStudio';
+import { ImpactSection, type ImpactSectionData } from './ImpactSection';
 
 type AdminRole = 'SUPER_ADMIN' | 'ADMINISTRATOR' | 'FINANCE_OFFICER' | 'CAMPAIGN_MANAGER' | 'CONTENT_EDITOR' | 'VOLUNTEER_COORDINATOR' | 'AUDITOR';
 type CmsArea = 'PAGES' | 'MEDIA' | 'POSTS' | 'BRAND' | 'NAVIGATION' | 'SETTINGS' | 'CAMPAIGNS' | 'PARTNERS' | 'LEADERSHIP' | 'IMPACT' | 'EVENTS' | 'GALLERY';
@@ -25,7 +26,11 @@ type AuditEvent = { id: string; action: string; entityType: string; entityId: st
 type Donor = { id: string; email: string; fullName: string | null; emailConsent: boolean };
 type DonorDonation = { id: string; reference: string; status: string; frequency: string; currency: string; amountMinor: string; designation: string; anonymous: boolean; createdAt: string; confirmedAt: string | null; refundedAt: string | null };
 type DonorSummary = { donationCount: number; confirmedCount: number; totalsByCurrency: { currency: string; status: string; amountMinor: string }[] };
-type AdminView = 'Overview' | 'Campaigns' | 'Donations' | 'Payment gateways' | 'Newsletter' | 'Volunteers' | 'Website Studio' | 'Staff & roles' | 'Audit log';
+type AdminView = 'Overview' | 'Campaigns' | 'Projects' | 'Donations' | 'Currencies' | 'Impact' | 'Payment gateways' | 'Newsletter' | 'Volunteers' | 'Inquiries' | 'Website Studio' | 'Staff & roles' | 'Audit log';
+type ImpactAdminData = ImpactSectionData & { reportingCurrency: string; availableReporting: string[] };
+type ContactInquiryRow = { id: string; fullName: string; email: string; topic: string; message: string; status: string; createdAt: string };
+type PartnershipInquiryRow = { id: string; organization: string; contactName: string; email: string; partnershipType: string; message: string; status: string; createdAt: string };
+type AdminProjectRow = { id: string; slug: string; title: string; summary: string; description: string; location: string | null; participants: string | null; timeframe: string | null; partners: string | null; measurement: string | null; imageUrl: string | null; status: string; publishedAt: string | null; completedAt: string | null; createdAt: string; updatedAt: string };
 type NewsletterSubscriberRow = { id: string; email: string; status: string; source: string; consentAt: string; consentText: string | null; confirmedAt: string | null; unsubscribedAt: string | null; createdAt: string };
 type NewsletterCampaignRow = { id: string; subject: string; body: string; status: string; recipientCount: number; sentCount: number; failedCount: number; createdByName: string | null; createdAt: string; sentAt: string | null };
 type DonorView = 'Overview' | 'Giving history';
@@ -37,6 +42,8 @@ const roleLabels: Record<AdminRole, string> = {
 };
 const allRoles = Object.keys(roleLabels) as AdminRole[];
 const inquiryStatuses = ['RECEIVED', 'IN_REVIEW', 'APPROVED', 'DECLINED', 'CLOSED'];
+// SCHEDULED exists in the database enum but is not offered here: projects have no date-based scheduler.
+const projectStatuses = ['DRAFT', 'IN_REVIEW', 'PUBLISHED', 'ARCHIVED'];
 const campaignStatuses = ['DRAFT', 'IN_REVIEW', 'ACTIVE', 'PAUSED', 'COMPLETED', 'ARCHIVED'];
 function canViewStudioArea(user: AdminUser, area: CmsArea) { return user.role === 'SUPER_ADMIN' || Boolean(user.cmsPermissions?.some((grant) => grant.area === area && (grant.canEdit || grant.canPublish))); }
 
@@ -97,13 +104,41 @@ function errorCopy(error: unknown) {
     CMS_ASSET_URL_NOT_ALLOWED: 'Images must use HTTPS or an EVFC Media Library URL.',
     INVALID_OR_EXPIRED_LINK: 'This sign-in link is invalid, expired, or already used. Request a new link.',
     INVALID_CREDENTIALS: 'Email or password is incorrect.',
-    MFA_REQUIRED: 'This account has multi-factor authentication enabled, but MFA sign-in is not configured in this deployment.',
+    MFA_REQUIRED: 'Enter the 6-digit code from your authenticator app to finish signing in.',
+    INVALID_MFA_CODE: 'That verification code is not correct. Check your authenticator app and try again.',
+    MFA_CHALLENGE_INVALID: 'This sign-in verification expired. Sign in with your password again.',
+    MFA_NOT_CONFIGURED: 'Two-factor verification is not available for this account right now. Ask a Super Admin to reset it.',
+    MFA_ALREADY_ENABLED: 'Two-factor authentication is already turned on for this account.',
+    MFA_SETUP_REQUIRED: 'Start the two-factor setup again and scan the new code.',
+    MFA_NOT_ENABLED: 'Two-factor authentication is not turned on for this account.',
+    MFA_SETUP_FAILED: 'Two-factor setup could not be completed. Please try again.',
+    CANNOT_RESET_OWN_MFA: 'You cannot reset your own two-factor authentication. Use your authenticator code to turn it off.',
     UNTRUSTED_ORIGIN: 'This request did not come from the configured website origin. Refresh the page and try again.',
     CAMPAIGN_SLUG_ALREADY_EXISTS: 'That campaign address is already in use.',
     CAMPAIGN_TARGET_CURRENCY_REQUIRED: 'A campaign target must include an explicit currency.',
     CAMPAIGN_DATE_RANGE_INVALID: 'The campaign end date must be on or after its start date.',
     CONCURRENT_ROLE_CHANGE_RETRY: 'Another role change happened at the same time. Refresh the team list and retry.',
     EMAIL_ALREADY_IN_USE: 'A staff account already uses that email address.',
+    RATE_PROVIDER_UNAVAILABLE: 'The exchange-rate provider could not be reached. The last cached rates, if any, remain in use.',
+    RATE_PROVIDER_INVALID_RESPONSE: 'The exchange-rate provider returned an unexpected response.',
+    RATE_PROVIDER_NOT_CONFIGURED: 'No valid exchange-rate provider URL is configured (EXCHANGE_RATE_API_URL).',
+    RATE_STORAGE_UNAVAILABLE: 'The database is not available to store exchange rates.',
+    INVALID_CURRENCY_SETTINGS: 'Review the currency settings: the default and every country/region mapping must reference enabled currencies.',
+    CURRENCY_SETTINGS_UPDATE_FAILED: 'The currency settings could not be saved. Refresh and try again.',
+    CURRENCY_DATA_UNAVAILABLE: 'Currency data could not be loaded. Refresh and try again.',
+    CURRENCY_UNSUPPORTED: 'That currency is not supported by the platform.',
+    DONATION_REPORT_UNAVAILABLE: 'The report could not be generated for that currency.',
+    DONATION_NOT_FOUND: 'That donation record no longer exists.',
+    INVALID_DONATION_STATUS_CHANGE: 'That status change is not valid for this record.',
+    INVALID_DONATION_STATUS_TRANSITION: 'Confirmed or refunded money cannot be changed manually. Use the refund flow for completed gifts.',
+    DONATION_NOT_REFUNDABLE: 'Only completed or partially refunded gifts can be refunded.',
+    DONATION_MISSING_PROVIDER_TRANSACTION: 'This record has no provider transaction ID that can be refunded automatically.',
+    REFUND_PROVIDER_NOT_CONFIGURED: 'Refunds need provider API keys, which are not configured for this environment yet.',
+    REFUND_PROVIDER_FAILED: 'The provider rejected the refund. No ledger change was made.',
+    PROJECT_SLUG_ALREADY_EXISTS: 'That project address is already in use.',
+    PROJECT_PUBLISHED_UNPUBLISH_FIRST: 'Unpublish the project before deleting it.',
+    PROJECT_NOT_FOUND: 'That project record no longer exists.',
+    INQUIRY_NOT_FOUND: 'That inquiry no longer exists.',
   };
   return messages[error.code] || error.message;
 }
@@ -120,6 +155,7 @@ function AdminDashboard() {
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [user, setUser] = useState<AdminUser | null>(null);
   const [checking, setChecking] = useState(true);
+  const [mfaChallenge, setMfaChallenge] = useState<string | null>(null);
   const [checkError, setCheckError] = useState('');
   const [loginError, setLoginError] = useState('');
   const [loggingIn, setLoggingIn] = useState(false);
@@ -152,9 +188,27 @@ function AdminDashboard() {
     setLoggingIn(true);
     const form = new FormData(event.currentTarget);
     try {
-      const result = await apiRequest<{ user: AdminUser }>('/api/auth/admin/login', {
+      const result = await apiRequest<{ user?: AdminUser; mfaRequired?: boolean; challenge?: string }>('/api/auth/admin/login', {
         method: 'POST', body: jsonBody({ email: String(form.get('email') || ''), password: String(form.get('password') || '') }),
       });
+      if (result.mfaRequired && result.challenge) {
+        setMfaChallenge(result.challenge);
+        return;
+      }
+      if (result.user) setUser(result.user);
+    } catch (error) { setLoginError(errorCopy(error)); }
+    finally { setLoggingIn(false); }
+  };
+
+  const handleMfaVerify = async (code: string) => {
+    if (!mfaChallenge) return;
+    setLoginError('');
+    setLoggingIn(true);
+    try {
+      const result = await apiRequest<{ user: AdminUser }>('/api/auth/admin/verify-mfa', {
+        method: 'POST', body: jsonBody({ challenge: mfaChallenge, code }),
+      });
+      setMfaChallenge(null);
       setUser(result.user);
     } catch (error) { setLoginError(errorCopy(error)); }
     finally { setLoggingIn(false); }
@@ -173,7 +227,7 @@ function AdminDashboard() {
 
   return (
     <div className="secure-dashboard-shell">
-      {checking ? <div className="dashboard-loading"><div className="dashboard-spinner" /><p>Checking secure staff access…</p></div> : checkError ? <AccessUnavailable message={checkError} onRetry={() => void checkSession()} /> : user ? <AdminWorkspace user={user} onLogout={logout} onUserChange={setUser} /> : <AdminLogin status={authStatus} error={loginError} busy={loggingIn} onSubmit={handleLogin} onRefresh={() => void checkSession()} />}
+      {checking ? <div className="dashboard-loading"><div className="dashboard-spinner" /><p>Checking secure staff access…</p></div> : checkError ? <AccessUnavailable message={checkError} onRetry={() => void checkSession()} /> : user ? <AdminWorkspace user={user} onLogout={logout} onUserChange={setUser} /> : <AdminLogin status={authStatus} error={loginError} busy={loggingIn} onSubmit={handleLogin} onRefresh={() => void checkSession()} mfaChallenge={mfaChallenge} onVerifyMfa={handleMfaVerify} onCancelMfa={() => { setMfaChallenge(null); setLoginError(''); }} />}
     </div>
   );
 }
@@ -182,7 +236,7 @@ function AccessUnavailable({ message, onRetry }: { message: string; onRetry: () 
   return <main className="dashboard-access-screen"><BrandMark /><div className="dashboard-access-card"><span className="dashboard-access-icon"><CircleHelp size={24} /></span><p className="dashboard-kicker">EVFC SECURE WORKSPACE</p><h1>Access is <em>not available.</em></h1><p>{message}</p><div className="dashboard-info-note"><LockKeyhole size={17} /><span>No credentials or private data are stored in this browser while the service is unavailable.</span></div><button type="button" className="dashboard-button dashboard-button-primary" onClick={onRetry}>Check again <RefreshCw size={15} /></button><a className="dashboard-back-link" href="/">Return to the public website <ArrowRight size={14} /></a></div></main>;
 }
 
-function AdminLogin({ status, error, busy, onSubmit, onRefresh }: { status: AuthStatus | null; error: string; busy: boolean; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onRefresh: () => void }) {
+function AdminLogin({ status, error, busy, onSubmit, onRefresh, mfaChallenge, onVerifyMfa, onCancelMfa }: { status: AuthStatus | null; error: string; busy: boolean; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onRefresh: () => void; mfaChallenge: string | null; onVerifyMfa: (code: string) => void; onCancelMfa: () => void }) {
   const enabled = status?.staffLoginEnabled === true;
   const disabledMessage = status?.reason === 'EMAIL_PROVIDER_NOT_CONFIGURED'
     ? 'A valid TLS email provider, SMTP credentials and sender address are required before staff or donor sign-in is enabled.'
@@ -194,19 +248,30 @@ function AdminLogin({ status, error, busy, onSubmit, onRefresh }: { status: Auth
     <div className="dashboard-access-card">
       <span className="dashboard-access-icon"><ShieldCheck size={24} /></span>
       <p className="dashboard-kicker">EVFC · STAFF ACCESS</p>
-      <h1>Welcome <em>back.</em></h1>
-      <p>Sign in with your individual EVFC staff account. Access and every sensitive change are checked and recorded by the server.</p>
-      <div className={`dashboard-setup-notice${enabled ? ' ready' : ''}`} role="status">
-        <LockKeyhole size={17} />
-        <span><strong>{enabled ? 'Secure staff sign-in is available.' : 'Secure sign-in is currently disabled.'}</strong><br />{enabled ? 'Use your private account credentials.' : disabledMessage}</span>
-      </div>
-      <form className="dashboard-form dashboard-login-form" onSubmit={onSubmit}>
-        <label>Email address<input type="email" name="email" autoComplete="username" inputMode="email" required maxLength={254} disabled={!enabled || busy} /></label>
-        <label>Password<input type="password" name="password" autoComplete="current-password" required maxLength={256} disabled={!enabled || busy} /></label>
-        {error && <p className="dashboard-form-error" role="alert">{error}</p>}
-        <button className="dashboard-button dashboard-button-primary" type="submit" disabled={!enabled || busy}>{busy ? 'Signing in…' : 'Sign in securely'} <ArrowRight size={16} /></button>
-      </form>
-      {!enabled && <button className="dashboard-quiet-button" type="button" onClick={onRefresh}><RefreshCw size={14} /> Recheck configuration</button>}
+      {mfaChallenge ? <>
+        <h1>Two-factor <em>check.</em></h1>
+        <p>Your password was accepted. Enter the current 6-digit code from your authenticator app to finish signing in.</p>
+        <form className="dashboard-form dashboard-login-form" onSubmit={(event) => { event.preventDefault(); const code = String(new FormData(event.currentTarget).get('code') || ''); if (/^\d{6}$/.test(code)) onVerifyMfa(code); }}>
+          <label>Authentication code<input name="code" type="text" inputMode="numeric" pattern="\d{6}" autoComplete="one-time-code" required maxLength={6} minLength={6} disabled={busy} autoFocus placeholder="000000" /></label>
+          {error && <p className="dashboard-form-error" role="alert">{error}</p>}
+          <button className="dashboard-button dashboard-button-primary" type="submit" disabled={busy}>{busy ? 'Verifying…' : 'Verify and sign in'} <ArrowRight size={16} /></button>
+        </form>
+        <button className="dashboard-quiet-button" type="button" onClick={onCancelMfa} disabled={busy}>Use a different account</button>
+      </> : <>
+        <h1>Welcome <em>back.</em></h1>
+        <p>Sign in with your individual EVFC staff account. Access and every sensitive change are checked and recorded by the server.</p>
+        <div className={`dashboard-setup-notice${enabled ? ' ready' : ''}`} role="status">
+          <LockKeyhole size={17} />
+          <span><strong>{enabled ? 'Secure staff sign-in is available.' : 'Secure sign-in is currently disabled.'}</strong><br />{enabled ? 'Use your private account credentials.' : disabledMessage}</span>
+        </div>
+        <form className="dashboard-form dashboard-login-form" onSubmit={onSubmit}>
+          <label>Email address<input type="email" name="email" autoComplete="username" inputMode="email" required maxLength={254} disabled={!enabled || busy} /></label>
+          <label>Password<input type="password" name="password" autoComplete="current-password" required maxLength={256} disabled={!enabled || busy} /></label>
+          {error && <p className="dashboard-form-error" role="alert">{error}</p>}
+          <button className="dashboard-button dashboard-button-primary" type="submit" disabled={!enabled || busy}>{busy ? 'Signing in…' : 'Sign in securely'} <ArrowRight size={16} /></button>
+        </form>
+        {!enabled && <button className="dashboard-quiet-button" type="button" onClick={onRefresh}><RefreshCw size={14} /> Recheck configuration</button>}
+      </>}
       <div className="dashboard-access-foot"><ShieldCheck size={14} /> Staff accounts are created by an authorized Super Admin.</div>
     </div>
     <a className="dashboard-back-link" href="/">Return to the public website <ArrowLeft size={14} /></a>
@@ -232,6 +297,10 @@ function AdminWorkspace({ user, onLogout, onUserChange }: { user: AdminUser; onL
       { label: 'Payment gateways', icon: CreditCard, show: ['SUPER_ADMIN', 'FINANCE_OFFICER', 'AUDITOR'].includes(user.role) },
       { label: 'Newsletter', icon: Mail, show: ['SUPER_ADMIN', 'ADMINISTRATOR', 'CONTENT_EDITOR'].includes(user.role) },
       { label: 'Volunteers', icon: HandHeart, show: ['SUPER_ADMIN', 'ADMINISTRATOR', 'VOLUNTEER_COORDINATOR'].includes(user.role) },
+      { label: 'Inquiries', icon: Inbox, show: ['SUPER_ADMIN', 'ADMINISTRATOR', 'CONTENT_EDITOR'].includes(user.role) },
+      { label: 'Projects', icon: FolderOpen, show: ['SUPER_ADMIN', 'ADMINISTRATOR', 'CONTENT_EDITOR'].includes(user.role) },
+      { label: 'Currencies', icon: Coins, show: user.role === 'SUPER_ADMIN' },
+      { label: 'Impact', icon: TrendingUp, show: ['SUPER_ADMIN', 'ADMINISTRATOR', 'FINANCE_OFFICER', 'AUDITOR'].includes(user.role) },
       { label: 'Staff & roles', icon: UsersRound, show: user.role === 'SUPER_ADMIN' },
       { label: 'Audit log', icon: ShieldCheck, show: ['SUPER_ADMIN', 'AUDITOR'].includes(user.role) },
     ];
@@ -265,6 +334,14 @@ function AdminWorkspace({ user, onLogout, onUserChange }: { user: AdminUser; onL
         result = await apiRequest<{ campaigns: Campaign[] }>('/api/admin/campaigns');
       } else if (active === 'Volunteers') {
         result = await apiRequest<{ applications: Volunteer[] }>('/api/admin/volunteers');
+      } else if (active === 'Inquiries') {
+        result = await apiRequest<{ contact: ContactInquiryRow[]; partnerships: PartnershipInquiryRow[] }>('/api/admin/inquiries');
+      } else if (active === 'Projects') {
+        result = await apiRequest<{ projects: AdminProjectRow[] }>('/api/admin/projects');
+      } else if (active === 'Impact') {
+        result = await apiRequest<ImpactAdminData>('/api/admin/impact-stats');
+      } else if (active === 'Currencies') {
+        result = await apiRequest<CurrencyAdminData>('/api/admin/currencies');
       } else if (active === 'Website Studio') {
         const studio: Record<string, unknown> = {};
         const tasks: Promise<void>[] = [];
@@ -333,16 +410,20 @@ function AdminWorkspace({ user, onLogout, onUserChange }: { user: AdminUser; onL
 
   const titles: Record<AdminView, string> = {
     Overview: `Good day, ${user.fullName.split(/\s+/)[0] || 'team'}`,
-    Campaigns: 'Campaign management', Donations: 'Verified giving records', 'Payment gateways': 'Payment gateway management', Newsletter: 'Newsletter subscribers & campaigns', Volunteers: 'Volunteer applications',
+    Campaigns: 'Campaign management', Projects: 'Project directory', Donations: 'Verified giving records', Currencies: 'Multi-currency management', Impact: 'Impact statistics management', 'Payment gateways': 'Payment gateway management', Newsletter: 'Newsletter subscribers & campaigns', Volunteers: 'Volunteer applications', Inquiries: 'Contact & partnership inquiries',
     'Website Studio': 'Website Studio', 'Staff & roles': 'Staff, roles & settings', 'Audit log': 'Security & activity log',
   };
   const descriptions: Record<AdminView, string> = {
     Overview: 'A live view of the records your staff role is allowed to access.',
     Campaigns: 'Create and update campaign records. Public publication requires Super Admin approval.',
-    Donations: 'Payment records are shown from the server-side ledger; no payment or refund actions are simulated.',
+    Donations: 'Payment records are shown from the server-side ledger. Finance roles can execute provider-backed refunds and audited status corrections.',
+    Impact: 'Live homepage statistics computed from the verified ledger: donors, funds, confirmed donations and completed projects. Configure cards, heading and reporting currency with a live preview.',
+    Currencies: 'Enable currencies, set defaults and country mapping, review exchange rates and timestamps, configure gateways per currency, and generate currency-specific reports.',
     'Payment gateways': 'Enable providers, review checkout status and monitor signed webhook activity. Secrets remain server-side.',
     Newsletter: 'Manage consented subscribers, export records and send campaigns. Unsubscribed or unconfirmed addresses are never included.',
     Volunteers: 'Review volunteer enquiries and update their workflow status.',
+    Inquiries: 'Read messages sent through the contact and partnership forms and move each one through its review status.',
+    Projects: 'Draft project profiles, then publish the ones approved for the public directory. Published profiles appear on the public projects pages.',
     'Website Studio': 'Create pages, manage partners, media and news, and maintain EVFC’s approved brand, navigation and website settings.',
     'Staff & roles': 'Manage individual staff access and selected public website settings.',
     'Audit log': 'Review recorded sign-ins and sensitive administrative changes.',
@@ -386,18 +467,110 @@ function ChangePasswordPanel({ onChanged }: { onChanged: () => void }) {
   return <section className="dashboard-panel password-change-panel"><div><p className="dashboard-section-kicker">REQUIRED ACCOUNT SECURITY</p><h2>Set a new private password</h2><p>This account must change its temporary password before continuing. Use at least 14 characters.</p></div><form className="dashboard-form dashboard-password-form" onSubmit={submit}><label>Current password<input name="currentPassword" type="password" autoComplete="current-password" required maxLength={256} /></label><label>New password<input name="newPassword" type="password" autoComplete="new-password" minLength={14} required maxLength={256} /></label>{error && <p className="dashboard-form-error" role="alert">{error}</p>}<button type="submit" className="dashboard-button dashboard-button-primary" disabled={busy}>{busy ? 'Saving…' : 'Change password'} <ArrowRight size={15} /></button></form></section>;
 }
 
+function MfaPanel({ setFlash }: { setFlash: (message: string) => void }) {
+  const [state, setState] = useState<{ enabled: boolean; pendingSetup: boolean } | null>(null);
+  const [setup, setSetup] = useState<{ secret: string; qr: string } | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void apiRequest<{ enabled: boolean; pendingSetup: boolean }>('/api/auth/admin/mfa')
+      .then((result) => { if (active) setState(result); })
+      .catch(() => { if (active) setState({ enabled: false, pendingSetup: false }); });
+    return () => { active = false; };
+  }, []);
+
+  const beginSetup = async () => {
+    setError(''); setBusy(true);
+    try {
+      const result = await apiRequest<{ secret: string; qr: string }>('/api/auth/admin/mfa/setup', { method: 'POST' });
+      setSetup({ secret: result.secret, qr: result.qr });
+    } catch (reason) { setError(errorCopy(reason)); }
+    finally { setBusy(false); }
+  };
+
+  const submitCode = (path: string, onSuccess: () => void) => async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); setError(''); setBusy(true);
+    const code = String(new FormData(event.currentTarget).get('code') || '');
+    try {
+      await apiRequest(path, { method: 'POST', body: jsonBody({ code }) });
+      onSuccess();
+    } catch (reason) { setError(errorCopy(reason)); }
+    finally { setBusy(false); }
+  };
+
+  const activate = submitCode('/api/auth/admin/mfa/activate', () => {
+    setState({ enabled: true, pendingSetup: false }); setSetup(null);
+    setFlash('Two-factor authentication is now on for your account.');
+  });
+  const disable = submitCode('/api/auth/admin/mfa/disable', () => {
+    setState({ enabled: false, pendingSetup: false });
+    setFlash('Two-factor authentication is now off for your account.');
+  });
+
+  if (!state) return null;
+  return <section className="dashboard-panel password-change-panel">
+    <div>
+      <p className="dashboard-section-kicker">ACCOUNT SECURITY</p>
+      <h2>{state.enabled ? 'Two-factor authentication is on' : 'Add a second sign-in step'}</h2>
+      <p>{state.enabled
+        ? 'Signing in to this account requires a 6-digit code from your authenticator app in addition to your password. Keep your authenticator app available; a Super Admin can reset this only from the staff table.'
+        : 'Protect your account with an authenticator app (Google Authenticator, Authy, 1Password or similar). After setup, every sign-in needs your password plus a rotating 6-digit code.'}</p>
+    </div>
+    {state.enabled ? (
+      <form className="dashboard-form dashboard-password-form" onSubmit={disable}>
+        <label>Turn off two-factor authentication<input name="code" type="text" inputMode="numeric" pattern="\d{6}" autoComplete="one-time-code" required maxLength={6} minLength={6} placeholder="Current 6-digit code" disabled={busy} /></label>
+        <small>Enter your current code to prove possession before removing the protection.</small>
+        {error && <p className="dashboard-form-error" role="alert">{error}</p>}
+        <button type="submit" className="dashboard-button dashboard-button-secondary" disabled={busy}>{busy ? 'Working…' : 'Turn off two-factor'}</button>
+      </form>
+    ) : setup ? (
+      <form className="dashboard-form dashboard-password-form" onSubmit={activate}>
+        <div className="dashboard-mfa-setup">
+          <img src={setup.qr} width={160} height={160} alt="QR code to scan with your authenticator app" />
+          <div>
+            <p>Scan this code with your authenticator app, or enter the key manually:</p>
+            <code className="dashboard-mfa-secret">{setup.secret}</code>
+            <small>Adding the same account to a second device is recommended before you rely on it.</small>
+          </div>
+        </div>
+        <label>Confirmation code<input name="code" type="text" inputMode="numeric" pattern="\d{6}" autoComplete="one-time-code" required maxLength={6} minLength={6} placeholder="000000" disabled={busy} /></label>
+        {error && <p className="dashboard-form-error" role="alert">{error}</p>}
+        <div className="dashboard-inline-actions">
+          <button type="submit" className="dashboard-button dashboard-button-primary" disabled={busy}>{busy ? 'Activating…' : 'Activate two-factor'}</button>
+          <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => { setSetup(null); setError(''); }} disabled={busy}>Cancel</button>
+        </div>
+      </form>
+    ) : (
+      <div>
+        {error && <p className="dashboard-form-error" role="alert">{error}</p>}
+        <button type="button" className="dashboard-button dashboard-button-primary" onClick={() => void beginSetup()} disabled={busy}>{busy ? 'Preparing…' : 'Begin setup'} <ArrowRight size={15} /></button>
+      </div>
+    )}
+  </section>;
+}
+
 function AdminActivePanel({ active, user, data, overview, mutate, setFlash, refresh }: {
   active: AdminView; user: AdminUser; data: Record<string, unknown>; overview: Overview | null;
   mutate: (path: string, body: unknown, method?: string) => Promise<boolean>;
   setFlash: (message: string) => void;
   refresh: () => void;
 }) {
-  if (active === 'Overview') return <OverviewPanel overview={overview} />;
-  if (active === 'Donations') return <DonationsPanel donations={(data.donations as Donation[] | undefined) || []} role={user.role} />;
+  if (active === 'Overview') return <><OverviewPanel overview={overview} />{!user.mustChangePassword && <MfaPanel setFlash={setFlash} />}</>;
+  if (active === 'Donations') return <DonationsPanel donations={(data.donations as Donation[] | undefined) || []} role={user.role} mutate={mutate} />;
   if (active === 'Payment gateways') return <GatewaysPanel gateways={(data.gateways as GatewayInfo[] | undefined) || []} events={(data.events as WebhookEventRow[] | undefined) || []} user={user} mutate={mutate} setFlash={setFlash} refresh={refresh} />;
   if (active === 'Newsletter') return <NewsletterPanel subscribers={(data.newsletterSubscribers as NewsletterSubscriberRow[] | undefined) || []} counts={(data.newsletterCounts as Record<string, number> | undefined) || {}} campaigns={(data.newsletterCampaigns as NewsletterCampaignRow[] | undefined) || []} user={user} mutate={mutate} setFlash={setFlash} refresh={refresh} />;
   if (active === 'Campaigns') return <CampaignsPanel campaigns={(data.campaigns as Campaign[] | undefined) || []} user={user} mutate={mutate} />;
   if (active === 'Volunteers') return <VolunteersPanel applications={(data.applications as Volunteer[] | undefined) || []} mutate={mutate} />;
+  if (active === 'Inquiries') return <InquiriesPanel contact={(data.contact as ContactInquiryRow[] | undefined) || []} partnerships={(data.partnerships as PartnershipInquiryRow[] | undefined) || []} mutate={mutate} />;
+  if (active === 'Projects') return <ProjectsPanel projects={(data.projects as AdminProjectRow[] | undefined) || []} mutate={mutate} />;
+  if (active === 'Currencies') return 'settings' in data
+    ? <CurrencyPanel data={data as CurrencyAdminData} mutate={mutate} />
+    : <section className="dashboard-panel"><PanelHeading title="Multi-currency management" subtitle="Loading currency settings…" /></section>;
+  if (active === 'Impact') return 'stats' in data
+    ? <ImpactStatsPanel data={data as ImpactAdminData} user={user} mutate={mutate} refresh={refresh} />
+    : <section className="dashboard-panel"><PanelHeading title="Impact statistics" subtitle="Loading verified figures…" /></section>;
   if (active === 'Website Studio') return <WebsiteStudioPanel user={user} data={data} mutate={mutate} refresh={refresh} setFlash={setFlash} />;
   if (active === 'Staff & roles') return <TeamPanel users={(data.users as StaffUser[] | undefined) || []} settings={(data.settings as Record<string, string> | undefined) || {}} definitions={(data.settingDefinitions as Record<string, { description: string }> | undefined) || {}} currentUser={user} mutate={mutate} setFlash={setFlash} />;
   return <AuditPanel events={(data.events as AuditEvent[] | undefined) || []} />;
@@ -651,8 +824,31 @@ function GatewaysPanel({ gateways, events, user, mutate, setFlash, refresh }: {
   </div>;
 }
 
-function DonationsPanel({ donations, role }: { donations: Donation[]; role: AdminRole }) {
-  return <section className="dashboard-panel"><PanelHeading title="Donation ledger" subtitle="Amounts are stored as minor currency units. Only provider-verified Successful gifts count toward campaign totals. Refunds are performed in the provider dashboard and synced through webhooks." /><div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Reference</th><th>Date</th><th>Donor</th><th>Method</th><th>Designation</th><th>Amount</th><th>Status</th></tr></thead><tbody>{donations.length ? donations.map((donation) => <tr key={donation.id}><td><code>{donation.reference}</code>{donation.receiptNumber && <small className="dashboard-cell-sub">Receipt {donation.receiptNumber}</small>}</td><td>{formatDate(donation.createdAt)}</td><td>{donation.anonymous || role === 'AUDITOR' ? 'Private' : donation.donor?.fullName || donation.donor?.email || '—'}</td><td>{donation.provider ? displayStatus(donation.provider) : '—'}</td><td>{displayStatus(donation.designation)}</td><td>{formatMinor(donation.amountMinor, donation.currency)}</td><td><StatusBadge status={donation.status} /></td></tr>) : <tr><td colSpan={7} className="dashboard-table-empty">No donation records are available.</td></tr>}</tbody></table></div><p className="dashboard-footnote">No card details are stored or shown. Payment success is determined by server-side provider verification.</p></section>;
+// Mirrors the server-side matrix in donation-controls.ts: confirmed money is only
+// reachable through provider verification or the refund flow.
+const manualDonationTransitions: Record<string, string[]> = {
+  PENDING: ['SUCCEEDED', 'FAILED', 'CANCELLED'],
+  FAILED: ['PENDING', 'SUCCEEDED', 'CANCELLED'],
+  CANCELLED: ['PENDING', 'SUCCEEDED'],
+  SUCCEEDED: [],
+  PARTIALLY_REFUNDED: [],
+  REFUNDED: [],
+};
+
+function DonationsPanel({ donations, role, mutate }: { donations: Donation[]; role: AdminRole; mutate: (path: string, body: unknown, method?: string) => Promise<boolean> }) {
+  const canManage = role === 'SUPER_ADMIN' || role === 'FINANCE_OFFICER';
+  const changeStatus = async (donation: Donation, status: string) => {
+    const reason = window.prompt(`Reason for moving ${donation.reference} to ${status}. This reason is stored in the audit log:`);
+    if (reason === null) return;
+    await mutate(`/api/admin/donations/${donation.id}/status`, { status, reason }, 'POST');
+  };
+  const refund = async (donation: Donation) => {
+    if (!window.confirm(`Refund ${donation.reference} through ${donation.provider ? displayStatus(donation.provider) : 'the provider'}? The ledger updates only after the provider confirms; this cannot be undone.`)) return;
+    await mutate(`/api/admin/donations/${donation.id}/refund`, {}, 'POST');
+  };
+  const refundable = (donation: Donation) => donation.status === 'SUCCEEDED' || donation.status === 'PARTIALLY_REFUNDED';
+  const columns = canManage ? 8 : 7;
+  return <section className="dashboard-panel"><PanelHeading title="Donation ledger" subtitle="Amounts are stored as minor currency units. Only provider-verified Successful gifts count toward campaign totals. Finance roles can execute provider-backed refunds and audited manual status corrections directly from this ledger." /><div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Reference</th><th>Date</th><th>Donor</th><th>Method</th><th>Designation</th><th>Amount</th><th>Status</th>{canManage && <th>Controls</th>}</tr></thead><tbody>{donations.length ? donations.map((donation) => <tr key={donation.id}><td><code>{donation.reference}</code>{donation.receiptNumber && <small className="dashboard-cell-sub">Receipt {donation.receiptNumber}</small>}</td><td>{formatDate(donation.createdAt)}</td><td>{donation.anonymous || role === 'AUDITOR' ? 'Private' : donation.donor?.fullName || donation.donor?.email || '—'}</td><td>{donation.provider ? displayStatus(donation.provider) : '—'}</td><td>{displayStatus(donation.designation)}</td><td>{formatMinor(donation.amountMinor, donation.currency)}</td><td><StatusBadge status={donation.status} /></td>{canManage && <td><select aria-label={`Change status for ${donation.reference}`} value="" onChange={(event) => { if (event.target.value) void changeStatus(donation, event.target.value); }}><option value="">Change status…</option>{(manualDonationTransitions[donation.status] ?? []).map((status) => <option key={status}>{status}</option>)}</select>{refundable(donation) && <>{' '}<button className="dashboard-text-control" type="button" onClick={() => void refund(donation)}>Refund</button></>}</td>}</tr>) : <tr><td colSpan={columns} className="dashboard-table-empty">No donation records are available.</td></tr>}</tbody></table></div><p className="dashboard-footnote">No card details are stored or shown. Payment success is determined by server-side provider verification. Manual status changes require a recorded reason and never overwrite confirmed or refunded money.</p></section>;
 }
 
 function CampaignsPanel({ campaigns, user, mutate }: { campaigns: Campaign[]; user: AdminUser; mutate: (path: string, body: unknown, method?: string) => Promise<boolean> }) {
@@ -718,6 +914,21 @@ function VolunteersPanel({ applications, mutate }: { applications: Volunteer[]; 
   return <section className="dashboard-panel"><PanelHeading title="Volunteer applications" subtitle="Personal details are visible only to roles assigned volunteer review access." /><div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Applicant</th><th>Interest</th><th>Location</th><th>Received</th><th>Status</th><th>Update</th></tr></thead><tbody>{applications.length ? applications.map((application) => <tr key={application.id}><td><strong>{application.fullName}</strong><small className="dashboard-cell-sub">{application.email}{application.phone ? ` · ${application.phone}` : ''}</small></td><td>{application.interestArea}</td><td>{application.location || '—'}</td><td>{formatDate(application.createdAt)}</td><td><StatusBadge status={application.status} /></td><td><select aria-label={`Update ${application.fullName} application`} value={application.status} onChange={(event) => void update(application, event.target.value)}>{inquiryStatuses.map((status) => <option key={status}>{status}</option>)}</select></td></tr>) : <tr><td colSpan={6} className="dashboard-table-empty">No volunteer applications are stored.</td></tr>}</tbody></table></div></section>;
 }
 
+function InquiriesPanel({ contact, partnerships, mutate }: { contact: ContactInquiryRow[]; partnerships: PartnershipInquiryRow[]; mutate: (path: string, body: unknown, method?: string) => Promise<boolean> }) {
+  const update = async (kind: 'contact' | 'partnership', id: string, status: string) => { await mutate(`/api/admin/inquiries/${kind}/${id}/status`, { status }, 'PATCH'); };
+  const messageCell = (message: string) => <span title={message} style={{ display: 'inline-block', maxWidth: 360, overflowWrap: 'anywhere' }}>{message.length > 140 ? `${message.slice(0, 140)}…` : message}</span>;
+  return <div className="dashboard-stack">
+    <section className="dashboard-panel">
+      <PanelHeading title="Contact messages" subtitle="Messages sent through the public contact form. Reply directly by email, then record the outcome in the status column." />
+      <div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Sender</th><th>Topic</th><th>Message</th><th>Received</th><th>Status</th><th>Update</th></tr></thead><tbody>{contact.length ? contact.map((item) => <tr key={item.id}><td><strong>{item.fullName}</strong><small className="dashboard-cell-sub">{item.email}</small></td><td>{item.topic}</td><td>{messageCell(item.message)}</td><td>{formatDate(item.createdAt)}</td><td><StatusBadge status={item.status} /></td><td><select aria-label={`Update contact inquiry from ${item.fullName}`} value={item.status} onChange={(event) => void update('contact', item.id, event.target.value)}>{inquiryStatuses.map((status) => <option key={status}>{status}</option>)}</select></td></tr>) : <tr><td colSpan={6} className="dashboard-table-empty">No contact messages have been submitted.</td></tr>}</tbody></table></div>
+    </section>
+    <section className="dashboard-panel">
+      <PanelHeading title="Partnership inquiries" subtitle="Organisations that proposed a collaboration through the partnership form. Publish no partner claim until the relationship is verified." />
+      <div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Organisation</th><th>Type</th><th>Message</th><th>Received</th><th>Status</th><th>Update</th></tr></thead><tbody>{partnerships.length ? partnerships.map((item) => <tr key={item.id}><td><strong>{item.organization}</strong><small className="dashboard-cell-sub">{item.contactName} · {item.email}</small></td><td>{item.partnershipType}</td><td>{messageCell(item.message)}</td><td>{formatDate(item.createdAt)}</td><td><StatusBadge status={item.status} /></td><td><select aria-label={`Update partnership inquiry from ${item.organization}`} value={item.status} onChange={(event) => void update('partnership', item.id, event.target.value)}>{inquiryStatuses.map((status) => <option key={status}>{status}</option>)}</select></td></tr>) : <tr><td colSpan={6} className="dashboard-table-empty">No partnership inquiries have been submitted.</td></tr>}</tbody></table></div>
+    </section>
+  </div>;
+}
+
 function TeamPanel({ users, settings, definitions, currentUser, mutate, setFlash }: { users: StaffUser[]; settings: Record<string, string>; definitions: Record<string, { description: string }>; currentUser: AdminUser; mutate: (path: string, body: unknown, method?: string) => Promise<boolean>; setFlash: (message: string) => void }) {
   const [createOpen, setCreateOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -744,6 +955,11 @@ function TeamPanel({ users, settings, definitions, currentUser, mutate, setFlash
     else setResetError('The temporary password could not be applied. It must contain at least 14 characters.');
     setBusy(false);
   };
+  const resetMfa = async (staff: StaffUser) => {
+    if (!window.confirm(`Reset two-factor authentication for ${staff.fullName}? They will sign in with their password alone until they set up a new authenticator.`)) return;
+    const ok = await mutate(`/api/admin/users/${staff.id}/reset-mfa`, {}, 'POST');
+    if (ok) setFlash(`Two-factor authentication was reset for ${staff.fullName}.`);
+  };
   const saveSetting = async (key: string, value: string) => {
     const ok = await mutate(`/api/admin/settings/${encodeURIComponent(key)}`, { value }, 'PATCH');
     if (ok) setFlash('Public website setting saved.');
@@ -752,7 +968,7 @@ function TeamPanel({ users, settings, definitions, currentUser, mutate, setFlash
   return <div className="dashboard-stack">
     <section className="dashboard-panel"><div className="dashboard-panel-heading-row"><PanelHeading title="Staff accounts" subtitle="Staff sign in with individual accounts. Temporary passwords must be shared privately and changed on first sign-in." /><button className="dashboard-button dashboard-button-secondary" type="button" onClick={() => setCreateOpen((value) => !value)}>{createOpen ? 'Close form' : 'Add staff member'} <ChevronDown size={15} /></button></div>
       {createOpen && <form className="dashboard-form dashboard-record-form" onSubmit={createStaff}><div className="dashboard-form-grid"><label>Full name<input name="fullName" maxLength={160} required /></label><label>Email<input name="email" type="email" maxLength={254} required /></label><label>Role<select name="role" defaultValue="ADMINISTRATOR">{allRoles.filter((role) => role !== 'SUPER_ADMIN' || currentUser.role === 'SUPER_ADMIN').map((role) => <option key={role} value={role}>{roleLabels[role]}</option>)}</select></label><label>Temporary password<input name="temporaryPassword" type="password" minLength={14} maxLength={256} autoComplete="new-password" required /><small>At least 14 characters. The user must change it on sign-in.</small></label></div>{formError && <p className="dashboard-form-error" role="alert">{formError}</p>}<button className="dashboard-button dashboard-button-primary" disabled={busy}>{busy ? 'Creating…' : 'Create staff account'} <ArrowRight size={15} /></button></form>}
-      <div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Staff member</th><th>Role</th><th>Last sign-in</th><th>Account</th><th>Account controls</th></tr></thead><tbody>{users.map((staff) => <tr key={staff.id}><td><strong>{staff.fullName}</strong><small className="dashboard-cell-sub">{staff.email}</small></td><td>{roleLabels[staff.role]}</td><td>{formatDate(staff.lastLoginAt)}</td><td><StatusBadge status={staff.disabledAt ? 'DISABLED' : staff.mfaEnabled ? 'MFA REQUIRED (FLOW NOT CONFIGURED)' : staff.mustChangePassword ? 'PASSWORD CHANGE REQUIRED' : 'ACTIVE'} /></td><td><select aria-label={`Change role for ${staff.fullName}`} value={staff.role} disabled={staff.id === currentUser.id} onChange={(event) => void updateUser(staff, { role: event.target.value })}>{allRoles.filter((role) => role !== 'SUPER_ADMIN' || currentUser.role === 'SUPER_ADMIN').map((role) => <option value={role} key={role}>{roleLabels[role]}</option>)}</select><button className="dashboard-text-control" type="button" disabled={staff.id === currentUser.id} onClick={() => void updateUser(staff, { disabled: !staff.disabledAt })}>{staff.disabledAt ? 'Re-enable' : 'Disable'}</button><button className="dashboard-text-control" type="button" disabled={staff.id === currentUser.id} onClick={() => { setPasswordTarget(staff); setResetError(''); }}>Reset password</button></td></tr>)}</tbody></table></div>
+      <div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Staff member</th><th>Role</th><th>Last sign-in</th><th>Account</th><th>Account controls</th></tr></thead><tbody>{users.map((staff) => <tr key={staff.id}><td><strong>{staff.fullName}</strong><small className="dashboard-cell-sub">{staff.email}</small></td><td>{roleLabels[staff.role]}</td><td>{formatDate(staff.lastLoginAt)}</td><td><StatusBadge status={staff.disabledAt ? 'DISABLED' : staff.mfaEnabled ? 'MFA ENABLED' : staff.mustChangePassword ? 'PASSWORD CHANGE REQUIRED' : 'ACTIVE'} /></td><td><select aria-label={`Change role for ${staff.fullName}`} value={staff.role} disabled={staff.id === currentUser.id} onChange={(event) => void updateUser(staff, { role: event.target.value })}>{allRoles.filter((role) => role !== 'SUPER_ADMIN' || currentUser.role === 'SUPER_ADMIN').map((role) => <option value={role} key={role}>{roleLabels[role]}</option>)}</select><button className="dashboard-text-control" type="button" disabled={staff.id === currentUser.id} onClick={() => void updateUser(staff, { disabled: !staff.disabledAt })}>{staff.disabledAt ? 'Re-enable' : 'Disable'}</button><button className="dashboard-text-control" type="button" disabled={staff.id === currentUser.id} onClick={() => { setPasswordTarget(staff); setResetError(''); }}>Reset password</button>{staff.mfaEnabled && <button className="dashboard-text-control" type="button" disabled={staff.id === currentUser.id} onClick={() => void resetMfa(staff)}>Reset 2FA</button>}</td></tr>)}</tbody></table></div>
       {passwordTarget && <form className="dashboard-form dashboard-record-form" onSubmit={resetPassword}><p className="dashboard-section-kicker">RESET STAFF PASSWORD · {passwordTarget.fullName}</p><label>Temporary password<input type="password" name="temporaryPassword" minLength={14} maxLength={256} autoComplete="new-password" required /><small>Share this separately through a private channel. Existing sessions are revoked, and the account must change this password at next sign-in.</small></label>{resetError && <p className="dashboard-form-error" role="alert">{resetError}</p>}<div className="dashboard-inline-actions"><button className="dashboard-button dashboard-button-primary" disabled={busy}>Set temporary password</button><button className="dashboard-button dashboard-button-secondary" type="button" onClick={() => { setPasswordTarget(null); setResetError(''); }}>Cancel</button></div></form>}
       <p className="dashboard-footnote">Role changes and disabling an account revoke that account’s active sessions. At least one enabled Super Admin is always required.</p>
     </section>
@@ -762,6 +978,316 @@ function TeamPanel({ users, settings, definitions, currentUser, mutate, setFlash
 
 function AuditPanel({ events }: { events: AuditEvent[] }) {
   return <section className="dashboard-panel"><PanelHeading title="Administrative activity" subtitle="Recent sign-ins and sensitive changes are recorded with actor, action and time." /><div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Record</th><th>Role</th></tr></thead><tbody>{events.length ? events.map((event) => <tr key={event.id}><td>{formatDate(event.createdAt)}</td><td>{event.actor?.fullName || 'System / donor'}{event.actor?.email ? <small className="dashboard-cell-sub">{event.actor.email}</small> : null}</td><td><code>{event.action}</code></td><td>{event.entityType}{event.entityId ? ` · ${event.entityId}` : ''}</td><td>{event.actor ? roleLabels[event.actor.role] : '—'}</td></tr>) : <tr><td colSpan={5} className="dashboard-table-empty">No audit events have been recorded.</td></tr>}</tbody></table></div></section>;
+}
+
+function ProjectsPanel({ projects, mutate }: { projects: AdminProjectRow[]; mutate: (path: string, body: unknown, method?: string) => Promise<boolean> }) {
+  const [showForm, setShowForm] = useState(false);
+  const [editing, setEditing] = useState<AdminProjectRow | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [formError, setFormError] = useState('');
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); setFormError(''); setBusy(true);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    const text = (name: string) => String(form.get(name) || '').trim();
+    const body = {
+      slug: text('slug'), title: text('title'), summary: text('summary'), description: text('description'),
+      location: text('location') || null, participants: text('participants') || null, timeframe: text('timeframe') || null,
+      partners: text('partners') || null, measurement: text('measurement') || null, imageUrl: text('imageUrl') || null,
+    };
+    const path = editing ? `/api/admin/projects/${editing.id}` : '/api/admin/projects';
+    const ok = await mutate(path, body, editing ? 'PATCH' : 'POST');
+    if (ok) { formElement.reset(); setEditing(null); setShowForm(false); }
+    else setFormError('The project could not be saved. Check that the slug is unique and every required field is complete.');
+    setBusy(false);
+  };
+  const changeStatus = async (project: AdminProjectRow, status: string) => { await mutate(`/api/admin/projects/${project.id}`, { status }, 'PATCH'); };
+  const toggleCompleted = async (project: AdminProjectRow) => { await mutate(`/api/admin/projects/${project.id}`, { completed: !project.completedAt }, 'PATCH'); };
+  const remove = async (project: AdminProjectRow) => {
+    if (!window.confirm(`Delete the project “${project.title}”? This cannot be undone. Published projects must be unpublished first.`)) return;
+    const ok = await mutate(`/api/admin/projects/${project.id}`, {}, 'DELETE');
+    if (ok && editing?.id === project.id) { setEditing(null); setShowForm(false); }
+  };
+  const startEdit = (project: AdminProjectRow) => { setEditing(project); setShowForm(true); setFormError(''); };
+  return <div className="dashboard-stack">
+    <section className="dashboard-panel">
+      <div className="dashboard-panel-heading-row">
+        <PanelHeading title="Projects" subtitle="New projects start as drafts. Publishing a profile makes it visible on the public projects directory immediately." />
+        <button className="dashboard-button dashboard-button-secondary" type="button" onClick={() => { setEditing(null); setFormError(''); setShowForm((value) => !value); }}>{showForm ? 'Close form' : 'New project'}</button>
+      </div>
+      {showForm && <form key={editing?.id || 'new'} className="dashboard-form dashboard-record-form" onSubmit={submit}>
+        <p className="dashboard-section-kicker">{editing ? `EDIT PROJECT · ${editing.title}` : 'NEW PROJECT PROFILE'}</p>
+        <div className="dashboard-form-grid">
+          <label>Title<input name="title" defaultValue={editing?.title} required maxLength={180} /></label>
+          <label>URL slug<input name="slug" defaultValue={editing?.slug} required pattern="[a-z0-9]+(-[a-z0-9]+)*" maxLength={140} placeholder="community-learning-hub" /></label>
+          <label className="dashboard-form-wide">Summary<input name="summary" defaultValue={editing?.summary} required maxLength={320} placeholder="One sentence shown on the directory card." /></label>
+          <label className="dashboard-form-wide">Description<textarea name="description" defaultValue={editing?.description} rows={5} required maxLength={20000} placeholder="Purpose and context of the project." /></label>
+          <label>Location<input name="location" defaultValue={editing?.location ?? ''} maxLength={200} placeholder="Abuja" /></label>
+          <label>Timeframe<input name="timeframe" defaultValue={editing?.timeframe ?? ''} maxLength={160} placeholder="2026 - 2027" /></label>
+          <label>Intended participants<input name="participants" defaultValue={editing?.participants ?? ''} maxLength={400} placeholder="Who the project serves" /></label>
+          <label>Partners<input name="partners" defaultValue={editing?.partners ?? ''} maxLength={400} placeholder="Delivery partners, if any" /></label>
+          <label className="dashboard-form-wide">How progress will be measured<textarea name="measurement" defaultValue={editing?.measurement ?? ''} rows={3} maxLength={6000} placeholder="The measures that will be reported." /></label>
+          <label className="dashboard-form-wide">Image URL (HTTPS)<input name="imageUrl" defaultValue={editing?.imageUrl ?? ''} maxLength={1000} placeholder="https://…" /></label>
+        </div>
+        {formError && <p className="dashboard-form-error" role="alert">{formError}</p>}
+        <div className="dashboard-inline-actions">
+          <button className="dashboard-button dashboard-button-primary" type="submit" disabled={busy}>{busy ? 'Saving…' : editing ? 'Save changes' : 'Create draft'} <ArrowRight size={15} /></button>
+          {editing && <button className="dashboard-button dashboard-button-secondary" type="button" onClick={() => { setEditing(null); setShowForm(false); setFormError(''); }}>Cancel</button>}
+        </div>
+      </form>}
+      <div className="dashboard-table-wrap"><table className="dashboard-table">
+        <thead><tr><th>Project</th><th>Location</th><th>Status</th><th>Completed</th><th>Updated</th><th>Status control</th><th>Actions</th></tr></thead>
+        <tbody>{projects.length ? projects.map((project) => <tr key={project.id}>
+          <td><strong>{project.title}</strong><small className="dashboard-cell-sub">/projects/{project.slug}</small></td>
+          <td>{project.location || '—'}</td>
+          <td><StatusBadge status={project.status} /></td>
+          <td>{project.completedAt ? formatDate(project.completedAt) : <span className="dashboard-cell-sub">Not completed</span>}</td>
+          <td>{formatDate(project.updatedAt)}</td>
+          <td><select aria-label={`Change status for ${project.title}`} value={project.status} onChange={(event) => void changeStatus(project, event.target.value)}>{projectStatuses.map((status) => <option key={status}>{status}</option>)}</select></td>
+          <td><button className="dashboard-text-control" type="button" onClick={() => startEdit(project)}>Edit</button>{' '}<button className="dashboard-text-control" type="button" onClick={() => void toggleCompleted(project)}>{project.completedAt ? 'Reopen' : 'Mark complete'}</button>{' '}<button className="dashboard-text-control" type="button" onClick={() => void remove(project)}>Delete</button></td>
+        </tr>) : <tr><td colSpan={7} className="dashboard-table-empty">No projects yet. Create the first project profile to start the public directory.</td></tr>}</tbody>
+      </table></div>
+    </section>
+  </div>;
+}
+
+type CurrencySettingsDoc = { enabled: string[]; default: string; reporting: string; countryMap: Record<string, string>; regions: Record<string, string[]> };
+type CurrencyAdminData = {
+  settings: CurrencySettingsDoc;
+  supported: { code: string; name: string; symbol: string; country: string; region: string; minorDigits: number }[];
+  rates: { base: string; rates: Record<string, number>; fetchedAt: string; providerTime: string | null; stale: boolean } | null;
+  providers: { id: string; label: string; state: string; mode: string | null; configured: boolean; enabled: boolean; currencies: string[]; accountCurrencies: string[]; envCurrencies: string[]; recurring: boolean }[];
+  totalsByCurrency: { currency: string; status: string; amountMinor: string; count: number }[];
+};
+type DonationReport = {
+  currency: string;
+  generatedAt: string;
+  totals: { status: string; amountMinor: string; count: number }[];
+  reporting: { currency: string; rate: number | null; rateAt: string | null };
+  rows: { reference: string; createdAt: string; status: string; amountMinor: string; currency: string; reportingCurrency: string | null; reportingAmountMinor: string | null; exchangeRate: string | null; exchangeRateAt: string | null; provider: string; receiptNumber: string | null }[];
+};
+
+function ImpactStatsPanel({ data, user, mutate, refresh }: { data: ImpactAdminData; user: AdminUser; mutate: (path: string, body: unknown, method?: string) => Promise<boolean>; refresh: () => void }) {
+  const [form, setForm] = useState(data.settings);
+  const [reporting, setReporting] = useState(data.reportingCurrency);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => { setForm(data.settings); }, [data.settings]);
+  useEffect(() => { setReporting(data.reportingCurrency); }, [data.reportingCurrency]);
+  const canSave = user.role === 'SUPER_ADMIN';
+  const stats = data.stats;
+  const previewData: ImpactSectionData = { stats, settings: form, currencyMeta: data.currencyMeta };
+  const asOf = new Date(stats.fundsRaised.asOf);
+  const asOfLabel = Number.isNaN(asOf.getTime()) ? '—' : asOf.toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+  const chips: { label: string; value: string; detail: string }[] = [
+    { label: 'Generous donors', value: stats.donors.toLocaleString(), detail: 'Unique verified givers' },
+    { label: 'Funds raised', value: formatMinor(stats.fundsRaised.totalMinor, stats.fundsRaised.currency), detail: `Net of refunds · ${stats.fundsRaised.currency}` },
+    { label: 'Donations received', value: stats.donationsCount.toLocaleString(), detail: 'Confirmed successful gifts' },
+    { label: 'Projects completed', value: stats.projectsCompleted.toLocaleString(), detail: 'Staff-marked completions' },
+  ];
+
+  const save = async () => {
+    setSaving(true);
+    const ok = await mutate('/api/admin/impact-settings', { settings: form, reporting }, 'PUT');
+    setSaving(false);
+    if (ok) refresh();
+  };
+
+  return (
+    <>
+      <div className="admin-metric-grid secure-metric-grid">
+        {chips.map(({ label, value, detail }) => (
+          <article className="admin-metric-card secure-metric-card" key={label}>
+            <span className="metric-label">{label}</span>
+            <strong>{value}</strong>
+            <span className="metric-foot">{detail}</span>
+          </article>
+        ))}
+      </div>
+
+      <section className="dashboard-panel">
+        <PanelHeading title="Verified totals by currency" subtitle={`Net of refunds, grouped from the payment ledger · last recalculated ${asOfLabel}. ${stats.fundsRaised.unconverted.length ? `Excluded until rates are available: ${stats.fundsRaised.unconverted.join(', ')}.` : ''}`} />
+        <div className="dashboard-table-wrap">
+          <table className="dashboard-table">
+            <thead><tr><th>Currency</th><th>Net received</th></tr></thead>
+            <tbody>
+              {stats.fundsRaised.native.length ? stats.fundsRaised.native.map((row) => <tr key={row.currency}><td>{row.currency}</td><td>{formatMinor(row.netMinor, row.currency)}</td></tr>) : <tr><td colSpan={2} className="dashboard-table-empty">No confirmed donations yet.</td></tr>}
+              <tr><td><strong>Reporting total</strong></td><td><strong>{formatMinor(stats.fundsRaised.totalMinor, stats.fundsRaised.currency)}</strong></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p className="dashboard-footnote">Totals are computed from the ledger and cannot be edited here. Corrections are made only through audited donation status changes or financial adjustments.</p>
+      </section>
+
+      <section className="dashboard-panel">
+        <PanelHeading title="Homepage section settings" subtitle="Choose which cards appear, edit the copy and set the centralized reporting currency. Preview updates live." />
+        <div className="dashboard-form-grid">
+          <label>Kicker<input value={form.kicker} maxLength={60} onChange={(event) => setForm({ ...form, kicker: event.target.value })} /></label>
+          <label>Reporting currency<select value={reporting} onChange={(event) => setReporting(event.target.value)}>{data.availableReporting.map((code) => <option key={code} value={code}>{code}</option>)}</select></label>
+          <label style={{ gridColumn: '1 / -1' }}>Headline<input value={form.headline} maxLength={140} onChange={(event) => setForm({ ...form, headline: event.target.value })} /></label>
+          <label style={{ gridColumn: '1 / -1' }}>Description<textarea rows={3} value={form.description} maxLength={600} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>
+        </div>
+        <div className="currency-chip-toggles" role="group" aria-label="Visible cards">
+          {([['showDonors', 'Generous Donors'], ['showFunds', 'Funds Raised'], ['showCount', 'Donations Received'], ['showProjects', 'Projects Completed']] as const).map(([key, label]) => (
+            <label key={key} className={`currency-toggle${form[key] ? ' is-on' : ''}`}><input type="checkbox" checked={form[key]} onChange={() => setForm({ ...form, [key]: !form[key] })} /> {label}</label>
+          ))}
+        </div>
+        <div className="dashboard-inline-actions">
+          <button className="dashboard-button dashboard-button-primary" type="button" disabled={!canSave || saving} onClick={() => void save()}>{saving ? 'Saving…' : 'Save impact settings'}</button>
+          {!canSave && <span className="dashboard-cell-sub">Only a Super Admin can change display settings. Your role has read-only access.</span>}
+        </div>
+      </section>
+
+      <section className="dashboard-panel">
+        <PanelHeading title="Live preview" subtitle="Exactly how the section appears on the public homepage, using the current draft settings." />
+        <div className="impact-preview-frame"><ImpactSection data={previewData} /></div>
+      </section>
+    </>
+  );
+}
+
+function CurrencyPanel({ data, mutate }: { data: CurrencyAdminData; mutate: (path: string, body: unknown, method?: string) => Promise<boolean> }) {
+  const [settings, setSettings] = useState<CurrencySettingsDoc>(data.settings);
+  useEffect(() => { setSettings(data.settings); }, [data.settings]);
+  const [gatewayChecks, setGatewayChecks] = useState<Record<string, string[]>>(() => Object.fromEntries(data.providers.map((provider) => [provider.id, provider.envCurrencies])));
+  useEffect(() => { setGatewayChecks(Object.fromEntries(data.providers.map((provider) => [provider.id, provider.envCurrencies]))); }, [data.providers]);
+  const [reportCurrency, setReportCurrency] = useState('NGN');
+  const [report, setReport] = useState<DonationReport | null>(null);
+  const [reportBusy, setReportBusy] = useState(false);
+  const [reportError, setReportError] = useState('');
+  const byCode = Object.fromEntries(data.supported.map((code) => [code.code, code]));
+  const rateOf = (code: string) => code === data.rates?.base ? 1 : data.rates?.rates[code] ?? null;
+
+  const toggleEnabled = (code: string) => setSettings((current) => {
+    const enabled = current.enabled.includes(code) ? current.enabled.filter((entry) => entry !== code) : [...current.enabled, code];
+    if (!enabled.length) return current;
+    const countryMap = Object.fromEntries(Object.entries(current.countryMap).filter(([, value]) => enabled.includes(value)));
+    const regions = Object.fromEntries(Object.entries(current.regions).map(([name, codes]) => [name, codes.filter((value) => enabled.includes(value))]));
+    return { ...current, enabled, countryMap, regions, default: enabled.includes(current.default) ? current.default : enabled[0] };
+  });
+  const updateCountry = (oldCode: string, newCode: string, currency: string) => setSettings((current) => {
+    const entries = Object.entries(current.countryMap).filter(([key]) => key !== oldCode);
+    const upper = newCode.trim().toUpperCase();
+    if (/^[A-Z]{2}$/.test(upper)) entries.push([upper, currency]);
+    return { ...current, countryMap: Object.fromEntries(entries) };
+  });
+  const addCountry = () => setSettings((current) => {
+    for (const first of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') {
+      for (const second of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') {
+        const code = `${first}${second}`;
+        if (!current.countryMap[code]) return { ...current, countryMap: { ...current.countryMap, [code]: settings.enabled[0] ?? 'NGN' } };
+      }
+    }
+    return current;
+  });
+  const updateRegion = (name: string, patch: { name?: string; codes?: string[] }) => setSettings((current) => {
+    const regions: Record<string, string[]> = {};
+    for (const [key, codes] of Object.entries(current.regions)) {
+      if (key === name) regions[patch.name ?? key] = patch.codes ?? codes;
+      else regions[key] = codes;
+    }
+    return { ...current, regions };
+  });
+  const removeRegion = (name: string) => setSettings((current) => ({ ...current, regions: Object.fromEntries(Object.entries(current.regions).filter(([key]) => key !== name)) }));
+  const addRegion = () => setSettings((current) => {
+    let index = Object.keys(current.regions).length + 1;
+    let name = `Region ${index}`;
+    while (current.regions[name]) { index += 1; name = `Region ${index}`; }
+    return { ...current, regions: { ...current.regions, [name]: [] } };
+  });
+  const toggleRegionCode = (name: string, code: string) => setSettings((current) => {
+    const codes = current.regions[name] ?? [];
+    return { ...current, regions: { ...current.regions, [name]: codes.includes(code) ? codes.filter((entry) => entry !== code) : [...codes, code] } };
+  });
+  const saveGateway = async (providerId: string) => {
+    const provider = data.providers.find((entry) => entry.id === providerId);
+    if (!provider || !provider.accountCurrencies.length) return;
+    const checked = gatewayChecks[providerId] ?? [];
+    const allChecked = provider.accountCurrencies.every((code) => checked.includes(code));
+    await mutate(`/api/admin/payments/gateways/${providerId}`, { allowedCurrencies: allChecked ? null : checked.join(',') }, 'PATCH');
+  };
+  const refreshRates = async () => { await mutate('/api/admin/currencies/rates/refresh', {}, 'POST'); };
+  const generateReport = async () => {
+    setReportBusy(true); setReportError('');
+    try { setReport(await apiRequest<DonationReport>(`/api/admin/donations/report?currency=${reportCurrency}`)); }
+    catch { setReportError('The report could not be generated for this currency.'); }
+    setReportBusy(false);
+  };
+  const downloadCsv = async () => {
+    setReportError('');
+    try {
+      const response = await fetch(`/api/admin/donations/report?currency=${reportCurrency}&format=csv`);
+      if (!response.ok) throw new Error('CSV_UNAVAILABLE');
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `evfc-donations-${reportCurrency}.csv`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      setReportError('The CSV download could not be prepared.');
+    }
+  };
+  return <div className="dashboard-stack">
+    <section className="dashboard-panel">
+      <div className="dashboard-panel-heading-row">
+        <PanelHeading title="Enabled currencies & defaults" subtitle="These settings narrow every payment gateway and drive the public currency selector, country suggestion and reporting currency." />
+        <button className="dashboard-button dashboard-button-primary" type="button" onClick={() => void mutate('/api/admin/currencies/settings', settings, 'PUT')}>Save currency settings</button>
+      </div>
+      <div className="currency-chip-grid">{data.supported.map((code) => <label key={code.code} className={`currency-chip${settings.enabled.includes(code.code) ? ' is-enabled' : ''}`}><input type="checkbox" checked={settings.enabled.includes(code.code)} onChange={() => toggleEnabled(code.code)} /><span className="currency-chip-symbol">{code.symbol}</span><span><strong>{code.code}</strong> · {code.name}<small>{code.region}</small></span></label>)}</div>
+      <div className="dashboard-form-grid">
+        <label>Default donation currency<select value={settings.default} onChange={(event) => setSettings((current) => ({ ...current, default: event.target.value }))}>{settings.enabled.map((code) => <option key={code} value={code}>{code} · {byCode[code]?.name ?? code}</option>)}</select></label>
+        <label>Reporting currency<select value={settings.reporting} onChange={(event) => setSettings((current) => ({ ...current, reporting: event.target.value }))}>{data.supported.map((code) => <option key={code.code} value={code.code}>{code.code} · {code.name}</option>)}</select></label>
+      </div>
+    </section>
+
+    <section className="dashboard-panel">
+      <PanelHeading title="Country & region mapping" subtitle="Maps a donor country to its local currency for automatic suggestion, and groups currencies by region for reporting." />
+      <div className="currency-map-rows">{Object.entries(settings.countryMap).map(([country, code]) => <div key={country} className="currency-map-row"><input aria-label="Country code" value={country} maxLength={2} pattern="[A-Za-z]{2}" onChange={(event) => updateCountry(country, event.target.value, code)} /><select aria-label={`Currency for ${country}`} value={code} onChange={(event) => updateCountry(country, country, event.target.value)}>{settings.enabled.map((option) => <option key={option} value={option}>{option}</option>)}</select><button className="dashboard-text-control" type="button" onClick={() => setSettings((current) => ({ ...current, countryMap: Object.fromEntries(Object.entries(current.countryMap).filter(([key]) => key !== country)) }))}>Remove</button></div>)}</div>
+      <div className="dashboard-inline-actions"><button className="dashboard-button dashboard-button-secondary" type="button" onClick={addCountry}>Add country</button></div>
+      <div className="currency-map-rows">{Object.entries(settings.regions).map(([name, codes]) => <div key={name} className="currency-map-row"><input aria-label="Region name" value={name} maxLength={40} onChange={(event) => updateRegion(name, { name: event.target.value })} /><div className="currency-chip-toggles">{settings.enabled.map((code) => <label key={code} className={`currency-toggle${codes.includes(code) ? ' is-on' : ''}`}><input type="checkbox" checked={codes.includes(code)} onChange={() => toggleRegionCode(name, code)} /> {code}</label>)}</div><button className="dashboard-text-control" type="button" onClick={() => removeRegion(name)}>Remove</button></div>)}</div>
+      <div className="dashboard-inline-actions"><button className="dashboard-button dashboard-button-secondary" type="button" onClick={addRegion}>Add region</button></div>
+    </section>
+
+    <section className="dashboard-panel">
+      <PanelHeading title="Gateways per currency" subtitle="Which provider accounts may charge each currency. Unchecked currencies are refused at checkout even when the account supports them." />
+      <div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Gateway</th><th>State</th><th>Currencies this account may charge</th><th>Action</th></tr></thead><tbody>{data.providers.map((provider) => <tr key={provider.id}><td><strong>{provider.label}</strong><small className="dashboard-cell-sub">{provider.recurring ? 'Recurring capable' : 'One-time gifts'}</small></td><td><span className={`dashboard-status-badge status-${provider.state.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}>{provider.state}</span></td><td><div className="currency-chip-toggles">{provider.accountCurrencies.length ? provider.accountCurrencies.map((code) => <label key={code} className={`currency-toggle${(gatewayChecks[provider.id] ?? []).includes(code) ? ' is-on' : ''}`}><input type="checkbox" checked={(gatewayChecks[provider.id] ?? []).includes(code)} onChange={() => setGatewayChecks((current) => { const checked = current[provider.id] ?? []; return { ...current, [provider.id]: checked.includes(code) ? checked.filter((entry) => entry !== code) : [...checked, code] }; })} /> {code}</label>) : <span className="dashboard-cell-sub">No account currencies configured.</span>}</div></td><td><button className="dashboard-text-control" type="button" disabled={!provider.accountCurrencies.length} onClick={() => void saveGateway(provider.id)}>Save gateway</button></td></tr>)}</tbody></table></div>
+    </section>
+
+    <section className="dashboard-panel">
+      <div className="dashboard-panel-heading-row">
+        <PanelHeading title="Exchange rates" subtitle="Rates are retrieved server-side from the configured provider and timestamped. Nothing is hardcoded, and conversions are always calculated on the server." />
+        <button className="dashboard-button dashboard-button-secondary" type="button" onClick={() => void refreshRates()}>Refresh rates now</button>
+      </div>
+      {data.rates ? <>
+        <p className="dashboard-footnote">Base {data.rates.base} · retrieved {formatDate(data.rates.fetchedAt)}{data.rates.providerTime ? ` · provider published ${formatDate(data.rates.providerTime)}` : ''}{data.rates.stale ? ' · showing the last cached snapshot because the provider is unreachable' : ''}</p>
+        <div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Currency</th><th>Symbol</th><th>Rate vs {data.rates.base}</th></tr></thead><tbody>{data.supported.map((code) => { const rate = rateOf(code.code); return <tr key={code.code}><td><strong>{code.code}</strong> · {code.name}</td><td>{code.symbol}</td><td>{rate === null ? 'Rate unavailable' : rate.toLocaleString('en-US', { maximumFractionDigits: rate >= 1 ? 4 : 8 })}</td></tr>; })}</tbody></table></div>
+      </> : <p className="dashboard-footnote">No exchange-rate snapshot has been retrieved yet. Check the EXCHANGE_RATE_API_URL configuration and use “Refresh rates now”.</p>}
+    </section>
+
+    <section className="dashboard-panel">
+      <PanelHeading title="Donation totals by currency" subtitle="Totals are grouped per currency from the ledger. Different currencies are never combined without a recorded exchange rate." />
+      <div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Currency</th><th>Status</th><th>Total</th><th>Records</th></tr></thead><tbody>{data.totalsByCurrency.length ? data.totalsByCurrency.map((row) => <tr key={`${row.currency}-${row.status}`}><td><strong>{row.currency}</strong></td><td><StatusBadge status={row.status} /></td><td>{formatMinor(row.amountMinor, row.currency)}</td><td>{row.count}</td></tr>) : <tr><td colSpan={4} className="dashboard-table-empty">No donations have been recorded yet.</td></tr>}</tbody></table></div>
+    </section>
+
+    <section className="dashboard-panel">
+      <PanelHeading title="Currency-specific financial report" subtitle="Totals and record listings for a single currency, with the recorded reporting-conversion context. Downloads as CSV." />
+      <div className="dashboard-inline-actions">
+        <label className="dashboard-inline-field">Currency<select value={reportCurrency} onChange={(event) => setReportCurrency(event.target.value)}>{data.supported.map((code) => <option key={code.code} value={code.code}>{code.code} · {code.name}</option>)}</select></label>
+        <button className="dashboard-button dashboard-button-primary" type="button" disabled={reportBusy} onClick={() => void generateReport()}>{reportBusy ? 'Generating…' : 'Generate report'}</button>
+        <button className="dashboard-button dashboard-button-secondary" type="button" onClick={() => void downloadCsv()}>Download CSV</button>
+      </div>
+      {reportError && <p className="dashboard-form-error" role="alert">{reportError}</p>}
+      {report && <>
+        <div className="dashboard-footnote">Generated {formatDate(report.generatedAt)} · {report.rows.length} record(s) shown (max 500) · reporting currency {report.reporting.currency}{report.reporting.rate !== null ? ` · 1 ${report.currency} = ${report.reporting.rate.toLocaleString('en-US', { maximumFractionDigits: 6 })} ${report.reporting.currency} (rate from ${report.reporting.rateAt ? formatDate(report.reporting.rateAt) : 'unknown time'})` : ' · no conversion rate recorded for this pair'}</div>
+        <div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Status</th><th>Total ({report.currency})</th><th>Records</th></tr></thead><tbody>{report.totals.map((row) => <tr key={row.status}><td><StatusBadge status={row.status} /></td><td>{formatMinor(row.amountMinor, report.currency)}</td><td>{row.count}</td></tr>)}</tbody></table></div>
+        <div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Reference</th><th>Date</th><th>Status</th><th>Amount</th><th>Reporting amount</th><th>Rate used</th></tr></thead><tbody>{report.rows.length ? report.rows.map((row) => <tr key={row.reference}><td><code>{row.reference}</code></td><td>{formatDate(row.createdAt)}</td><td><StatusBadge status={row.status} /></td><td>{formatMinor(row.amountMinor, row.currency)}</td><td>{row.reportingAmountMinor ? formatMinor(row.reportingAmountMinor, row.reportingCurrency) : '—'}</td><td>{row.exchangeRate ? `${row.exchangeRate} (${row.exchangeRateAt ? formatDate(row.exchangeRateAt) : 'no timestamp'})` : '—'}</td></tr>) : <tr><td colSpan={6} className="dashboard-table-empty">No donations in this currency yet.</td></tr>}</tbody></table></div>
+      </>}
+    </section>
+  </div>;
 }
 
 function PanelHeading({ title, subtitle }: { title: string; subtitle: string }) { return <div className="dashboard-panel-heading"><h2>{title}</h2><p>{subtitle}</p></div>; }

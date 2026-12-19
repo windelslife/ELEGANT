@@ -1,4 +1,4 @@
-import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, scrypt, scryptSync, timingSafeEqual } from 'node:crypto';
 import type { Request, Response } from 'express';
 
 const PASSWORD_N = 16_384;
@@ -103,4 +103,37 @@ export function hasTrustedOrigin(request: Request) {
 
 export function normalizeEmail(email: string) {
   return email.trim().toLowerCase();
+}
+
+// TOTP secrets are encrypted at rest so a database dump alone never yields a usable
+// second factor. MFA_ENCRYPTION_KEY is the durable production option; DATABASE_URL is
+// the zero-configuration fallback for development deployments.
+let mfaKeyCache: { source: string; key: Buffer } | null = null;
+
+function mfaEncryptionKey(): Buffer {
+  const source = process.env.MFA_ENCRYPTION_KEY?.trim() || process.env.DATABASE_URL?.trim();
+  if (!source) throw new Error('MFA_ENCRYPTION_UNAVAILABLE');
+  if (mfaKeyCache?.source === source) return mfaKeyCache.key;
+  const key = scryptSync(source, 'evfc-mfa-secret-encryption-v1', 32);
+  mfaKeyCache = { source, key };
+  return key;
+}
+
+export function encryptMfaSecret(secret: string): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', mfaEncryptionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
+  return `v1.${iv.toString('base64url')}.${cipher.getAuthTag().toString('base64url')}.${encrypted.toString('base64url')}`;
+}
+
+export function decryptMfaSecret(stored: string): string | null {
+  const parts = stored.split('.');
+  if (parts.length !== 4 || parts[0] !== 'v1') return null;
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', mfaEncryptionKey(), Buffer.from(parts[1], 'base64url'));
+    decipher.setAuthTag(Buffer.from(parts[2], 'base64url'));
+    return Buffer.concat([decipher.update(Buffer.from(parts[3], 'base64url')), decipher.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
 }

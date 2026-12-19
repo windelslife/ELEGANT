@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
+import QRCode from 'qrcode';
 import { AdminRole } from '@prisma/client';
 import { z } from 'zod';
 import { getPrisma } from './db.js';
@@ -13,6 +14,8 @@ import {
   DONOR_SESSION_TTL_MS,
   clearSessionCookie,
   createOpaqueToken,
+  decryptMfaSecret,
+  encryptMfaSecret,
   getPublicAppOrigin,
   hashOpaqueToken,
   hashPassword,
@@ -22,8 +25,11 @@ import {
   setSessionCookie,
   verifyPassword,
 } from './auth-security.js';
+import { generateTotpSecret, otpauthUri, verifyTotp } from './totp.js';
 
 const adminLoginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 8, standardHeaders: true, legacyHeaders: false });
+const mfaVerifyLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 12, standardHeaders: true, legacyHeaders: false });
+const mfaSetupLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false });
 const adminAccountLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 8, standardHeaders: true, legacyHeaders: false, keyGenerator: (request) => {
   const parsed = loginSchema.safeParse(request.body);
   return parsed.success ? hashOpaqueToken(normalizeEmail(parsed.data.email)) : 'invalid-admin-login';
@@ -44,6 +50,13 @@ const passwordChangeSchema = z.object({
 }).strict();
 const donorEmailSchema = z.object({ email: z.string().trim().email().max(254) }).strict();
 const donorTokenSchema = z.object({ token: z.string().min(40).max(64).regex(/^[A-Za-z0-9_-]+$/) }).strict();
+const mfaChallengeSchema = z.object({
+  challenge: z.string().min(40).max(64).regex(/^[A-Za-z0-9_-]+$/),
+  code: z.string().regex(/^\d{6}$/),
+}).strict();
+const mfaCodeSchema = z.object({ code: z.string().regex(/^\d{6}$/) }).strict();
+const MFA_CHALLENGE_TTL_MS = 10 * 60 * 1000;
+const MFA_MAX_ATTEMPTS = 5;
 const dummyPasswordHash = `scrypt$16384$8$1$${'a'.repeat(32)}$${'0'.repeat(128)}`;
 
 export const authRouter = express.Router();
@@ -163,7 +176,16 @@ authRouter.post('/admin/login', adminLoginLimiter, adminAccountLimiter, async (r
       return;
     }
     if (admin.mfaEnabled) {
-      response.status(403).json({ error: 'MFA_REQUIRED', message: 'This account requires multi-factor authentication, which is not enabled in this deployment.' });
+      // Password is correct; issue a short-lived, single-use challenge instead of a session.
+      // The session cookie is only created after the second factor is verified.
+      const challengeToken = createOpaqueToken();
+      const challengeExpiresAt = new Date(Date.now() + MFA_CHALLENGE_TTL_MS);
+      await database.$transaction([
+        database.adminMfaChallenge.deleteMany({ where: { adminUserId: admin.id, OR: [{ expiresAt: { lte: new Date() } }, { consumedAt: { not: null } }] } }),
+        database.adminMfaChallenge.create({ data: { tokenHash: hashOpaqueToken(challengeToken), adminUserId: admin.id, expiresAt: challengeExpiresAt } }),
+        database.auditLog.create({ data: { actorId: admin.id, action: 'auth.admin.mfa_challenge_issued', entityType: 'AdminUser', entityId: admin.id, requestId: randomUUID() } }),
+      ]);
+      response.json({ mfaRequired: true, challenge: challengeToken, expiresInSeconds: Math.floor(MFA_CHALLENGE_TTL_MS / 1000) });
       return;
     }
 
@@ -178,6 +200,61 @@ authRouter.post('/admin/login', adminLoginLimiter, adminAccountLimiter, async (r
     ]);
     setSessionCookie(response, ADMIN_SESSION_COOKIE, token, expiresAt);
     response.json({ user: { id: admin.id, email: admin.email, fullName: admin.fullName, role: admin.role, mustChangePassword: admin.mustChangePassword, cmsPermissions: admin.cmsPermissions } });
+  } catch {
+    response.status(503).json({ error: 'ADMIN_AUTH_UNAVAILABLE' });
+  }
+});
+
+authRouter.post('/admin/verify-mfa', adminLoginLimiter, mfaVerifyLimiter, async (request, response) => {
+  if (!hasTrustedOrigin(request)) { response.status(403).json({ error: 'UNTRUSTED_ORIGIN' }); return; }
+  const parsed = mfaChallengeSchema.safeParse(request.body);
+  if (!parsed.success) { response.status(400).json({ error: 'INVALID_MFA_CODE', message: 'Enter the 6-digit code from your authenticator app.' }); return; }
+  const database = getPrisma();
+  const appOrigin = getPublicAppOrigin();
+  if (!database || !appOrigin || !isEmailDeliveryConfigured()) {
+    response.status(503).json({ error: 'ADMIN_AUTH_NOT_CONFIGURED', message: 'Staff sign-in requires the database, migrations, public app origin and email provider to be configured.' });
+    return;
+  }
+  const tokenHash = hashOpaqueToken(parsed.data.challenge);
+  try {
+    const result = await database.$transaction(async (transaction) => {
+      const now = new Date();
+      const challenge = await transaction.adminMfaChallenge.findUnique({
+        where: { tokenHash },
+        include: { adminUser: { select: { id: true, email: true, fullName: true, role: true, disabledAt: true, mfaEnabled: true, mustChangePassword: true, cmsPermissions: { select: { area: true, canEdit: true, canPublish: true } } } } },
+      });
+      if (!challenge || challenge.consumedAt || challenge.expiresAt <= now || challenge.attempts >= MFA_MAX_ATTEMPTS) {
+        return { error: 'MFA_CHALLENGE_INVALID', status: 401 } as const;
+      }
+      const admin = challenge.adminUser;
+      if (admin.disabledAt || !admin.mfaEnabled) return { error: 'MFA_CHALLENGE_INVALID', status: 401 } as const;
+      const record = await transaction.adminUser.findUnique({ where: { id: admin.id }, select: { mfaSecret: true } });
+      const secret = record?.mfaSecret ? decryptMfaSecret(record.mfaSecret) : null;
+      if (!secret) return { error: 'MFA_NOT_CONFIGURED', status: 503 } as const;
+      if (!verifyTotp(secret, parsed.data.code)) {
+        await transaction.adminMfaChallenge.update({ where: { id: challenge.id }, data: { attempts: { increment: 1 } } });
+        return { error: 'INVALID_MFA_CODE', status: 401 } as const;
+      }
+      const claimed = await transaction.adminMfaChallenge.updateMany({
+        where: { id: challenge.id, consumedAt: null, attempts: { lt: MFA_MAX_ATTEMPTS } },
+        data: { consumedAt: now },
+      });
+      if (claimed.count !== 1) return { error: 'MFA_CHALLENGE_INVALID', status: 401 } as const;
+      const token = createOpaqueToken();
+      const expiresAt = new Date(Date.now() + ADMIN_SESSION_TTL_MS);
+      await transaction.adminSession.deleteMany({ where: { adminUserId: admin.id, OR: [{ expiresAt: { lte: now } }, { revokedAt: { not: null } }] } });
+      await transaction.adminSession.create({ data: { tokenHash: hashOpaqueToken(token), adminUserId: admin.id, expiresAt } });
+      await transaction.adminUser.update({ where: { id: admin.id }, data: { lastLoginAt: now } });
+      await transaction.auditLog.create({ data: { actorId: admin.id, action: 'auth.admin.login', entityType: 'AdminUser', entityId: admin.id, requestId: randomUUID(), details: { mfa: true } } });
+      return { user: admin, token, expiresAt } as const;
+    });
+    if ('error' in result) {
+      const status = 'status' in result && typeof result.status === 'number' ? result.status : 401;
+      response.status(status).json({ error: result.error });
+      return;
+    }
+    setSessionCookie(response, ADMIN_SESSION_COOKIE, result.token, result.expiresAt);
+    response.json({ user: { id: result.user.id, email: result.user.email, fullName: result.user.fullName, role: result.user.role, mustChangePassword: result.user.mustChangePassword, cmsPermissions: result.user.cmsPermissions } });
   } catch {
     response.status(503).json({ error: 'ADMIN_AUTH_UNAVAILABLE' });
   }
@@ -222,6 +299,89 @@ authRouter.post('/admin/change-password', requireAdmin, async (request, response
     response.json({ changed: true });
   } catch {
     response.status(503).json({ error: 'PASSWORD_UPDATE_FAILED' });
+  }
+});
+
+authRouter.get('/admin/mfa', requireAdmin, async (_request, response) => {
+  const database = getPrisma();
+  const admin = response.locals.adminUser as { id: string; mfaEnabled: boolean };
+  if (!database) { response.status(503).json({ error: 'AUTH_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const record = await database.adminUser.findUnique({ where: { id: admin.id }, select: { mfaEnabled: true, mfaSecret: true } });
+    response.json({ enabled: Boolean(record?.mfaEnabled), pendingSetup: Boolean(record?.mfaSecret && !record?.mfaEnabled) });
+  } catch {
+    response.status(503).json({ error: 'AUTH_SERVICE_UNAVAILABLE' });
+  }
+});
+
+authRouter.post('/admin/mfa/setup', requireAdmin, requirePasswordChangeComplete, mfaSetupLimiter, async (request, response) => {
+  if (!hasTrustedOrigin(request)) { response.status(403).json({ error: 'UNTRUSTED_ORIGIN' }); return; }
+  const database = getPrisma();
+  const admin = response.locals.adminUser as { id: string; email: string; mfaEnabled: boolean };
+  if (!database) { response.status(503).json({ error: 'AUTH_SERVICE_UNAVAILABLE' }); return; }
+  if (admin.mfaEnabled) { response.status(409).json({ error: 'MFA_ALREADY_ENABLED' }); return; }
+  try {
+    const secret = generateTotpSecret();
+    const encrypted = encryptMfaSecret(secret);
+    await database.$transaction([
+      database.adminUser.update({ where: { id: admin.id }, data: { mfaSecret: encrypted } }),
+      database.auditLog.create({ data: { actorId: admin.id, action: 'auth.admin.mfa_setup_started', entityType: 'AdminUser', entityId: admin.id, requestId: randomUUID() } }),
+    ]);
+    const otpauth = otpauthUri(secret, admin.email);
+    const qr = await QRCode.toDataURL(otpauth, { margin: 1, width: 240, errorCorrectionLevel: 'M' });
+    response.json({ secret, otpauth, qr });
+  } catch {
+    response.status(503).json({ error: 'MFA_SETUP_FAILED' });
+  }
+});
+
+authRouter.post('/admin/mfa/activate', requireAdmin, requirePasswordChangeComplete, mfaSetupLimiter, async (request, response) => {
+  if (!hasTrustedOrigin(request)) { response.status(403).json({ error: 'UNTRUSTED_ORIGIN' }); return; }
+  const parsed = mfaCodeSchema.safeParse(request.body);
+  if (!parsed.success) { response.status(400).json({ error: 'INVALID_MFA_CODE', message: 'Enter the 6-digit code from your authenticator app.' }); return; }
+  const database = getPrisma();
+  const admin = response.locals.adminUser as { id: string; mfaEnabled: boolean };
+  if (!database) { response.status(503).json({ error: 'AUTH_SERVICE_UNAVAILABLE' }); return; }
+  if (admin.mfaEnabled) { response.status(409).json({ error: 'MFA_ALREADY_ENABLED' }); return; }
+  try {
+    const record = await database.adminUser.findUnique({ where: { id: admin.id }, select: { mfaSecret: true } });
+    const secret = record?.mfaSecret ? decryptMfaSecret(record.mfaSecret) : null;
+    if (!record?.mfaSecret) { response.status(400).json({ error: 'MFA_SETUP_REQUIRED' }); return; }
+    if (!secret) { response.status(503).json({ error: 'MFA_SETUP_FAILED' }); return; }
+    if (!verifyTotp(secret, parsed.data.code)) { response.status(401).json({ error: 'INVALID_MFA_CODE', message: 'That code is not correct. Check your authenticator app and try again.' }); return; }
+    await database.$transaction([
+      database.adminUser.update({ where: { id: admin.id }, data: { mfaEnabled: true } }),
+      database.auditLog.create({ data: { actorId: admin.id, action: 'auth.admin.mfa_enabled', entityType: 'AdminUser', entityId: admin.id, requestId: randomUUID() } }),
+    ]);
+    response.json({ enabled: true });
+  } catch {
+    response.status(503).json({ error: 'MFA_SETUP_FAILED' });
+  }
+});
+
+authRouter.post('/admin/mfa/disable', requireAdmin, mfaSetupLimiter, async (request, response) => {
+  if (!hasTrustedOrigin(request)) { response.status(403).json({ error: 'UNTRUSTED_ORIGIN' }); return; }
+  const parsed = mfaCodeSchema.safeParse(request.body);
+  if (!parsed.success) { response.status(400).json({ error: 'INVALID_MFA_CODE', message: 'Enter the 6-digit code from your authenticator app.' }); return; }
+  const database = getPrisma();
+  const admin = response.locals.adminUser as { id: string; mfaEnabled: boolean };
+  if (!database) { response.status(503).json({ error: 'AUTH_SERVICE_UNAVAILABLE' }); return; }
+  if (!admin.mfaEnabled) { response.status(409).json({ error: 'MFA_NOT_ENABLED' }); return; }
+  try {
+    const record = await database.adminUser.findUnique({ where: { id: admin.id }, select: { mfaSecret: true } });
+    const secret = record?.mfaSecret ? decryptMfaSecret(record.mfaSecret) : null;
+    if (!secret) { response.status(503).json({ error: 'MFA_SETUP_FAILED' }); return; }
+    // Turning the second factor off always requires proving possession of it, so a stolen
+    // session alone can never strip the account's protection.
+    if (!verifyTotp(secret, parsed.data.code)) { response.status(401).json({ error: 'INVALID_MFA_CODE', message: 'That code is not correct. Check your authenticator app and try again.' }); return; }
+    await database.$transaction([
+      database.adminUser.update({ where: { id: admin.id }, data: { mfaEnabled: false, mfaSecret: null } }),
+      database.adminMfaChallenge.deleteMany({ where: { adminUserId: admin.id } }),
+      database.auditLog.create({ data: { actorId: admin.id, action: 'auth.admin.mfa_disabled', entityType: 'AdminUser', entityId: admin.id, requestId: randomUUID() } }),
+    ]);
+    response.json({ enabled: false });
+  } catch {
+    response.status(503).json({ error: 'MFA_SETUP_FAILED' });
   }
 });
 

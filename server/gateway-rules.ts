@@ -18,34 +18,37 @@ export const providerMeta: Record<ProviderId, {
     blurb: 'Pay with card, bank transfer or USSD.',
     recurring: false,
     checkoutHosts: ['checkout.paystack.com'],
-    defaultCurrencies: ['NGN'],
+    defaultCurrencies: ['NGN', 'GHS', 'KES', 'ZAR'],
   },
   FLUTTERWAVE: {
     label: 'Flutterwave',
     blurb: 'Pay with card, bank transfer or mobile money.',
     recurring: false,
     checkoutHosts: ['checkout.flutterwave.com'],
-    defaultCurrencies: ['NGN', 'USD', 'GBP', 'EUR'],
+    defaultCurrencies: ['NGN', 'USD', 'GBP', 'EUR', 'KES', 'GHS', 'ZAR'],
   },
   PAYPAL: {
     label: 'PayPal',
     blurb: 'Pay securely with your PayPal balance or card.',
     recurring: true,
     checkoutHosts: ['www.paypal.com', 'sandbox.paypal.com'],
-    defaultCurrencies: ['USD', 'GBP', 'EUR', 'CAD'],
+    defaultCurrencies: ['USD', 'GBP', 'EUR', 'CAD', 'ZAR'],
   },
   STRIPE: {
     label: 'Stripe',
     blurb: 'Pay with card, Apple Pay or Google Pay.',
     recurring: true,
     checkoutHosts: ['checkout.stripe.com', 'buy.stripe.com', 'payments.stripe.com'],
-    defaultCurrencies: ['NGN', 'USD', 'GBP', 'EUR', 'CAD'],
+    defaultCurrencies: ['NGN', 'USD', 'GBP', 'EUR', 'CAD', 'KES', 'GHS', 'ZAR'],
   },
 };
 
 /** Providers in suggestion priority order, most appropriate first per currency region. */
 const suggestionPriority: Record<string, ProviderId[]> = {
   NGN: ['FLUTTERWAVE', 'PAYSTACK', 'STRIPE', 'PAYPAL'],
+  KES: ['FLUTTERWAVE', 'PAYSTACK', 'STRIPE', 'PAYPAL'],
+  GHS: ['FLUTTERWAVE', 'PAYSTACK', 'STRIPE', 'PAYPAL'],
+  ZAR: ['FLUTTERWAVE', 'PAYSTACK', 'STRIPE', 'PAYPAL'],
   USD: ['STRIPE', 'PAYPAL', 'FLUTTERWAVE', 'PAYSTACK'],
   GBP: ['STRIPE', 'PAYPAL', 'FLUTTERWAVE', 'PAYSTACK'],
   EUR: ['STRIPE', 'PAYPAL', 'FLUTTERWAVE', 'PAYSTACK'],

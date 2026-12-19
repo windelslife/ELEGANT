@@ -13,6 +13,7 @@ import { isSafeLinkedInUrl, isSafeSocialLink, isSafeTeamPortraitUrl, leadershipS
 import { impactMetricInputSchema, impactReportInputSchema, isSafeReportFileUrl, publicImpactMetrics, publicImpactReports, todayIsoDate } from './impact-rules.js';
 import { eventInputSchema, eventTimesConflict, isSafeEventImageUrl, isSafeEventUrl, publicEvents } from './event-rules.js';
 import { galleryImageInputSchema, isSafeGalleryImageUrl, publicGalleryImages } from './gallery-rules.js';
+import { publicProjects } from './project-rules.js';
 import { announcementBarSchema, resolveAnnouncementBar } from './announcement-rules.js';
 
 export const adminStudioRouter = express.Router();
@@ -2101,6 +2102,32 @@ publicStudioRouter.get('/events/:slug', async (request, response) => {
     response.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     response.json({ event: publicEvents([event])[0] ?? null });
   } catch { response.status(503).json({ error: 'PUBLIC_EVENTS_UNAVAILABLE' }); }
+});
+
+publicStudioRouter.get('/projects', async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.json({ projects: [] }); return; }
+  try {
+    const projects = await database.project.findMany({
+      where: { status: ContentStatus.PUBLISHED },
+      orderBy: { publishedAt: 'desc' },
+      select: { slug: true, title: true, summary: true, description: true, location: true, participants: true, timeframe: true, partners: true, measurement: true, imageUrl: true, publishedAt: true, status: true },
+    });
+    response.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    response.json({ projects: publicProjects(projects) });
+  } catch { response.status(503).json({ error: 'PUBLIC_PROJECTS_UNAVAILABLE' }); }
+});
+
+publicStudioRouter.get('/projects/:slug', async (request, response) => {
+  const slug = routeId(request.params.slug);
+  const database = getPrisma();
+  if (!database) { response.status(404).json({ error: 'PROJECT_NOT_FOUND' }); return; }
+  try {
+    const project = await database.project.findFirst({ where: { slug, status: ContentStatus.PUBLISHED } });
+    if (!project) { response.status(404).json({ error: 'PROJECT_NOT_FOUND' }); return; }
+    response.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    response.json({ project: publicProjects([project])[0] ?? null });
+  } catch { response.status(503).json({ error: 'PUBLIC_PROJECTS_UNAVAILABLE' }); }
 });
 
 publicStudioRouter.get('/gallery', async (_request, response) => {
