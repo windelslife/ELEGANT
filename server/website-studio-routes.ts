@@ -13,6 +13,7 @@ import { isSafeLinkedInUrl, isSafeSocialLink, isSafeTeamPortraitUrl, leadershipS
 import { impactMetricInputSchema, impactReportInputSchema, isSafeReportFileUrl, publicImpactMetrics, publicImpactReports, todayIsoDate } from './impact-rules.js';
 import { eventInputSchema, eventTimesConflict, isSafeEventImageUrl, isSafeEventUrl, publicEvents } from './event-rules.js';
 import { galleryImageInputSchema, isSafeGalleryImageUrl, publicGalleryImages } from './gallery-rules.js';
+import { announcementBarSchema, resolveAnnouncementBar } from './announcement-rules.js';
 
 export const adminStudioRouter = express.Router();
 export const publicStudioRouter = express.Router();
@@ -1904,7 +1905,7 @@ adminStudioRouter.get('/settings', requireCmsAccess(CmsArea.SETTINGS), async (_r
   const database = getPrisma();
   if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
   try {
-    const records = await database.siteSetting.findMany({ where: { key: { in: ['site.announcement', 'site.contactEmail', 'site.newsletterKicker', 'site.newsletterTitle', 'site.newsletterDescription', 'site.newsletterConsent', 'cms.brand', 'cms.navigation'] } }, select: { key: true, value: true } });
+    const records = await database.siteSetting.findMany({ where: { key: { in: ['site.announcement', 'site.contactEmail', 'site.newsletterKicker', 'site.newsletterTitle', 'site.newsletterDescription', 'site.newsletterConsent', 'cms.brand', 'cms.navigation', 'cms.announcementBar'] } }, select: { key: true, value: true } });
     const values = Object.fromEntries(records.map((record) => [record.key, record.value]));
     response.json({
       settings: {
@@ -1917,6 +1918,7 @@ adminStudioRouter.get('/settings', requireCmsAccess(CmsArea.SETTINGS), async (_r
       },
       brand: values['cms.brand'] || { palette: 'forest', tagline: '' },
       navigation: values['cms.navigation'] || defaultNavigation,
+      announcementBar: resolveAnnouncementBar(values['cms.announcementBar'] ?? null).config,
     });
   } catch { response.status(503).json({ error: 'CMS_SETTINGS_UNAVAILABLE' }); }
 });
@@ -1948,6 +1950,31 @@ adminStudioRouter.patch('/settings', requireTrustedMutation, requireCmsAccess(Cm
     });
     response.json({ settings: parsed.data });
   } catch { response.status(503).json({ error: 'CMS_SETTINGS_UPDATE_FAILED' }); }
+});
+
+adminStudioRouter.patch('/announcement-bar', requireTrustedMutation, requireCmsAccess(CmsArea.SETTINGS), async (request, response) => {
+  const parsed = announcementBarSchema.safeParse(request.body);
+  if (!parsed.success) {
+    response.status(400).json({ error: 'INVALID_ANNOUNCEMENT_BAR', fields: parsed.error.issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message })) });
+    return;
+  }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
+  const actor = currentAdmin(response)!;
+  try {
+    await database.$transaction(async (transaction) => {
+      await upsertSetting(transaction, 'cms.announcementBar', parsed.data, 'Animated announcement bar configuration', actor.id);
+      await saveRevision(transaction, 'SITE_SETTINGS', 'announcement-bar', parsed.data, actor.id);
+      await recordAudit(transaction, actor.id, 'website.announcement_bar.updated', 'SiteSetting', 'cms.announcementBar', {
+        enabled: parsed.data.enabled,
+        messageCount: parsed.data.messages.length,
+        ctaEnabled: parsed.data.ctaEnabled,
+        startsAt: parsed.data.startsAt,
+        endsAt: parsed.data.endsAt,
+      });
+    });
+    response.json({ announcementBar: resolveAnnouncementBar(parsed.data).config });
+  } catch { response.status(503).json({ error: 'ANNOUNCEMENT_BAR_UPDATE_FAILED' }); }
 });
 
 adminStudioRouter.get('/brand', requireCmsAccess(CmsArea.BRAND), async (_request, response) => {
@@ -2271,10 +2298,11 @@ publicStudioRouter.get('/settings', async (_request, response) => {
   const database = getPrisma();
   if (!database) { response.json({ settings: {} }); return; }
   try {
-    const records = await database.siteSetting.findMany({ where: { key: { in: ['site.announcement', 'site.contactEmail', 'site.newsletterKicker', 'site.newsletterTitle', 'site.newsletterDescription', 'site.newsletterConsent', 'cms.brand', 'cms.navigation'] } }, select: { key: true, value: true } });
+    const records = await database.siteSetting.findMany({ where: { key: { in: ['site.announcement', 'site.contactEmail', 'site.newsletterKicker', 'site.newsletterTitle', 'site.newsletterDescription', 'site.newsletterConsent', 'cms.brand', 'cms.navigation', 'cms.announcementBar'] } }, select: { key: true, value: true } });
     const values = Object.fromEntries(records.map((record) => [record.key, record.value]));
     const navigation = decodeSetting(values['cms.navigation'] as Prisma.JsonValue | undefined) || defaultNavigation;
     const brand = decodeSetting(values['cms.brand'] as Prisma.JsonValue | undefined) || { palette: 'forest', tagline: '' };
+    const announcement = resolveAnnouncementBar(values['cms.announcementBar'] ?? null);
     response.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     response.json({ settings: {
       announcement: typeof values['site.announcement'] === 'string' ? values['site.announcement'] : '',
@@ -2285,6 +2313,7 @@ publicStudioRouter.get('/settings', async (_request, response) => {
       newsletterConsent: typeof values['site.newsletterConsent'] === 'string' ? values['site.newsletterConsent'] : '',
       brand,
       navigation,
+      announcementBar: { ...announcement.config, effectiveEnabled: announcement.effectiveEnabled },
     } });
   } catch { response.status(503).json({ error: 'PUBLIC_SETTINGS_UNAVAILABLE' }); }
 });

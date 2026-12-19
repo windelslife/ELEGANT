@@ -48,7 +48,26 @@ type PublicImpactMetric = { key: string; label: string; value: string; unit: str
 type PublicImpactReport = { id: string; title: string; reportingYear: number; fileUrl: string; reviewedAt: string | null; publishedAt: string | null };
 type PublicImpactData = { metrics: PublicImpactMetric[]; reports: PublicImpactReport[] };
 type PublicNavGroup = { title: string; links: PageLink[] };
-type PublicSiteSettings = { announcement?: string; contactEmail?: string; newsletterKicker?: string; newsletterTitle?: string; newsletterDescription?: string; newsletterConsent?: string; brand?: { palette?: string; tagline?: string }; navigation?: { main?: PublicNavGroup[]; footer?: PublicNavGroup[] } };
+type AnnouncementBarConfig = {
+  enabled: boolean;
+  label: string;
+  messages: string[];
+  textColor: string;
+  backgroundColor: string;
+  direction: 'left' | 'right';
+  durationSeconds: number;
+  heightPx: number;
+  ctaEnabled: boolean;
+  ctaText: string;
+  ctaLink: string;
+  startsAt: string | null;
+  endsAt: string | null;
+  effectiveEnabled?: boolean;
+};
+
+const announcementColorHex: Record<string, string> = { forest: '#123C2E', gold: '#D6B56D', ivory: '#F8F5EE', white: '#FFFFFF' };
+
+type PublicSiteSettings = { announcement?: string; contactEmail?: string; newsletterKicker?: string; newsletterTitle?: string; newsletterDescription?: string; newsletterConsent?: string; announcementBar?: AnnouncementBarConfig | null; brand?: { palette?: string; tagline?: string }; navigation?: { main?: PublicNavGroup[]; footer?: PublicNavGroup[] } };
 
 const currencyLocales: Record<Currency, string> = {
   NGN: 'en-NG', USD: 'en-US', GBP: 'en-GB', EUR: 'en-IE', CAD: 'en-CA',
@@ -77,7 +96,48 @@ function Brand({ inverse = false }: { inverse?: boolean }) {
   );
 }
 
-function AnnouncementBar({ message }: { message?: string }) {
+function AnnouncementBar({ message, bar }: { message?: string; bar?: AnnouncementBarConfig | null }) {
+  const animated = Boolean(bar && (bar.effectiveEnabled ?? bar.enabled));
+  if (animated && bar) {
+    const background = announcementColorHex[bar.backgroundColor] || '#123C2E';
+    const color = announcementColorHex[bar.textColor] || '#F8F5EE';
+    const items = bar.messages.length ? bar.messages : ['Humanity Begins with Compassion.'];
+    const starColor = bar.backgroundColor === 'gold' ? (bar.textColor === 'forest' ? '#123C2E' : '#F8F5EE') : '#D6B56D';
+    const trackGroup = (
+      <div className="announcement-group">
+        {items.map((item, index) => (
+          <span className="announcement-item" key={`${index}-${item}`}>
+            <span className="announcement-star" aria-hidden="true" style={{ color: starColor }}>✦</span>
+            {item}
+          </span>
+        ))}
+      </div>
+    );
+    return (
+      <div
+        className="announcement-bar announcement-bar-animated"
+        style={{ background, color, height: bar.heightPx, minHeight: bar.heightPx }}
+        aria-label={`EVFC announcements: ${items.join('. ')}`}
+      >
+        <span className="announcement-label">{bar.label}</span>
+        <div className="announcement-viewport">
+          <div
+            className="announcement-track"
+            aria-hidden="true"
+            style={{ animationDuration: `${bar.durationSeconds}s`, animationDirection: bar.direction === 'right' ? 'reverse' : 'normal' }}
+          >
+            {trackGroup}
+            {trackGroup}
+          </div>
+        </div>
+        {bar.ctaEnabled && bar.ctaText.trim() && bar.ctaLink
+          ? <a className="announcement-cta" href={bar.ctaLink}>{bar.ctaText.trim()} <ArrowRight size={12} strokeWidth={2.2} /></a>
+          : null}
+      </div>
+    );
+  }
+  // Animated bar disabled: fall back to the legacy static message, or hide completely when none is set.
+  if (bar && !message) return null;
   return (
     <div className="announcement-bar">
       <div className="announcement-inner">
@@ -342,7 +402,7 @@ function SiteShell({ children }: { children: ReactNode }) {
   return (
     <div className="public-site" data-theme={settings.brand?.palette || 'forest'}>
       <a className="skip-link" href="#main-content">Skip to content</a>
-      <AnnouncementBar message={settings.announcement} />
+      <AnnouncementBar message={settings.announcement} bar={settings.announcementBar} />
       <SiteHeader navigation={settings.navigation?.main || defaultMainNavigation} />
       {cmsPage ? pathname === '/' ? <CmsHomePage page={cmsPage} partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : <CmsPublicPage page={cmsPage} /> : cmsArticle ? <CmsPostArticle post={cmsArticle} /> : pathname === '/stories' && cmsStories.length ? <CmsStoriesPage stories={cmsStories} /> : pathname === '/campaigns' && cmsCampaigns.length ? <CmsCampaignsPage campaigns={cmsCampaigns} /> : pathname === '/news' && cmsPosts.length ? <CmsPostsPage posts={cmsPosts} /> : pathname === '/' ? <HomePage partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : pathname === '/leadership' ? <LeadershipDirectoryPage data={leadershipData} /> : pathname === '/impact' ? <ImpactPage impact={impactData} /> : pathname === '/events' ? <EventsPage events={eventsData} /> : pathname.startsWith('/events/') ? eventDetailLoaded ? eventDetail ? <EventDetailPage event={eventDetail} /> : <EventNotFound /> : <EventDetailLoading /> : pathname === '/gallery' ? <GalleryPage images={galleryData} /> : pathname.startsWith('/leadership/') ? leadershipProfileLoaded ? leadershipMember ? <LeadershipProfilePage member={leadershipMember} /> : <LeadershipNotFound /> : <LeadershipProfileLoading /> : children}
       <SiteFooter contactEmail={settings.contactEmail} footerGroups={settings.navigation?.footer || defaultFooterNavigation} tagline={settings.brand?.tagline} newsletter={{ kicker: settings.newsletterKicker, title: settings.newsletterTitle, description: settings.newsletterDescription, consent: settings.newsletterConsent }} />

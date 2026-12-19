@@ -485,3 +485,23 @@
 .newsletter-campaign-actions { white-space: nowrap; }
 .newsletter-campaign-actions .dashboard-text-control + .dashboard-text-control { margin-left: 10px; }
 .studio-settings-divider { grid-column: 1 / -1; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #8a6f3c; border-top: 1px solid #e4e8e1; padding-top: 14px; margin-top: 4px; }
+
+/* Animated announcement bar editor (Website Studio → Settings) */
+.announcement-bar-editor { margin-top: 18px; display: flex; flex-direction: column; gap: 16px; }
+.announcement-preview-frame { border: 1px dashed #cdd4c9; background: #f6f7f3; padding: 10px 10px 8px; }
+.announcement-preview-frame .announcement-bar-animated { border-bottom: 0; }
+.announcement-editor-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px 14px; }
+.announcement-enabled-field { display: flex; flex-direction: column; gap: 6px; }
+.announcement-enabled-row { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: #465449; min-height: 34px; }
+.announcement-enabled-row input { width: 16px; height: 16px; accent-color: #183f33; }
+.announcement-messages { display: flex; flex-direction: column; gap: 10px; }
+.announcement-message-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; counter-reset: announcement-msg; }
+.announcement-message-list li { display: flex; gap: 6px; align-items: center; }
+.announcement-message-list li::before { counter-increment: announcement-msg; content: counter(announcement-msg); flex: 0 0 22px; text-align: center; font-size: 11px; font-weight: 700; color: #8a968e; }
+.announcement-message-list input { flex: 1 1 auto; min-width: 0; min-height: 36px; padding: 7px 10px; border: 1px solid #d5d9d1; background: #fff; font-size: 13px; color: #22302a; }
+.announcement-message-control { flex: 0 0 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid #dde2d8; background: #fffefa; color: #465449; cursor: pointer; }
+.announcement-message-control:disabled { opacity: .4; cursor: not-allowed; }
+.announcement-message-delete { color: #a4472f; }
+.announcement-add-row { display: flex; gap: 8px; }
+.announcement-add-row input { flex: 1 1 auto; min-width: 0; min-height: 38px; padding: 8px 10px; border: 1px solid #d5d9d1; background: #fff; font-size: 13px; }
+.announcement-editor-actions { display: flex; gap: 10px; flex-wrap: wrap; }

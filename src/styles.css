@@ -727,3 +727,31 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .provider-option-copy strong { font-size: 14px; color: #22302a; font-weight: 600; }
 .provider-option-copy span { font-size: 12px; color: #5c6b62; line-height: 1.4; }
 .provider-mode-tag { position: absolute; top: 8px; right: 8px; font-size: 9px; letter-spacing: .08em; font-weight: 700; background: #fdf1dc; color: #8a5b00; padding: 2px 6px; border-radius: 3px; }
+
+/* Animated humanity, help & hope announcement bar (above main navigation) */
+.announcement-bar-animated { display: flex; align-items: stretch; overflow: hidden; position: relative; font-size: 11px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; border-bottom: 1px solid rgba(214, 181, 109, .35); }
+.announcement-label { flex: 0 0 auto; display: inline-flex; align-items: center; padding: 0 20px; color: #D6B56D; font-size: 10px; font-weight: 700; letter-spacing: .18em; white-space: nowrap; border-right: 1px solid rgba(214, 181, 109, .4); }
+.announcement-viewport { flex: 1 1 auto; min-width: 0; overflow: hidden; height: 100%; display: flex; align-items: center; }
+.announcement-track { display: flex; width: max-content; height: 100%; align-items: center; animation-name: announcement-marquee; animation-timing-function: linear; animation-iteration-count: infinite; will-change: transform; }
+.announcement-bar-animated:hover .announcement-track { animation-play-state: paused; }
+.announcement-group { display: inline-flex; align-items: center; height: 100%; }
+.announcement-item { display: inline-flex; align-items: center; white-space: nowrap; padding-right: 4px; }
+.announcement-star { display: inline-block; margin: 0 18px 0 4px; font-size: 11px; line-height: 1; opacity: .95; }
+.announcement-cta { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; height: 100%; padding: 0 20px; background: rgba(214, 181, 109, .16); color: #D6B56D; border-left: 1px solid rgba(214, 181, 109, .4); text-decoration: none; font-size: 10px; font-weight: 700; letter-spacing: .14em; white-space: nowrap; transition: background .15s ease; }
+.announcement-cta:hover { background: rgba(214, 181, 109, .3); }
+.announcement-cta svg { transition: transform .15s ease; }
+.announcement-cta:hover svg { transform: translateX(3px); }
+@keyframes announcement-marquee {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(-50%, 0, 0); }
+}
+@media (max-width: 760px) {
+  .announcement-label { display: none; }
+  .announcement-bar-animated { font-size: 10px; letter-spacing: .06em; }
+  .announcement-star { margin: 0 12px 0 2px; }
+  .announcement-cta { padding: 0 12px; letter-spacing: .08em; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .announcement-track { animation: none; }
+  .announcement-viewport { overflow-x: auto; }
+}

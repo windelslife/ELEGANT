@@ -26,6 +26,48 @@ type NavigationGroup = { title: string; links: NavigationLink[] };
 type Navigation = { main: NavigationGroup[]; footer: NavigationGroup[] };
 type Brand = { palette: 'forest' | 'ocean' | 'copper' | 'sand'; tagline: string };
 type WebsiteSettings = { announcement: string; contactEmail: string; newsletterKicker?: string; newsletterTitle?: string; newsletterDescription?: string; newsletterConsent?: string };
+type AnnouncementBarConfig = {
+  enabled: boolean;
+  label: string;
+  messages: string[];
+  textColor: string;
+  backgroundColor: string;
+  direction: 'left' | 'right';
+  durationSeconds: number;
+  heightPx: number;
+  ctaEnabled: boolean;
+  ctaText: string;
+  ctaLink: string;
+  startsAt: string | null;
+  endsAt: string | null;
+  effectiveEnabled?: boolean;
+};
+const announcementColorHex: Record<string, string> = { forest: '#123C2E', gold: '#D6B56D', ivory: '#F8F5EE', white: '#FFFFFF' };
+const defaultAnnouncementBar: AnnouncementBarConfig = {
+  enabled: true,
+  label: 'HUMANITY • COMPASSION • HOPE',
+  messages: [
+    'Humanity Begins with Compassion.',
+    'Together, We Can Bring Hope to Those in Need.',
+    'Every Act of Kindness Can Change a Life.',
+    'Be the Reason Someone Believes in a Better Tomorrow.',
+    'Give Hope. Restore Dignity. Transform Lives.',
+    'Together, We Make a Difference.',
+    'Your Kindness Can Create a Brighter Future.',
+    'Help Today. Inspire Tomorrow.',
+    'A World of Compassion Begins with Us.',
+  ],
+  textColor: 'ivory',
+  backgroundColor: 'forest',
+  direction: 'left',
+  durationSeconds: 42,
+  heightPx: 36,
+  ctaEnabled: true,
+  ctaText: 'Make a Difference',
+  ctaLink: '/donate',
+  startsAt: null,
+  endsAt: null,
+};
 type Props = {
   user: StudioUser;
   data: Record<string, unknown>;
@@ -104,6 +146,7 @@ export function WebsiteStudioPanel({ user, data, mutate, refresh, setFlash }: Pr
   const events = (data.events as EventRecord[] | undefined) || [];
   const galleryImages = (data.galleryImages as GalleryImageRecord[] | undefined) || [];
   const settings = (data.studioSettings as WebsiteSettings | undefined) || { announcement: '', contactEmail: '', newsletterKicker: '', newsletterTitle: '', newsletterDescription: '', newsletterConsent: '' };
+  const announcementBar = (data.announcementBar as AnnouncementBarConfig | undefined) || null;
   const brand = (data.brand as Brand | undefined) || { palette: 'forest', tagline: '' };
   const navigation = (data.navigation as Navigation | undefined) || { main: [], footer: [] };
   const permissionUsers = (data.cmsUsers as StudioUser[] | undefined) || [];
@@ -123,7 +166,7 @@ export function WebsiteStudioPanel({ user, data, mutate, refresh, setFlash }: Pr
       {tab === 'gallery' && hasArea(user, 'GALLERY') && <GalleryTab images={galleryImages} user={user} mutate={mutate} refresh={refresh} setFlash={setFlash} />}
       {tab === 'brand' && hasArea(user, 'BRAND') && <BrandTab brand={brand} mutate={mutate} />}
       {tab === 'navigation' && hasArea(user, 'NAVIGATION') && <NavigationTab navigation={navigation} mutate={mutate} />}
-      {tab === 'settings' && hasArea(user, 'SETTINGS') && <SettingsTab settings={settings} permissionUsers={permissionUsers} user={user} mutate={mutate} />}
+      {tab === 'settings' && hasArea(user, 'SETTINGS') && <SettingsTab settings={settings} announcementBar={announcementBar} permissionUsers={permissionUsers} user={user} mutate={mutate} refresh={refresh} setFlash={setFlash} />}
     </section>
     <div className="studio-footnote"><ShieldCheck size={15} /><span>Published donation totals remain calculated only from verified payment records. Website copy cannot edit financial ledger data.</span></div>
   </div>;
@@ -669,7 +712,129 @@ function NavigationGroups({ title, groups, which, updateGroup, moveGroup, addGro
 }
 function moveArray<T>(items: T[], index: number, offset: number) { const target = index + offset; if (target < 0 || target >= items.length) return items; const next = [...items]; [next[index], next[target]] = [next[target], next[index]]; return next; }
 
-function SettingsTab({ settings, permissionUsers, user, mutate }: { settings: WebsiteSettings; permissionUsers: StudioUser[]; user: StudioUser; mutate: Props['mutate'] }) {
+function AnnouncementBarPreview({ config }: { config: AnnouncementBarConfig }) {
+  const background = announcementColorHex[config.backgroundColor] || '#123C2E';
+  const color = announcementColorHex[config.textColor] || '#F8F5EE';
+  const items = config.messages.filter((message) => message.trim()).length ? config.messages.filter((message) => message.trim()) : ['Humanity Begins with Compassion.'];
+  const starColor = config.backgroundColor === 'gold' ? (config.textColor === 'forest' ? '#123C2E' : '#F8F5EE') : '#D6B56D';
+  const group = (
+    <div className="announcement-group">
+      {items.map((item, index) => (
+        <span className="announcement-item" key={`${index}-${item.slice(0, 16)}`}>
+          <span className="announcement-star" aria-hidden="true" style={{ color: starColor }}>✦</span>
+          {item}
+        </span>
+      ))}
+    </div>
+  );
+  const scheduled = (config.startsAt && new Date(config.startsAt) > new Date()) || (config.endsAt && new Date(config.endsAt) <= new Date());
+  return (
+    <div className="announcement-preview-frame">
+      <div className="announcement-bar announcement-bar-animated" style={{ background, color, height: config.heightPx, minHeight: config.heightPx }} aria-hidden="true">
+        <span className="announcement-label">{config.label}</span>
+        <div className="announcement-viewport">
+          <div className="announcement-track" style={{ animationDuration: `${config.durationSeconds}s`, animationDirection: config.direction === 'right' ? 'reverse' : 'normal' }}>{group}{group}</div>
+        </div>
+        {config.ctaEnabled && config.ctaText.trim() && config.ctaLink ? <span className="announcement-cta">{config.ctaText.trim()} →</span> : null}
+      </div>
+      <p className="studio-small-note">
+        {!config.enabled
+          ? 'The bar is currently disabled — visitors will not see it. The static announcement message appears instead when one is set.'
+          : scheduled
+            ? 'This configuration is scheduled — it activates only inside the selected start and end dates.'
+            : 'Live preview. Visitors see this above the main menu on every public page.'}
+      </p>
+    </div>
+  );
+}
+
+function AnnouncementBarEditor({ config, mutate, refresh, setFlash }: { config: AnnouncementBarConfig | null; mutate: Props['mutate']; refresh: () => void; setFlash: (message: string) => void }) {
+  const [draft, setDraft] = useState<AnnouncementBarConfig>(config || defaultAnnouncementBar);
+  const [saving, setSaving] = useState(false);
+  const [newMessage, setNewMessage] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => { setDraft(config || defaultAnnouncementBar); }, [config]);
+  const patch = (partial: Partial<AnnouncementBarConfig>) => setDraft((current) => ({ ...current, ...partial }));
+  const moveMessage = (index: number, offset: number) => {
+    const messages = [...draft.messages];
+    const target = index + offset;
+    if (target < 0 || target >= messages.length) return;
+    [messages[index], messages[target]] = [messages[target], messages[index]];
+    patch({ messages });
+  };
+  const removeMessage = (index: number) => patch({ messages: draft.messages.filter((_, position) => position !== index) });
+  const addMessage = () => {
+    const text = newMessage.trim();
+    if (!text || draft.messages.length >= 40) return;
+    patch({ messages: [...draft.messages, text] });
+    setNewMessage('');
+  };
+  const toLocalInput = (iso: string | null) => {
+    if (!iso) return '';
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return '';
+    const pad = (value: number) => String(value).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  };
+  const fromLocalInput = (value: string) => (value ? new Date(value).toISOString() : null);
+  const save = async () => {
+    setSaving(true);
+    setError('');
+    const ok = await mutate('/api/admin/content/studio/announcement-bar', draft);
+    setSaving(false);
+    if (ok) {
+      setFlash('Announcement bar saved and added to the audit history.');
+      refresh();
+    } else {
+      setError('The announcement bar could not be saved. Check the colors, schedule dates and CTA link.');
+    }
+  };
+  const colorOptions = ['forest', 'gold', 'ivory', 'white'];
+  return (
+    <section className="studio-form-card announcement-bar-editor">
+      <div className="studio-area-intro"><div><h3>Animated announcement bar</h3><p>The moving humanity, compassion and hope messages above the main menu. Changes apply across every public page after saving.</p></div></div>
+      <AnnouncementBarPreview config={draft} />
+      <div className="announcement-editor-grid">
+        <label className="studio-field-label announcement-enabled-field">Bar status<span className="announcement-enabled-row"><input type="checkbox" checked={draft.enabled} onChange={(event) => patch({ enabled: event.target.checked })} /> Enabled</span></label>
+        <label className="studio-field-label">Intro label<input value={draft.label} maxLength={60} onChange={(event) => patch({ label: event.target.value })} /></label>
+        <label className="studio-field-label">Text color<select value={draft.textColor} onChange={(event) => patch({ textColor: event.target.value })}>{colorOptions.map((option) => <option key={option} value={option}>{option}</option>)}</select></label>
+        <label className="studio-field-label">Background color<select value={draft.backgroundColor} onChange={(event) => patch({ backgroundColor: event.target.value })}>{colorOptions.map((option) => <option key={option} value={option}>{option}</option>)}</select></label>
+        <label className="studio-field-label">Direction<select value={draft.direction} onChange={(event) => patch({ direction: event.target.value as 'left' | 'right' })}><option value="left">Move left</option><option value="right">Move right</option></select></label>
+        <label className="studio-field-label">Loop speed (seconds)<input type="number" min={12} max={180} value={draft.durationSeconds} onChange={(event) => patch({ durationSeconds: Math.max(12, Math.min(180, Number(event.target.value) || 42)) })} /></label>
+        <label className="studio-field-label">Bar height (32–56px)<input type="number" min={32} max={56} value={draft.heightPx} onChange={(event) => patch({ heightPx: Math.max(32, Math.min(56, Number(event.target.value) || 36)) })} /></label>
+        <label className="studio-field-label announcement-enabled-field">Donation CTA<span className="announcement-enabled-row"><input type="checkbox" checked={draft.ctaEnabled} onChange={(event) => patch({ ctaEnabled: event.target.checked })} /> Show link</span></label>
+        <label className="studio-field-label">CTA text<input value={draft.ctaText} maxLength={40} disabled={!draft.ctaEnabled} onChange={(event) => patch({ ctaText: event.target.value })} /></label>
+        <label className="studio-field-label">CTA link<input value={draft.ctaLink} maxLength={300} disabled={!draft.ctaEnabled} placeholder="/donate" onChange={(event) => patch({ ctaLink: event.target.value })} /></label>
+        <label className="studio-field-label">Starts at (optional)<input type="datetime-local" value={toLocalInput(draft.startsAt)} onChange={(event) => patch({ startsAt: fromLocalInput(event.target.value) })} /></label>
+        <label className="studio-field-label">Ends at (optional)<input type="datetime-local" value={toLocalInput(draft.endsAt)} onChange={(event) => patch({ endsAt: fromLocalInput(event.target.value) })} /></label>
+      </div>
+      <div className="announcement-messages">
+        <span className="studio-field-label">Messages ({draft.messages.length}/40)</span>
+        <ol className="announcement-message-list">
+          {draft.messages.map((message, index) => (
+            <li key={`${index}-${message.slice(0, 16)}`}>
+              <input value={message} maxLength={160} aria-label={`Announcement message ${index + 1}`} onChange={(event) => { const messages = [...draft.messages]; messages[index] = event.target.value; patch({ messages }); }} />
+              <button type="button" className="announcement-message-control" aria-label={`Move message ${index + 1} up`} disabled={index === 0} onClick={() => moveMessage(index, -1)}><ArrowUp size={14} /></button>
+              <button type="button" className="announcement-message-control" aria-label={`Move message ${index + 1} down`} disabled={index === draft.messages.length - 1} onClick={() => moveMessage(index, 1)}><ArrowDown size={14} /></button>
+              <button type="button" className="announcement-message-control announcement-message-delete" aria-label={`Delete message ${index + 1}`} disabled={draft.messages.length <= 1} onClick={() => removeMessage(index)}><Trash2 size={14} /></button>
+            </li>
+          ))}
+        </ol>
+        <div className="announcement-add-row">
+          <input value={newMessage} maxLength={160} placeholder="Add a new announcement message…" aria-label="New announcement message" onChange={(event) => setNewMessage(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addMessage(); } }} />
+          <button type="button" className="dashboard-button dashboard-button-secondary" disabled={!newMessage.trim() || draft.messages.length >= 40} onClick={addMessage}><Plus size={14} /> Add message</button>
+        </div>
+      </div>
+      {error && <p className="dashboard-form-error" role="alert">{error}</p>}
+      <div className="announcement-editor-actions">
+        <button type="button" className="dashboard-button dashboard-button-primary" disabled={saving} onClick={() => void save()}><Save size={14} /> {saving ? 'Saving…' : 'Save announcement bar'}</button>
+        <button type="button" className="dashboard-button dashboard-button-secondary" disabled={saving} onClick={() => { setDraft(config || defaultAnnouncementBar); setError(''); }}><RotateCcw size={14} /> Reset changes</button>
+      </div>
+    </section>
+  );
+}
+
+function SettingsTab({ settings, announcementBar, permissionUsers, user, mutate, refresh, setFlash }: { settings: WebsiteSettings; announcementBar: AnnouncementBarConfig | null; permissionUsers: StudioUser[]; user: StudioUser; mutate: Props['mutate']; refresh: () => void; setFlash: (message: string) => void }) {
   const [announcement, setAnnouncement] = useState(settings.announcement || '');
   const [contactEmail, setContactEmail] = useState(settings.contactEmail || '');
   const [newsletterKicker, setNewsletterKicker] = useState(settings.newsletterKicker || '');
@@ -687,6 +852,7 @@ function SettingsTab({ settings, permissionUsers, user, mutate }: { settings: We
   }, [settings]);
   const save = async (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); setNotice(''); const ok = await mutate('/api/admin/content/studio/settings', { announcement, contactEmail, newsletterKicker, newsletterTitle, newsletterDescription, newsletterConsent }); setNotice(ok ? 'Website settings saved and added to the audit history.' : 'Settings could not be saved. Check the email address.'); };
   return <div className="studio-area-content"><div className="studio-area-intro"><div><h3>Website Settings</h3><p>Manage public contact details, the announcement bar and the newsletter section shown immediately before the footer.</p></div></div><form className="studio-form-card studio-settings-form" onSubmit={save}><label className="studio-field-label">Announcement text<input value={announcement} onChange={(event) => setAnnouncement(event.target.value)} maxLength={180} placeholder="A vision of hope. A mission of change." /></label><label className="studio-field-label">Public contact email<input type="email" value={contactEmail} onChange={(event) => setContactEmail(event.target.value)} maxLength={254} placeholder="contact@example.org" /></label><div className="studio-settings-divider">Newsletter section (before footer)</div><label className="studio-field-label">Kicker<input value={newsletterKicker} onChange={(event) => setNewsletterKicker(event.target.value)} maxLength={80} placeholder="STAY CONNECTED WITH EVFC" /></label><label className="studio-field-label">Headline<input value={newsletterTitle} onChange={(event) => setNewsletterTitle(event.target.value)} maxLength={120} placeholder="Updates with Purpose." /></label><label className="studio-field-label">Description<textarea value={newsletterDescription} onChange={(event) => setNewsletterDescription(event.target.value)} maxLength={400} rows={3} placeholder="Receive our latest news, programme updates, inspiring stories…" /></label><label className="studio-field-label">Consent text<textarea value={newsletterConsent} onChange={(event) => setNewsletterConsent(event.target.value)} maxLength={400} rows={2} placeholder="I agree to receive email updates from EVFC. I understand that I can unsubscribe at any time." /></label>{notice && <p className="studio-success-note" role="status">{notice}</p>}<button type="submit" className="dashboard-button dashboard-button-primary"><Save size={14} /> Save website settings</button></form>
+      <AnnouncementBarEditor config={announcementBar} mutate={mutate} refresh={refresh} setFlash={setFlash} />
     {user.role === 'SUPER_ADMIN' && <section className="studio-permissions"><div className="studio-area-intro"><div><h3>Website Studio permissions</h3><p>Grant per-person edit and publish access. Server-side checks enforce these assignments for every request.</p></div><span className="studio-security-mark"><ShieldCheck size={16} /> Super Admin only</span></div>{permissionUsers.filter((member) => member.role !== 'SUPER_ADMIN').map((member) => <PermissionEditor key={member.id} member={member} mutate={mutate} />)}{!permissionUsers.filter((member) => member.role !== 'SUPER_ADMIN').length && <p className="studio-small-note">There are no non-Super Admin staff accounts to assign yet.</p>}</section>}
   </div>;
 }
