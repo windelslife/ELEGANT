@@ -42,6 +42,7 @@ type PublicCampaign = { slug: string; title: string; summary: string; descriptio
 type PublicPartner = { id: string; name: string; description: string | null; websiteUrl: string | null; logoUrl: string; sortOrder: number };
 type PublicPartnerShowcase = { eyebrow: string; headline: string; description: string; direction: 'LEFT' | 'RIGHT'; speedSeconds: number; layout: 'CAROUSEL' | 'GRID' };
 type PublicPartnerShowcaseData = { showcase: PublicPartnerShowcase | null; partners: PublicPartner[] };
+type PublicEvent = { slug: string; title: string; summary: string | null; description: string | null; location: string | null; address: string | null; startsAt: string; endsAt: string | null; registrationUrl: string | null; imageUrl: string | null; publishedAt: string | null };
 type PublicImpactMetric = { key: string; label: string; value: string; unit: string | null; periodStart: string | null; periodEnd: string | null; sourceReference: string; verifiedAt: string | null };
 type PublicImpactReport = { id: string; title: string; reportingYear: number; fileUrl: string; reviewedAt: string | null; publishedAt: string | null };
 type PublicImpactData = { metrics: PublicImpactMetric[]; reports: PublicImpactReport[] };
@@ -211,6 +212,8 @@ function SiteShell({ children }: { children: ReactNode }) {
   const isPrivateOrTransactionPage = pathname === '/donor' || pathname.startsWith('/donation/');
   const isLeadershipRoute = pathname === '/leadership' || pathname.startsWith('/leadership/');
   const leadershipSlug = pathname.startsWith('/leadership/') ? pathname.slice('/leadership/'.length) : '';
+  const isEventsRoute = pathname === '/events' || pathname.startsWith('/events/');
+  const eventSlug = pathname.startsWith('/events/') ? pathname.slice('/events/'.length) : '';
   const [cmsPage, setCmsPage] = useState<PublicCmsPage | null>(null);
   const [cmsStories, setCmsStories] = useState<PublicCmsStory[]>([]);
   const [cmsPosts, setCmsPosts] = useState<PublicCmsPost[]>([]);
@@ -218,6 +221,9 @@ function SiteShell({ children }: { children: ReactNode }) {
   const [cmsCampaigns, setCmsCampaigns] = useState<PublicCampaign[]>([]);
   const [partnerShowcase, setPartnerShowcase] = useState<PublicPartnerShowcaseData | null>(null);
   const [impactData, setImpactData] = useState<PublicImpactData | null>(null);
+  const [eventsData, setEventsData] = useState<PublicEvent[] | null>(null);
+  const [eventDetail, setEventDetail] = useState<PublicEvent | null>(null);
+  const [eventDetailLoaded, setEventDetailLoaded] = useState(false);
   const [leadershipData, setLeadershipData] = useState<PublicLeadershipData | null>(null);
   const [leadershipMember, setLeadershipMember] = useState<PublicTeamMember | null>(null);
   const [leadershipProfileLoaded, setLeadershipProfileLoaded] = useState(false);
@@ -232,6 +238,9 @@ function SiteShell({ children }: { children: ReactNode }) {
     setCmsCampaigns([]);
     setPartnerShowcase(null);
     setImpactData(null);
+    setEventsData(null);
+    setEventDetail(null);
+    setEventDetailLoaded(false);
     setLeadershipData(null);
     setLeadershipMember(null);
     setLeadershipProfileLoaded(false);
@@ -240,7 +249,7 @@ function SiteShell({ children }: { children: ReactNode }) {
         .then((response) => response.ok ? response.json() as Promise<{ settings: PublicSiteSettings }> : null)
         .then((payload) => { if (active && payload) setSettings(payload.settings || {}); })
         .catch(() => undefined);
-      const pageRequest = !isPrivateOrTransactionPage && !isLeadershipRoute
+      const pageRequest = !isPrivateOrTransactionPage && !isLeadershipRoute && !isEventsRoute
         ? fetch(`/api/content/pages/${encodeURIComponent(slug)}`, { cache: 'no-store' })
           .then((response) => response.ok ? response.json() as Promise<{ page: PublicCmsPage }> : null)
           .then((payload) => { if (active && payload?.page) setCmsPage(payload.page); })
@@ -289,24 +298,36 @@ function SiteShell({ children }: { children: ReactNode }) {
           .then((payload) => { if (active && payload) setImpactData(payload); })
           .catch(() => undefined)
         : Promise.resolve();
+      const eventsRequest = pathname === '/events'
+        ? fetch('/api/content/events', { cache: 'no-store' })
+          .then((response) => response.ok ? response.json() as Promise<{ events: PublicEvent[] }> : null)
+          .then((payload) => { if (active && payload) setEventsData(payload.events || []); })
+          .catch(() => undefined)
+        : Promise.resolve();
+      const eventDetailRequest = eventSlug
+        ? fetch(`/api/content/events/${encodeURIComponent(eventSlug)}`, { cache: 'no-store' })
+          .then((response) => response.ok ? response.json() as Promise<{ event: PublicEvent }> : null)
+          .then((payload) => { if (active) { setEventDetail(payload?.event || null); setEventDetailLoaded(true); } })
+          .catch(() => { if (active) setEventDetailLoaded(true); })
+        : Promise.resolve();
       const leadershipMemberRequest = leadershipSlug
         ? fetch(`/api/content/leadership/${encodeURIComponent(leadershipSlug)}`, { cache: 'no-store' })
           .then((response) => response.ok ? response.json() as Promise<{ member: PublicTeamMember }> : null)
           .then((payload) => { if (active) { setLeadershipMember(payload?.member || null); setLeadershipProfileLoaded(true); } })
           .catch(() => { if (active) setLeadershipProfileLoaded(true); })
         : Promise.resolve();
-      await Promise.all([settingsRequest, pageRequest, storiesRequest, postsRequest, articleRequest, campaignsRequest, partnersRequest, leadershipRequest, leadershipMemberRequest, impactRequest]);
+      await Promise.all([settingsRequest, pageRequest, storiesRequest, postsRequest, articleRequest, campaignsRequest, partnersRequest, leadershipRequest, leadershipMemberRequest, impactRequest, eventsRequest, eventDetailRequest]);
     };
     void load();
     return () => { active = false; };
-  }, [isLeadershipRoute, isPrivateOrTransactionPage, leadershipSlug, pathname, slug]);
+  }, [isLeadershipRoute, isPrivateOrTransactionPage, leadershipSlug, isEventsRoute, eventSlug, pathname, slug]);
 
   return (
     <div className="public-site" data-theme={settings.brand?.palette || 'forest'}>
       <a className="skip-link" href="#main-content">Skip to content</a>
       <AnnouncementBar message={settings.announcement} />
       <SiteHeader navigation={settings.navigation?.main || defaultMainNavigation} />
-      {cmsPage ? pathname === '/' ? <CmsHomePage page={cmsPage} partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : <CmsPublicPage page={cmsPage} /> : cmsArticle ? <CmsPostArticle post={cmsArticle} /> : pathname === '/stories' && cmsStories.length ? <CmsStoriesPage stories={cmsStories} /> : pathname === '/campaigns' && cmsCampaigns.length ? <CmsCampaignsPage campaigns={cmsCampaigns} /> : pathname === '/news' && cmsPosts.length ? <CmsPostsPage posts={cmsPosts} /> : pathname === '/' ? <HomePage partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : pathname === '/leadership' ? <LeadershipDirectoryPage data={leadershipData} /> : pathname === '/impact' ? <ImpactPage impact={impactData} /> : pathname.startsWith('/leadership/') ? leadershipProfileLoaded ? leadershipMember ? <LeadershipProfilePage member={leadershipMember} /> : <LeadershipNotFound /> : <LeadershipProfileLoading /> : children}
+      {cmsPage ? pathname === '/' ? <CmsHomePage page={cmsPage} partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : <CmsPublicPage page={cmsPage} /> : cmsArticle ? <CmsPostArticle post={cmsArticle} /> : pathname === '/stories' && cmsStories.length ? <CmsStoriesPage stories={cmsStories} /> : pathname === '/campaigns' && cmsCampaigns.length ? <CmsCampaignsPage campaigns={cmsCampaigns} /> : pathname === '/news' && cmsPosts.length ? <CmsPostsPage posts={cmsPosts} /> : pathname === '/' ? <HomePage partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : pathname === '/leadership' ? <LeadershipDirectoryPage data={leadershipData} /> : pathname === '/impact' ? <ImpactPage impact={impactData} /> : pathname === '/events' ? <EventsPage events={eventsData} /> : pathname.startsWith('/events/') ? eventDetailLoaded ? eventDetail ? <EventDetailPage event={eventDetail} /> : <EventNotFound /> : <EventDetailLoading /> : pathname.startsWith('/leadership/') ? leadershipProfileLoaded ? leadershipMember ? <LeadershipProfilePage member={leadershipMember} /> : <LeadershipNotFound /> : <LeadershipProfileLoading /> : children}
       <SiteFooter contactEmail={settings.contactEmail} footerGroups={settings.navigation?.footer || defaultFooterNavigation} tagline={settings.brand?.tagline} />
     </div>
   );
@@ -1285,20 +1306,102 @@ function FundraisePage() {
   );
 }
 
-function EventsPage() {
+const eventDayBadge = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-NG', { day: '2-digit', timeZone: 'UTC' });
+const eventMonthBadge = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-NG', { month: 'short', timeZone: 'UTC' });
+const eventDateLabel = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-NG', { dateStyle: 'medium', timeZone: 'UTC' });
+const eventTimeLabel = (iso: string) => new Date(iso).toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
+const eventWhenLabel = (event: PublicEvent) => event.endsAt && event.endsAt.slice(0, 10) !== event.startsAt.slice(0, 10)
+  ? `${eventDateLabel(event.startsAt)} – ${eventDateLabel(event.endsAt)}`
+  : `${eventDateLabel(event.startsAt)}, ${eventTimeLabel(event.startsAt)}${event.endsAt ? ` – ${eventTimeLabel(event.endsAt)}` : ''}`;
+
+function EventCard({ event }: { event: PublicEvent }) {
+  return (
+    <article className="event-card">
+      <div className="event-date-badge"><strong>{eventDayBadge(event.startsAt)}</strong><span>{eventMonthBadge(event.startsAt)}</span></div>
+      <div className="event-card-body">
+        <p className="event-card-meta">{eventWhenLabel(event)}{event.location ? ` · ${event.location}` : ''}</p>
+        <h3>{event.title}</h3>
+        {event.summary && <p className="event-card-summary">{event.summary}</p>}
+        <div className="event-card-actions">
+          <a className="text-link" href={`/events/${event.slug}`}>Event details <ArrowUpRight size={14} /></a>
+          {event.registrationUrl && <a className="button button-dark" href={event.registrationUrl} target="_blank" rel="noopener noreferrer">Register <ArrowUpRight size={14} /></a>}
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function EventsPage({ events = null }: { events?: PublicEvent[] | null }) {
+  const list = events || [];
+  const now = Date.now();
+  const upcoming = list.filter((event) => Date.parse(event.endsAt ?? event.startsAt) >= now).sort((left, right) => Date.parse(left.startsAt) - Date.parse(right.startsAt));
+  const past = list.filter((event) => Date.parse(event.endsAt ?? event.startsAt) < now).sort((left, right) => Date.parse(right.startsAt) - Date.parse(left.startsAt));
   return (
     <main id="main-content" className="inner-page">
       <PageHero kicker="EVFC EVENTS" crumb="Events" title={<>Come together with <em>purpose.</em></>} description="We aim to create space for learning, connection and practical action in support of stronger communities." />
       <section className="page-section">
         <div className="page-container">
+          {!list.length ? (
+            <div className="empty-state-panel">
+              <span className="empty-state-icon"><CalendarDays size={25} /></span>
+              <span className="proposal-label proposal-label-green">EVENTS &amp; GATHERINGS</span>
+              <h2>No confirmed EVFC events are listed here yet.</h2>
+              <p>We will publish event dates, venues, registration details and accessibility information once each gathering is confirmed.</p>
+              <a className="button button-dark" href="/contact">Contact EVFC <ArrowRight size={16} /></a>
+            </div>
+          ) : (
+            <>
+              {upcoming.length > 0 && <div className="event-section"><h2 className="section-subheading">Upcoming events</h2><div className="event-list">{upcoming.map((event) => <EventCard key={event.slug} event={event} />)}</div></div>}
+              {past.length > 0 && <div className="event-section"><h2 className="section-subheading">Past events</h2><div className="event-list event-list-past">{past.map((event) => <EventCard key={event.slug} event={event} />)}</div></div>}
+              {!upcoming.length && <div className="event-section"><div className="empty-state-panel"><span className="empty-state-icon"><CalendarDays size={25} /></span><span className="proposal-label proposal-label-green">EVENTS &amp; GATHERINGS</span><h2>No upcoming events are confirmed yet.</h2><p>New dates will be published here once each gathering is confirmed. Past events are listed below.</p><a className="button button-dark" href="/contact">Contact EVFC <ArrowRight size={16} /></a></div></div>}
+            </>
+          )}
+          <div className="events-guidance"><span><MapPin size={17} /></span><p>Every event notice will include location and access information.</p><span><CalendarDays size={17} /></span><p>Dates and registration details will be shared only after confirmation.</p></div>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function EventDetailPage({ event }: { event: PublicEvent }) {
+  return (
+    <main id="main-content" className="inner-page">
+      <PageHero kicker="EVFC EVENTS" crumb="Events" title={event.title} description={event.summary || 'Confirmed event details from EVFC.'} />
+      <section className="page-section">
+        <div className="page-container event-detail">
+          <div className="event-detail-meta">
+            <div><span>DATE &amp; TIME</span><strong>{eventWhenLabel(event)}</strong></div>
+            <div><span>LOCATION</span><strong>{event.location || 'To be confirmed'}</strong></div>
+            {event.address && <div><span>ADDRESS &amp; ACCESS</span><strong>{event.address}</strong></div>}
+            {event.registrationUrl && <div><span>REGISTRATION</span><strong><a href={event.registrationUrl} target="_blank" rel="noopener noreferrer">Register for this event <ArrowUpRight size={13} /></a></strong></div>}
+          </div>
+          {event.description && <div className="event-detail-body">{event.description}</div>}
+          <div className="event-detail-footer">
+            <a className="text-link" href="/events"><ArrowRight size={14} /> Back to all events</a>
+            {event.registrationUrl && <a className="button button-dark" href={event.registrationUrl} target="_blank" rel="noopener noreferrer">Register <ArrowUpRight size={14} /></a>}
+          </div>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function EventDetailLoading() {
+  return <main id="main-content" className="inner-page"><section className="page-section"><div className="page-container"><div className="empty-state-panel"><span className="empty-state-icon"><CalendarDays size={25} /></span><h2>Loading event…</h2></div></div></section></main>;
+}
+
+function EventNotFound() {
+  return (
+    <main id="main-content" className="inner-page">
+      <section className="page-section">
+        <div className="page-container">
           <div className="empty-state-panel">
             <span className="empty-state-icon"><CalendarDays size={25} /></span>
-            <span className="proposal-label proposal-label-green">EVENTS &amp; GATHERINGS</span>
-            <h2>No confirmed EVFC events are listed here yet.</h2>
-            <p>We will publish event dates, venues, registration details and accessibility information once each gathering is confirmed.</p>
-            <a className="button button-dark" href="/contact">Contact EVFC <ArrowRight size={16} /></a>
+            <span className="proposal-label proposal-label-green">EVENTS</span>
+            <h2>This event could not be found.</h2>
+            <p>It may have been unpublished, or the address may be incorrect. All confirmed events are listed on the events page.</p>
+            <a className="button button-dark" href="/events">See all events <ArrowRight size={16} /></a>
           </div>
-          <div className="events-guidance"><span><MapPin size={17} /></span><p>Every event notice will include location and access information.</p><span><CalendarDays size={17} /></span><p>Dates and registration details will be shared only after confirmation.</p></div>
         </div>
       </section>
     </main>
@@ -1714,6 +1817,7 @@ function App() {
   if (pathname.startsWith('/leadership/')) return <SiteShell><LeadershipProfileLoading /></SiteShell>;
   if (pathname === '/fundraise') return <SiteShell><FundraisePage /></SiteShell>;
   if (pathname === '/events') return <SiteShell><EventsPage /></SiteShell>;
+  if (pathname.startsWith('/events/')) return <SiteShell><EventDetailLoading /></SiteShell>;
   if (pathname === '/news') return <SiteShell><NewsPage /></SiteShell>;
   if (pathname === '/gallery') return <SiteShell><GalleryPage /></SiteShell>;
   if (pathname === '/contact') return <SiteShell><ContactPage /></SiteShell>;

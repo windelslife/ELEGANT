@@ -1,7 +1,7 @@
 import { type ChangeEvent, type FormEvent, type MouseEvent, useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Building2, Check, Copy, Eye, FileText, ImagePlus, Layers3, Link2, Plus, RotateCcw, Save, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
 
-type CmsArea = 'PAGES' | 'MEDIA' | 'POSTS' | 'BRAND' | 'NAVIGATION' | 'SETTINGS' | 'CAMPAIGNS' | 'PARTNERS' | 'LEADERSHIP' | 'IMPACT';
+type CmsArea = 'PAGES' | 'MEDIA' | 'POSTS' | 'BRAND' | 'NAVIGATION' | 'SETTINGS' | 'CAMPAIGNS' | 'PARTNERS' | 'LEADERSHIP' | 'IMPACT' | 'EVENTS';
 type StudioGrant = { area: CmsArea; canEdit: boolean; canPublish: boolean };
 type StudioUser = { id: string; fullName: string; email: string; role: string; cmsPermissions?: StudioGrant[] };
 type Section = { type?: 'text' | 'image' | 'video' | 'cta' | 'columns'; heading?: string; body?: string; imageUrl?: string | null; imageAlt?: string | null; videoUrl?: string | null; linkLabel?: string | null; href?: string | null; items?: { heading: string; body: string }[] };
@@ -12,6 +12,7 @@ type Story = { id: string; slug: string; title: string; excerpt: string; body: s
 type MediaAsset = { id: string; originalName: string; mimeType: string; sizeBytes: number; altText: string | null; isPublic: boolean; createdAt: string; url: string };
 type Partner = { id: string; name: string; description: string | null; websiteUrl: string | null; logoUrl: string | null; sortOrder: number; isEnabled: boolean; showOnHomepage: boolean; status: string; publishedAt: string | null; updatedAt: string; hasUnpublishedChanges?: boolean };
 type PartnerShowcase = { id: string; eyebrow: string; headline: string; description: string; direction: 'LEFT' | 'RIGHT'; speedSeconds: number; layout: 'CAROUSEL' | 'GRID'; status: string; publishedAt: string | null; hasUnpublishedChanges?: boolean };
+type EventRecord = { id: string; slug: string; title: string; summary: string | null; description: string | null; location: string | null; address: string | null; startsAt: string; endsAt: string | null; registrationUrl: string | null; imageUrl: string | null; status: string; publishedAt: string | null; updatedAt: string };
 type ImpactMetric = { id: string; key: string; label: string; value: string; unit: string | null; periodStart: string | null; periodEnd: string | null; sourceReference: string; verifiedAt: string | null; status: string; updatedAt: string };
 type ImpactReport = { id: string; title: string; reportingYear: number; fileUrl: string; status: string; reviewedAt: string | null; publishedAt: string | null; updatedAt: string };
 type TeamSocialLink = { label: string; url: string };
@@ -32,7 +33,7 @@ type Props = {
   setFlash: (message: string) => void;
 };
 
-type StudioTab = 'pages' | 'media' | 'posts' | 'partners' | 'leadership' | 'impact' | 'brand' | 'navigation' | 'settings';
+type StudioTab = 'pages' | 'media' | 'posts' | 'partners' | 'leadership' | 'impact' | 'events' | 'brand' | 'navigation' | 'settings';
 const areaTabs: { id: StudioTab; label: string; area: CmsArea }[] = [
   { id: 'pages', label: 'Pages & Sections', area: 'PAGES' },
   { id: 'media', label: 'Media Library', area: 'MEDIA' },
@@ -40,13 +41,14 @@ const areaTabs: { id: StudioTab; label: string; area: CmsArea }[] = [
   { id: 'partners', label: 'Partners & Sponsors', area: 'PARTNERS' },
   { id: 'leadership', label: 'Leadership & Team', area: 'LEADERSHIP' },
   { id: 'impact', label: 'Impact & Reports', area: 'IMPACT' },
+  { id: 'events', label: 'Events', area: 'EVENTS' },
   { id: 'brand', label: 'Brand & Design', area: 'BRAND' },
   { id: 'navigation', label: 'Navigation', area: 'NAVIGATION' },
   { id: 'settings', label: 'Website Settings', area: 'SETTINGS' },
 ];
 const allCmsAreas: { id: CmsArea; label: string }[] = [
   { id: 'PAGES', label: 'Pages & Sections' }, { id: 'MEDIA', label: 'Media Library' }, { id: 'POSTS', label: 'Posts & News' },
-  { id: 'PARTNERS', label: 'Partners & Sponsors' }, { id: 'LEADERSHIP', label: 'Leadership & Team' }, { id: 'IMPACT', label: 'Impact & Reports' }, { id: 'BRAND', label: 'Brand & Design' }, { id: 'NAVIGATION', label: 'Navigation' }, { id: 'SETTINGS', label: 'Website Settings' }, { id: 'CAMPAIGNS', label: 'Campaigns & Programmes' },
+  { id: 'PARTNERS', label: 'Partners & Sponsors' }, { id: 'LEADERSHIP', label: 'Leadership & Team' }, { id: 'IMPACT', label: 'Impact & Reports' }, { id: 'EVENTS', label: 'Events' }, { id: 'BRAND', label: 'Brand & Design' }, { id: 'NAVIGATION', label: 'Navigation' }, { id: 'SETTINGS', label: 'Website Settings' }, { id: 'CAMPAIGNS', label: 'Campaigns & Programmes' },
 ];
 const paletteOptions: { id: Brand['palette']; label: string; color: string; description: string }[] = [
   { id: 'forest', label: 'Forest', color: '#274d3e', description: 'EVFC evergreen with warm gold' },
@@ -97,6 +99,7 @@ export function WebsiteStudioPanel({ user, data, mutate, refresh, setFlash }: Pr
   const leadershipShowcase = (data.leadershipShowcase as LeadershipShowcase | undefined) || { id: 'homepage', eyebrow: 'MEET THE PEOPLE BEHIND THE VISION', headline: 'Leadership Driven by Purpose. People United by Impact.', description: 'Behind every meaningful change is a team of passionate individuals committed to making a difference. Meet the leadership and dedicated people driving the mission of Elegant Vision Foundation & Charity.', direction: 'LEFT', speedSeconds: 32, status: 'DRAFT', publishedAt: null };
   const impactMetrics = (data.impactMetrics as ImpactMetric[] | undefined) || [];
   const impactReports = (data.impactReports as ImpactReport[] | undefined) || [];
+  const events = (data.events as EventRecord[] | undefined) || [];
   const settings = (data.studioSettings as WebsiteSettings | undefined) || { announcement: '', contactEmail: '' };
   const brand = (data.brand as Brand | undefined) || { palette: 'forest', tagline: '' };
   const navigation = (data.navigation as Navigation | undefined) || { main: [], footer: [] };
@@ -113,6 +116,7 @@ export function WebsiteStudioPanel({ user, data, mutate, refresh, setFlash }: Pr
       {tab === 'partners' && hasArea(user, 'PARTNERS') && <PartnersTab partners={partners} showcase={partnerShowcase} user={user} mutate={mutate} refresh={refresh} setFlash={setFlash} />}
       {tab === 'leadership' && hasArea(user, 'LEADERSHIP') && <LeadershipTab members={teamMembers} categories={teamCategories} showcase={leadershipShowcase} user={user} mutate={mutate} refresh={refresh} setFlash={setFlash} />}
       {tab === 'impact' && hasArea(user, 'IMPACT') && <ImpactTab metrics={impactMetrics} reports={impactReports} user={user} mutate={mutate} refresh={refresh} setFlash={setFlash} />}
+      {tab === 'events' && hasArea(user, 'EVENTS') && <EventsTab events={events} user={user} mutate={mutate} refresh={refresh} setFlash={setFlash} />}
       {tab === 'brand' && hasArea(user, 'BRAND') && <BrandTab brand={brand} mutate={mutate} />}
       {tab === 'navigation' && hasArea(user, 'NAVIGATION') && <NavigationTab navigation={navigation} mutate={mutate} />}
       {tab === 'settings' && hasArea(user, 'SETTINGS') && <SettingsTab settings={settings} permissionUsers={permissionUsers} user={user} mutate={mutate} />}
@@ -852,6 +856,119 @@ function ImpactReportEditor({ report, onClose, mutate, refresh, setFlash }: { re
       <div className="studio-editor-submit">
         <button className="dashboard-button dashboard-button-primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save'} <Save size={14} /></button>
         {(!report || report.status !== 'PUBLISHED') && <button className="dashboard-button dashboard-button-primary" type="button" disabled={busy} onClick={() => void save(true)}><Check size={14} /> Save &amp; publish</button>}
+        <button className="dashboard-button dashboard-button-secondary" type="button" onClick={onClose}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function EventsTab({ events, user, mutate, refresh, setFlash }: { events: EventRecord[]; user: StudioUser; mutate: Props['mutate']; refresh: () => void; setFlash: (message: string) => void }) {
+  const [editor, setEditor] = useState<{ event: EventRecord | null } | null>(null);
+  const publishAccess = canPublish(user, 'EVENTS');
+  const remove = async (event: EventRecord) => {
+    if (!window.confirm(`Delete “${event.title}”? This removes it from the events page.`)) return;
+    const ok = await mutate(`/api/admin/content/studio/events/${event.id}`, {}, 'DELETE');
+    if (ok) setFlash('Event deleted.');
+    refresh();
+  };
+  const setStatus = async (event: EventRecord, status: 'PUBLISHED' | 'DRAFT') => {
+    const ok = await mutate(`/api/admin/content/studio/events/${event.id}`, { status }, 'PATCH');
+    if (ok) setFlash(status === 'PUBLISHED' ? 'Event published to the events page.' : 'Event removed from the public events page.');
+    else setFlash('The server rejected this change. A published event needs a confirmed location.');
+    refresh();
+  };
+  const dateLabel = (iso: string) => new Date(iso).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
+  const timeLabel = (iso: string) => new Date(iso).toLocaleTimeString('en-NG', { timeStyle: 'short', timeZone: 'UTC' });
+  const endLabel = (event: EventRecord) => !event.endsAt ? '' : event.endsAt.slice(0, 10) === event.startsAt.slice(0, 10) ? ` → ${timeLabel(event.endsAt)}` : ` → ${dateLabel(event.endsAt)}`;
+  return (
+    <div className="studio-area-content studio-events-area">
+      <div className="studio-area-intro">
+        <div><h3>Events Management</h3><p>Publish confirmed dates, venues and registration details only. Every notice must include a location before it can go live.</p></div>
+        <button className="dashboard-button dashboard-button-primary" type="button" onClick={() => setEditor({ event: null })}><Plus size={15} /> Add event</button>
+      </div>
+      <div className="studio-partner-toolbar"><div><strong>Event records</strong><span>{events.length} total · only published events appear on /events</span></div></div>
+      <div className="studio-list">
+        {events.map((event) => (
+          <article className="studio-item" key={event.id}>
+            <div className="studio-item-main">
+              <div className="studio-item-title"><strong>{event.title}</strong><StudioStatus status={event.status} /></div>
+              <span>{dateLabel(event.startsAt)}{endLabel(event)}{event.location ? ` · ${event.location}` : ' · location TBC'}</span>
+              <small className="studio-draft-note">/events/{event.slug}{event.registrationUrl ? ' · registration link set' : ''}</small>
+            </div>
+            <div className="studio-item-actions">
+              <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => setEditor({ event })}>Edit</button>
+              {publishAccess && event.status !== 'PUBLISHED' && <button type="button" className="dashboard-button dashboard-button-primary" onClick={() => void setStatus(event, 'PUBLISHED')}><Check size={13} /> Publish</button>}
+              {publishAccess && event.status === 'PUBLISHED' && <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => void setStatus(event, 'DRAFT')}>Unpublish</button>}
+              {publishAccess && <button type="button" className="studio-icon-button studio-danger" title="Delete event" aria-label={`Delete ${event.title}`} onClick={() => void remove(event)}><Trash2 size={14} /></button>}
+            </div>
+          </article>
+        ))}
+        {!events.length && <div className="studio-empty"><FileText size={22} /><strong>No event records yet.</strong><span>Add an event only after the date, venue and access details are confirmed.</span></div>}
+      </div>
+      {editor && <EventEditor event={editor.event} onClose={() => setEditor(null)} mutate={mutate} refresh={refresh} setFlash={setFlash} />}
+    </div>
+  );
+}
+
+function EventEditor({ event, onClose, mutate, refresh, setFlash }: { event: EventRecord | null; onClose: () => void; mutate: Props['mutate']; refresh: () => void; setFlash: (message: string) => void }) {
+  const [slug, setSlug] = useState(event?.slug ?? '');
+  const [title, setTitle] = useState(event?.title ?? '');
+  const [summary, setSummary] = useState(event?.summary ?? '');
+  const [description, setDescription] = useState(event?.description ?? '');
+  const [location, setLocation] = useState(event?.location ?? '');
+  const [address, setAddress] = useState(event?.address ?? '');
+  const [startsAt, setStartsAt] = useState(event?.startsAt.slice(0, 16) ?? '');
+  const [endsAt, setEndsAt] = useState(event?.endsAt?.slice(0, 16) ?? '');
+  const [registrationUrl, setRegistrationUrl] = useState(event?.registrationUrl ?? '');
+  const [imageUrl, setImageUrl] = useState(event?.imageUrl ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const save = async (publish: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    const body = {
+      slug, title,
+      summary: summary.trim() || null,
+      description: description.trim() || null,
+      location: location.trim() || null,
+      address: address.trim() || null,
+      startsAt,
+      endsAt: endsAt || null,
+      registrationUrl: registrationUrl.trim() || null,
+      imageUrl: imageUrl.trim() || null,
+      ...(publish ? { status: 'PUBLISHED' } : {}),
+    };
+    const path = event ? `/api/admin/content/studio/events/${event.id}` : '/api/admin/content/studio/events';
+    const ok = await mutate(path, body, event ? 'PATCH' : 'POST');
+    setBusy(false);
+    if (ok) {
+      setFlash(publish ? 'Event published to the events page.' : event?.status === 'PUBLISHED' ? 'Published event updated on the events page.' : 'Event saved as a draft.');
+      refresh();
+      onClose();
+    } else {
+      setError('The server rejected this change. Check the dates, use an https registration link, and add a location before publishing.');
+    }
+  };
+  return (
+    <form className="studio-editor" onSubmit={(event) => { event.preventDefault(); void save(false); }}>
+      <div className="studio-editor-head"><div><span className="dashboard-section-kicker">EVENT</span><h4>{event ? `Edit ${event.title}` : 'New event'}</h4><p>Publication requires a confirmed location. Registration and image links must use https.</p></div><button type="button" className="studio-icon-button" aria-label="Close event editor" onClick={onClose}><X size={17} /></button></div>
+      <div className="studio-form-grid">
+        <label>Title<input value={title} onChange={(e) => setTitle(e.target.value)} minLength={3} maxLength={180} required placeholder="Community health day" /></label>
+        <label>URL slug<input value={slug} onChange={(e) => setSlug(e.target.value)} disabled={Boolean(event)} pattern="[a-z0-9]+(-[a-z0-9]+)*" maxLength={120} required placeholder="community-health-day" /><small>{event ? 'Cannot change after creation' : 'Lowercase letters, numbers and hyphens'}</small></label>
+        <label>Starts at<input type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} required /></label>
+        <label>Ends at<input type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} /></label>
+        <label>Location<input value={location} onChange={(e) => setLocation(e.target.value)} maxLength={200} placeholder="Venue name or ‘Online’" /></label>
+        <label>Address<input value={address} onChange={(e) => setAddress(e.target.value)} maxLength={300} placeholder="Street, city, access notes" /></label>
+        <label className="studio-wide">Short summary<input value={summary} onChange={(e) => setSummary(e.target.value)} maxLength={400} placeholder="One or two lines shown on the events list" /></label>
+        <label className="studio-wide">Full description<textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={5} maxLength={6000} placeholder="Schedule, programme, what to bring, accessibility information…" /></label>
+        <label className="studio-wide">Registration link (https)<input value={registrationUrl} onChange={(e) => setRegistrationUrl(e.target.value)} maxLength={1000} placeholder="https://…" /></label>
+        <label className="studio-wide">Banner image URL (https or media)<input value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} maxLength={1000} placeholder="https://… or /api/content/media/…" /></label>
+      </div>
+      {error && <p className="dashboard-form-error" role="alert">{error}</p>}
+      <div className="studio-editor-submit">
+        <button className="dashboard-button dashboard-button-primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save'} <Save size={14} /></button>
+        {(!event || event.status !== 'PUBLISHED') && <button className="dashboard-button dashboard-button-primary" type="button" disabled={busy} onClick={() => void save(true)}><Check size={14} /> Save &amp; publish</button>}
         <button className="dashboard-button dashboard-button-secondary" type="button" onClick={onClose}>Cancel</button>
       </div>
     </form>
