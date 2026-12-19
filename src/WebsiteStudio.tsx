@@ -1,0 +1,681 @@
+import { type ChangeEvent, type FormEvent, type MouseEvent, useEffect, useMemo, useState } from 'react';
+import { ArrowDown, ArrowUp, Building2, Check, Copy, Eye, FileText, ImagePlus, Layers3, Link2, Plus, RotateCcw, Save, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
+
+type CmsArea = 'PAGES' | 'MEDIA' | 'POSTS' | 'BRAND' | 'NAVIGATION' | 'SETTINGS' | 'CAMPAIGNS' | 'PARTNERS' | 'LEADERSHIP';
+type StudioGrant = { area: CmsArea; canEdit: boolean; canPublish: boolean };
+type StudioUser = { id: string; fullName: string; email: string; role: string; cmsPermissions?: StudioGrant[] };
+type Section = { type?: 'text' | 'image' | 'video' | 'cta' | 'columns'; heading?: string; body?: string; imageUrl?: string | null; imageAlt?: string | null; videoUrl?: string | null; linkLabel?: string | null; href?: string | null; items?: { heading: string; body: string }[] };
+type Page = { id: string; slug: string; title: string; content: { introduction?: string; sections?: Section[] }; status: string; metaTitle: string | null; metaDescription: string | null; scheduledAt: string | null; publishedAt: string | null; updatedAt: string; hasUnpublishedChanges?: boolean };
+type Category = { id: string; name: string; slug: string; _count?: { posts: number } };
+type Post = { id: string; slug: string; title: string; excerpt: string; body: string; imageUrl: string | null; imageAlt: string | null; categoryId: string | null; category?: Category | null; status: string; metaTitle: string | null; metaDescription: string | null; scheduledAt: string | null; publishedAt: string | null; updatedAt: string; hasUnpublishedChanges?: boolean };
+type Story = { id: string; slug: string; title: string; excerpt: string; body: string; imageUrl: string | null; imageAlt: string | null; status: string; factsVerifiedAt: string | null; consentVerifiedAt: string | null; publishedAt: string | null };
+type MediaAsset = { id: string; originalName: string; mimeType: string; sizeBytes: number; altText: string | null; isPublic: boolean; createdAt: string; url: string };
+type Partner = { id: string; name: string; description: string | null; websiteUrl: string | null; logoUrl: string | null; sortOrder: number; isEnabled: boolean; showOnHomepage: boolean; status: string; publishedAt: string | null; updatedAt: string; hasUnpublishedChanges?: boolean };
+type PartnerShowcase = { id: string; eyebrow: string; headline: string; description: string; direction: 'LEFT' | 'RIGHT'; speedSeconds: number; layout: 'CAROUSEL' | 'GRID'; status: string; publishedAt: string | null; hasUnpublishedChanges?: boolean };
+type TeamSocialLink = { label: string; url: string };
+type TeamCategory = { id: string; slug: string; name: string; description: string | null; sortOrder: number; _count?: { teamMembers: number } };
+type TeamMember = { id: string; slug: string; fullName: string; title: string; category: string; categoryName: string; categoryOrder: number; department: string | null; summary: string; biography: string; portraitUrl: string | null; qualifications: string | null; experience: string | null; responsibilities: string | null; expertise: string | null; achievements: string | null; linkedinUrl: string | null; publicEmail: string | null; socialLinks: TeamSocialLink[]; sortOrder: number; isEnabled: boolean; featuredOnHomepage: boolean; status: string; publishedAt: string | null; updatedAt: string; hasUnpublishedChanges?: boolean };
+type LeadershipShowcase = { id: string; eyebrow: string; headline: string; description: string; direction: 'LEFT' | 'RIGHT'; speedSeconds: number; status: string; publishedAt: string | null; hasUnpublishedChanges?: boolean };
+type Revision = { id: string; version: number; snapshot: Record<string, unknown>; createdAt: string; createdBy: { fullName: string; email: string } | null };
+type NavigationLink = { label: string; href: string };
+type NavigationGroup = { title: string; links: NavigationLink[] };
+type Navigation = { main: NavigationGroup[]; footer: NavigationGroup[] };
+type Brand = { palette: 'forest' | 'ocean' | 'copper' | 'sand'; tagline: string };
+type WebsiteSettings = { announcement: string; contactEmail: string };
+type Props = {
+  user: StudioUser;
+  data: Record<string, unknown>;
+  mutate: (path: string, body: unknown, method?: string) => Promise<boolean>;
+  refresh: () => void;
+  setFlash: (message: string) => void;
+};
+
+type StudioTab = 'pages' | 'media' | 'posts' | 'partners' | 'leadership' | 'brand' | 'navigation' | 'settings';
+const areaTabs: { id: StudioTab; label: string; area: CmsArea }[] = [
+  { id: 'pages', label: 'Pages & Sections', area: 'PAGES' },
+  { id: 'media', label: 'Media Library', area: 'MEDIA' },
+  { id: 'posts', label: 'Posts & News', area: 'POSTS' },
+  { id: 'partners', label: 'Partners & Sponsors', area: 'PARTNERS' },
+  { id: 'leadership', label: 'Leadership & Team', area: 'LEADERSHIP' },
+  { id: 'brand', label: 'Brand & Design', area: 'BRAND' },
+  { id: 'navigation', label: 'Navigation', area: 'NAVIGATION' },
+  { id: 'settings', label: 'Website Settings', area: 'SETTINGS' },
+];
+const allCmsAreas: { id: CmsArea; label: string }[] = [
+  { id: 'PAGES', label: 'Pages & Sections' }, { id: 'MEDIA', label: 'Media Library' }, { id: 'POSTS', label: 'Posts & News' },
+  { id: 'PARTNERS', label: 'Partners & Sponsors' }, { id: 'LEADERSHIP', label: 'Leadership & Team' }, { id: 'BRAND', label: 'Brand & Design' }, { id: 'NAVIGATION', label: 'Navigation' }, { id: 'SETTINGS', label: 'Website Settings' }, { id: 'CAMPAIGNS', label: 'Campaigns & Programmes' },
+];
+const paletteOptions: { id: Brand['palette']; label: string; color: string; description: string }[] = [
+  { id: 'forest', label: 'Forest', color: '#274d3e', description: 'EVFC evergreen with warm gold' },
+  { id: 'ocean', label: 'Ocean', color: '#24546b', description: 'Deep blue with calm jade' },
+  { id: 'copper', label: 'Copper', color: '#70452f', description: 'Earthy copper and soft cream' },
+  { id: 'sand', label: 'Sand', color: '#74633f', description: 'Warm neutral and olive' },
+];
+
+function hasArea(user: StudioUser, area: CmsArea) {
+  return user.role === 'SUPER_ADMIN' || Boolean(user.cmsPermissions?.some((grant) => grant.area === area && (grant.canEdit || grant.canPublish)));
+}
+function canPublish(user: StudioUser, area: CmsArea) {
+  return user.role === 'SUPER_ADMIN' || Boolean(user.cmsPermissions?.some((grant) => grant.area === area && grant.canPublish));
+}
+function dateLabel(value?: string | null) {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '—' : new Intl.DateTimeFormat('en-NG', { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+}
+function shortError(error: unknown) { return error instanceof Error ? error.message : 'The request could not be completed.'; }
+function jsonBody(value: unknown) { return JSON.stringify(value); }
+
+async function studioRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers);
+  if (options.body && !(options.body instanceof File) && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  const response = await fetch(path, { ...options, headers, credentials: 'same-origin', cache: 'no-store' });
+  if (response.status === 204) return undefined as T;
+  let payload: T & { error?: string; message?: string };
+  try { payload = await response.json() as T & { error?: string; message?: string }; }
+  catch { throw new Error('The server returned an unreadable response.'); }
+  if (!response.ok) throw new Error(payload.message || payload.error || `Request failed (${response.status})`);
+  return payload;
+}
+
+export function WebsiteStudioPanel({ user, data, mutate, refresh, setFlash }: Props) {
+  const availableTabs = useMemo(() => areaTabs.filter((tab) => hasArea(user, tab.area)), [user]);
+  const [tab, setTab] = useState<StudioTab>(availableTabs[0]?.id || 'pages');
+  useEffect(() => { if (!availableTabs.some((item) => item.id === tab)) setTab(availableTabs[0]?.id || 'pages'); }, [availableTabs, tab]);
+  const pages = (data.pages as Page[] | undefined) || [];
+  const posts = (data.posts as Post[] | undefined) || [];
+  const categories = (data.categories as Category[] | undefined) || [];
+  const stories = (data.stories as Story[] | undefined) || [];
+  const media = (data.media as MediaAsset[] | undefined) || [];
+  const partners = (data.partners as Partner[] | undefined) || [];
+  const partnerShowcase = (data.partnerShowcase as PartnerShowcase | undefined) || { id: 'homepage', eyebrow: 'PARTNERS IN PURPOSE', headline: 'Together, We Create a Greater Impact.', description: 'EVFC works alongside organizations, institutions, businesses, and individuals who share our commitment to transforming lives, empowering communities, and building a brighter future.', direction: 'LEFT', speedSeconds: 32, layout: 'CAROUSEL', status: 'DRAFT', publishedAt: null };
+  const teamMembers = (data.teamMembers as TeamMember[] | undefined) || [];
+  const teamCategories = (data.teamCategories as TeamCategory[] | undefined) || [];
+  const leadershipShowcase = (data.leadershipShowcase as LeadershipShowcase | undefined) || { id: 'homepage', eyebrow: 'MEET THE PEOPLE BEHIND THE VISION', headline: 'Leadership Driven by Purpose. People United by Impact.', description: 'Behind every meaningful change is a team of passionate individuals committed to making a difference. Meet the leadership and dedicated people driving the mission of Elegant Vision Foundation & Charity.', direction: 'LEFT', speedSeconds: 32, status: 'DRAFT', publishedAt: null };
+  const settings = (data.studioSettings as WebsiteSettings | undefined) || { announcement: '', contactEmail: '' };
+  const brand = (data.brand as Brand | undefined) || { palette: 'forest', tagline: '' };
+  const navigation = (data.navigation as Navigation | undefined) || { main: [], footer: [] };
+  const permissionUsers = (data.cmsUsers as StudioUser[] | undefined) || [];
+  return <div className="studio-shell">
+    <section className="dashboard-panel studio-panel">
+      <div className="studio-heading"><div><p className="dashboard-section-kicker">EVFC · WEBSITE STUDIO</p><h2>Shape your public website</h2><p>Write and review content, use approved layouts, and publish safely without changing application code.</p></div><span className="studio-security-mark"><ShieldCheck size={17} /> Area-based permissions</span></div>
+      <div className="studio-tabs" role="tablist" aria-label="Website Studio areas">
+        {availableTabs.map((item) => <button key={item.id} className={`studio-tab${tab === item.id ? ' active' : ''}`} role="tab" aria-selected={tab === item.id} type="button" onClick={() => setTab(item.id)}>{item.label}</button>)}
+      </div>
+      {tab === 'pages' && hasArea(user, 'PAGES') && <PagesTab pages={pages} media={media} user={user} mutate={mutate} />}
+      {tab === 'media' && hasArea(user, 'MEDIA') && <MediaTab media={media} refresh={refresh} setFlash={setFlash} />}
+      {tab === 'posts' && hasArea(user, 'POSTS') && <PostsTab posts={posts} categories={categories} stories={stories} media={media} user={user} mutate={mutate} />}
+      {tab === 'partners' && hasArea(user, 'PARTNERS') && <PartnersTab partners={partners} showcase={partnerShowcase} user={user} mutate={mutate} refresh={refresh} setFlash={setFlash} />}
+      {tab === 'leadership' && hasArea(user, 'LEADERSHIP') && <LeadershipTab members={teamMembers} categories={teamCategories} showcase={leadershipShowcase} user={user} mutate={mutate} refresh={refresh} setFlash={setFlash} />}
+      {tab === 'brand' && hasArea(user, 'BRAND') && <BrandTab brand={brand} mutate={mutate} />}
+      {tab === 'navigation' && hasArea(user, 'NAVIGATION') && <NavigationTab navigation={navigation} mutate={mutate} />}
+      {tab === 'settings' && hasArea(user, 'SETTINGS') && <SettingsTab settings={settings} permissionUsers={permissionUsers} user={user} mutate={mutate} />}
+    </section>
+    <div className="studio-footnote"><ShieldCheck size={15} /><span>Published donation totals remain calculated only from verified payment records. Website copy cannot edit financial ledger data.</span></div>
+  </div>;
+}
+
+function PagesTab({ pages, media, user, mutate }: { pages: Page[]; media: MediaAsset[]; user: StudioUser; mutate: Props['mutate'] }) {
+  const [editorPage, setEditorPage] = useState<Page | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const publishAccess = canPublish(user, 'PAGES');
+  const create = () => { setEditorPage(null); setEditorOpen(true); };
+  const edit = (page: Page) => { setEditorPage(page); setEditorOpen(true); };
+  const remove = async (page: Page) => {
+    if (!window.confirm(`Delete “${page.title}”? This removes it from the public website and cannot be undone. Revisions remain in the audit trail.`)) return;
+    await mutate(`/api/admin/content/studio/pages/${page.id}`, {}, 'DELETE');
+  };
+  return <div className="studio-area-content">
+    <div className="studio-area-intro"><div><h3>Pages &amp; Sections</h3><p>Create a new page, or update existing content with safe, reusable layouts. The homepage uses the reserved <code>home</code> address.</p></div><button className="dashboard-button dashboard-button-primary" type="button" onClick={create}><Plus size={15} /> New page</button></div>
+    <div className="studio-list">
+      {pages.length ? pages.map((page) => <article className="studio-item" key={page.id}>
+        <div className="studio-item-main"><div className="studio-item-title"><strong>{page.title}</strong><StudioStatus status={page.status} /></div><span>/{page.slug} · edited {dateLabel(page.updatedAt)}{page.scheduledAt ? ` · scheduled ${dateLabel(page.scheduledAt)}` : ''}</span>{page.hasUnpublishedChanges && <small className="studio-draft-note">Live version remains public · unpublished edits saved</small>}</div>
+        <div className="studio-item-actions"><button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => edit(page)}>Edit &amp; preview</button><button type="button" className="dashboard-button dashboard-button-secondary" aria-label={`Duplicate ${page.title}`} title="Duplicate page" onClick={() => void mutate(`/api/admin/content/studio/pages/${page.id}/duplicate`, {}, 'POST')}><Copy size={14} /> Duplicate</button>
+          {publishAccess && <>{(page.status !== 'PUBLISHED' || page.hasUnpublishedChanges) && <button type="button" className="dashboard-button dashboard-button-primary" onClick={() => void mutate(`/api/admin/content/studio/pages/${page.id}`, { status: 'PUBLISHED' }, 'PATCH')}>{page.status === 'PUBLISHED' ? 'Publish edits' : 'Publish'}</button>}{page.status === 'PUBLISHED' && <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => void mutate(`/api/admin/content/studio/pages/${page.id}`, { status: 'DRAFT' }, 'PATCH')}>Unpublish</button>}</>}
+          <button type="button" className="studio-icon-button studio-danger" title="Delete page" aria-label={`Delete ${page.title}`} onClick={() => void remove(page)}><Trash2 size={15} /></button></div>
+      </article>) : <div className="studio-empty"><Layers3 size={22} /><strong>Your page library is ready.</strong><span>Create your first page draft or build a homepage override.</span></div>}
+    </div>
+    {editorOpen && <PageEditor key={editorPage?.id || 'new'} page={editorPage} media={media} publishAccess={publishAccess} onCancel={() => setEditorOpen(false)} mutate={mutate} />}
+    <div className="dashboard-info-note"><ShieldCheck size={16} /><span>Text is rendered as text. Video embeds accept only YouTube or Vimeo links; arbitrary HTML and scripts are not allowed.</span></div>
+  </div>;
+}
+
+function PageEditor({ page, media, publishAccess, onCancel, mutate }: { page: Page | null; media: MediaAsset[]; publishAccess: boolean; onCancel: () => void; mutate: Props['mutate'] }) {
+  const [slug, setSlug] = useState(page?.slug || '');
+  const [title, setTitle] = useState(page?.title || '');
+  const [introduction, setIntroduction] = useState(page?.content.introduction || '');
+  const [sections, setSections] = useState<Section[]>(page?.content.sections?.map((item) => ({ type: 'text', ...item })) || []);
+  const [metaTitle, setMetaTitle] = useState(page?.metaTitle || '');
+  const [metaDescription, setMetaDescription] = useState(page?.metaDescription || '');
+  const [schedule, setSchedule] = useState('');
+  const [preview, setPreview] = useState(false);
+  const [revisions, setRevisions] = useState<Revision[]>([]);
+  const [showRevisions, setShowRevisions] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const isHome = slug === 'home';
+  const updateSection = (index: number, patch: Partial<Section>) => setSections((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, ...patch } : item));
+  const moveSection = (index: number, offset: number) => setSections((items) => { const next = [...items]; const to = index + offset; if (to < 0 || to >= next.length) return next; [next[index], next[to]] = [next[to], next[index]]; return next; });
+  const payload = () => ({ slug: slug.trim(), title: title.trim(), content: { introduction: introduction.trim(), sections }, metaTitle: metaTitle.trim() || null, metaDescription: metaDescription.trim() || null });
+  const save = async (event: FormEvent<HTMLFormElement>, mode: 'draft' | 'publish' | 'schedule' = 'draft') => {
+    event.preventDefault(); setBusy(true); setError('');
+    const data = payload();
+    const path = page ? `/api/admin/content/studio/pages/${page.id}` : '/api/admin/content/studio/pages';
+    const method = page ? 'PATCH' : 'POST';
+    const next = { ...data, ...(mode === 'publish' && publishAccess ? { status: 'PUBLISHED' } : {}), ...(mode === 'schedule' && page && schedule ? { status: 'SCHEDULED', scheduledAt: new Date(schedule).toISOString() } : {}) };
+    const ok = await mutate(path, next, method);
+    setBusy(false);
+    if (ok) onCancel(); else setError('Could not save this page. Check the address, title, section text, and your assigned permission.');
+  };
+  const openRevisions = async () => {
+    if (!page) return;
+    setError('');
+    try { const result = await studioRequest<{ revisions: Revision[] }>(`/api/admin/content/studio/pages/${page.id}/revisions`); setRevisions(result.revisions); setShowRevisions((value) => !value); }
+    catch (reason) { setError(shortError(reason)); }
+  };
+  const restore = async (revision: Revision) => {
+    if (!page || !window.confirm(`Restore revision ${revision.version}? This will replace the current page content.`)) return;
+    const ok = await mutate(`/api/admin/content/studio/pages/${page.id}/restore/${revision.id}`, {}, 'POST');
+    if (ok) onCancel();
+  };
+  return <form className="studio-editor" onSubmit={(event) => void save(event)}>
+    <div className="studio-editor-head"><div><span className="dashboard-section-kicker">{page ? 'PAGE WORKSPACE' : 'NEW PAGE DRAFT'}</span><h4>{page ? `Edit ${page.title}` : 'Build a page'}</h4><p>Arrange approved sections, then preview the page before saving or publishing.</p></div><button type="button" className="studio-icon-button" aria-label="Close editor" onClick={onCancel}><X size={17} /></button></div>
+    <div className="studio-form-grid"><label>Page title<input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={180} minLength={3} required /></label><label>URL slug<input value={slug} onChange={(event) => setSlug(event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-'))} pattern="[a-z0-9]+(-[a-z0-9]+)*" maxLength={180} placeholder="our-approach" required /><small>{isHome ? 'Homepage override' : `Public URL: /${slug || 'your-page'}`}</small></label><label className="studio-wide">Introduction / hero summary<textarea value={introduction} onChange={(event) => setIntroduction(event.target.value)} rows={3} maxLength={4000} placeholder="A concise, approved description." /></label></div>
+    <div className="studio-section-builder"><div className="studio-section-builder-head"><div><h5>Page sections</h5><p>Use move buttons to set visual order. All content stays inside approved components.</p></div><button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => setSections((items) => [...items, { type: 'text', heading: '', body: '' }])}><Plus size={14} /> Add section</button></div>
+      {sections.map((section, index) => <article className="studio-block-editor" key={`${index}-${section.type}`}><div className="studio-block-title"><strong>Section {String(index + 1).padStart(2, '0')}</strong><div><button type="button" className="studio-icon-button" disabled={index === 0} title="Move up" aria-label={`Move section ${index + 1} up`} onClick={() => moveSection(index, -1)}><ArrowUp size={14} /></button><button type="button" className="studio-icon-button" disabled={index === sections.length - 1} title="Move down" aria-label={`Move section ${index + 1} down`} onClick={() => moveSection(index, 1)}><ArrowDown size={14} /></button><button type="button" className="studio-icon-button studio-danger" title="Remove section" aria-label={`Remove section ${index + 1}`} onClick={() => setSections((items) => items.filter((_, itemIndex) => itemIndex !== index))}><Trash2 size={14} /></button></div></div>
+        <div className="studio-form-grid"><label>Approved layout<select value={section.type || 'text'} onChange={(event) => updateSection(index, { type: event.target.value as Section['type'] })}><option value="text">Text section</option><option value="image">Image feature</option><option value="video">Approved video embed</option><option value="cta">Call to action</option></select></label><label>Section heading<input value={section.heading || ''} onChange={(event) => updateSection(index, { heading: event.target.value })} maxLength={180} /></label>
+          {(section.type || 'text') !== 'image' && (section.type || 'text') !== 'video' && <label className="studio-wide">Section copy<textarea value={section.body || ''} onChange={(event) => updateSection(index, { body: event.target.value })} rows={4} maxLength={8000} /></label>}
+          {section.type === 'image' && <><label className="studio-wide">Image URL<input value={section.imageUrl || ''} onChange={(event) => updateSection(index, { imageUrl: event.target.value })} placeholder="Choose from the Media Library or paste a trusted HTTPS image URL" /></label><label className="studio-wide">Use an uploaded image<select value={section.imageUrl || ''} onChange={(event) => updateSection(index, { imageUrl: event.target.value || null })}><option value="">Choose media…</option>{media.map((asset) => <option key={asset.id} value={asset.url}>{asset.originalName}{asset.isPublic ? '' : ' · draft media'}</option>)}</select></label><label className="studio-wide">Accessible image description<input value={section.imageAlt || ''} onChange={(event) => updateSection(index, { imageAlt: event.target.value })} maxLength={300} /></label></>}
+          {section.type === 'video' && <><label className="studio-wide">YouTube or Vimeo URL<input value={section.videoUrl || ''} onChange={(event) => updateSection(index, { videoUrl: event.target.value })} placeholder="https://youtu.be/… or https://vimeo.com/…" /></label><label className="studio-wide">Video context<textarea value={section.body || ''} onChange={(event) => updateSection(index, { body: event.target.value })} rows={2} maxLength={8000} /></label></>}
+          {section.type === 'cta' && <><label>Button label<input value={section.linkLabel || ''} onChange={(event) => updateSection(index, { linkLabel: event.target.value })} maxLength={100} /></label><label>Destination<input value={section.href || ''} onChange={(event) => updateSection(index, { href: event.target.value })} placeholder="/donate" maxLength={1000} /></label></>}
+        </div>
+      </article>)}
+      {!sections.length && <p className="studio-small-note">No sections yet. Add one to start building the page.</p>}
+    </div>
+    <div className="studio-form-grid studio-seo-fields"><label>Search title<input value={metaTitle} onChange={(event) => setMetaTitle(event.target.value)} maxLength={180} placeholder={`${title || 'Page title'} — EVFC`} /></label><label>Search description<textarea value={metaDescription} onChange={(event) => setMetaDescription(event.target.value)} rows={2} maxLength={320} /></label></div>
+    <div className="studio-editor-actions"><button type="button" className={`dashboard-button ${preview ? 'dashboard-button-primary' : 'dashboard-button-secondary'}`} onClick={() => setPreview((value) => !value)}><Eye size={15} /> {preview ? 'Hide preview' : 'Preview'}</button>{page && <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => void openRevisions()}><RotateCcw size={14} /> Version history</button>}{publishAccess && page && <label className="studio-schedule-input">Schedule publication<input type="datetime-local" value={schedule} onChange={(event) => setSchedule(event.target.value)} /></label>}{error && <p className="dashboard-form-error studio-error" role="alert">{error}</p>}<div className="studio-editor-submit"><button className="dashboard-button dashboard-button-primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save draft'} <Save size={14} /></button>{publishAccess && <>{page && schedule && <button type="button" className="dashboard-button dashboard-button-secondary" disabled={busy} onClick={() => void (async () => { setBusy(true); const ok = await mutate(`/api/admin/content/studio/pages/${page.id}`, { ...payload(), status: 'SCHEDULED', scheduledAt: new Date(schedule).toISOString() }, 'PATCH'); setBusy(false); if (ok) onCancel(); })()}>Schedule</button>}<button type="button" className="dashboard-button dashboard-button-primary" disabled={busy || !page && !introduction.trim() && sections.every((item) => !item.body?.trim())} onClick={(event) => { event.preventDefault(); void (async () => { setBusy(true); const data = payload(); const ok = await mutate(page ? `/api/admin/content/studio/pages/${page.id}` : '/api/admin/content/studio/pages', { ...data, ...(page ? { status: 'PUBLISHED' } : {}) }, page ? 'PATCH' : 'POST'); setBusy(false); if (ok) onCancel(); })(); }}>{page ? 'Save & publish' : 'Create draft'} <Check size={14} /></button></>}</div></div>
+    {!page && publishAccess && <p className="studio-small-note">Save this new page first; you can publish or schedule it from its page row.</p>}
+    {preview && <StudioPreview title={title || 'Page title'} introduction={introduction} sections={sections} />}
+    {showRevisions && <section className="studio-revisions"><div className="studio-revisions-heading"><h5>Version history</h5><span>Newest version first · restore requires publish permission</span></div>{revisions.map((revision) => <article key={revision.id}><div><strong>Version {revision.version}</strong><span>{dateLabel(revision.createdAt)} · {revision.createdBy?.fullName || 'System'}</span></div><button type="button" className="dashboard-button dashboard-button-secondary" disabled={!publishAccess} onClick={() => void restore(revision)}>Restore</button></article>)}{!revisions.length && <p className="studio-small-note">No saved revisions yet.</p>}</section>}
+  </form>;
+}
+
+function StudioPreview({ title, introduction, sections }: { title: string; introduction: string; sections: Section[] }) {
+  return <section className="studio-preview"><div className="studio-preview-bar"><Eye size={14} /> PREVIEW · NOT PUBLIC</div><div className="studio-preview-body"><header><p>EVFC · FROM OUR FOUNDATION</p><h3>{title}</h3>{introduction && <p>{introduction}</p>}</header>{sections.map((section, index) => <PreviewSection key={index} section={section} />)}</div></section>;
+}
+
+function PreviewSection({ section }: { section: Section }) {
+  const type = section.type || 'text';
+  return <article className={`studio-preview-section studio-preview-${type}`}>{section.heading && <h4>{section.heading}</h4>}{section.body && <p>{section.body}</p>}{type === 'image' && section.imageUrl && <img src={section.imageUrl} alt={section.imageAlt || ''} />}{type === 'video' && section.videoUrl && <ApprovedVideo url={section.videoUrl} title={section.heading || 'EVFC video'} />}{type === 'cta' && section.href && <span className="studio-preview-cta">{section.linkLabel || 'Learn more'} <Link2 size={13} /></span>}</article>;
+}
+
+function ApprovedVideo({ url, title }: { url: string; title: string }) {
+  const embed = safeEmbedUrl(url);
+  if (!embed) return <p className="studio-small-note">Add an approved YouTube or Vimeo URL to preview the video.</p>;
+  return <iframe className="studio-video-preview" src={embed} title={title} loading="lazy" referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-presentation" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen />;
+}
+function safeEmbedUrl(value: string) {
+  try {
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase().replace(/^www\./, '');
+    if (url.protocol !== 'https:') return '';
+    if (host === 'youtu.be') { const id = url.pathname.slice(1).split('/')[0]; return /^[\w-]{11}$/.test(id) ? `https://www.youtube-nocookie.com/embed/${id}` : ''; }
+    if (host === 'youtube.com' || host === 'm.youtube.com') { const id = url.searchParams.get('v') || url.pathname.match(/^\/(?:embed|shorts)\/([\w-]{11})$/)?.[1] || ''; return /^[\w-]{11}$/.test(id) ? `https://www.youtube-nocookie.com/embed/${id}` : ''; }
+    if (host === 'youtube-nocookie.com') { const id = url.pathname.match(/^\/embed\/([\w-]{11})$/)?.[1] || ''; return id ? `https://www.youtube-nocookie.com/embed/${id}` : ''; }
+    if (host === 'vimeo.com' || host === 'player.vimeo.com') { const id = url.pathname.match(/(?:^|\/)(\d{6,12})\/?$/)?.[1]; return id ? `https://player.vimeo.com/video/${id}` : ''; }
+    return '';
+  } catch { return ''; }
+}
+
+function MediaTab({ media, refresh, setFlash }: { media: MediaAsset[]; refresh: () => void; setFlash: (message: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [altDrafts, setAltDrafts] = useState<Record<string, string>>({});
+  const upload = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); setError('');
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    const file = form.get('file');
+    if (!(file instanceof File) || !file.size) return;
+    setBusy(true);
+    try {
+      const result = await studioRequest<{ media: MediaAsset }>('/api/admin/content/studio/media', { method: 'POST', headers: { 'Content-Type': file.type, 'X-File-Name': encodeURIComponent(file.name) }, body: file });
+      setFlash('Image uploaded securely. It stays private until published content uses it.');
+      formElement.reset();
+      void result;
+      refresh();
+    } catch (reason) { setError(shortError(reason)); }
+    finally { setBusy(false); }
+  };
+  const saveAlt = async (asset: MediaAsset) => {
+    const altText = altDrafts[asset.id] ?? asset.altText ?? '';
+    try { await studioRequest(`/api/admin/content/studio/media/${asset.id}`, { method: 'PATCH', body: jsonBody({ altText: altText.trim() || null }) }); setFlash('Media description saved.'); refresh(); }
+    catch (reason) { setError(shortError(reason)); }
+  };
+  const remove = async (asset: MediaAsset) => {
+    if (!window.confirm(`Delete ${asset.originalName}? Items in use cannot be deleted.`)) return;
+    try { await studioRequest(`/api/admin/content/studio/media/${asset.id}`, { method: 'DELETE' }); setFlash('Unused media removed.'); refresh(); }
+    catch (reason) { setError(shortError(reason)); }
+  };
+  const copyUrl = async (asset: MediaAsset) => {
+    try { await navigator.clipboard.writeText(`${window.location.origin}${asset.url}`); setFlash('Media URL copied.'); }
+    catch { setError('Clipboard access was blocked by the browser.'); }
+  };
+  return <div className="studio-area-content"><div className="studio-area-intro"><div><h3>Media Library</h3><p>Private-by-default image uploads. SVG, scripts, and unverified video files are not accepted.</p></div><span className="studio-media-count">{media.length} assets</span></div>
+    <form className="studio-upload-card" onSubmit={upload}><span className="studio-upload-icon"><Upload size={18} /></span><div><strong>Upload an image</strong><small>JPG, PNG or WebP · up to 5 MB · no SVG</small></div><input name="file" type="file" accept="image/jpeg,image/png,image/webp" required /><button className="dashboard-button dashboard-button-primary" type="submit" disabled={busy}>{busy ? 'Uploading…' : 'Upload'} <ImagePlus size={15} /></button></form>
+    {error && <p className="dashboard-form-error" role="alert">{error}</p>}
+    <div className="studio-media-grid">{media.map((asset) => <article key={asset.id} className="studio-media-card"><div className="studio-media-image"><img src={`/api/admin/content/studio/media/${asset.id}/preview`} alt={asset.altText || asset.originalName} loading="lazy" /><span>{asset.isPublic ? 'PUBLIC' : 'PRIVATE DRAFT'}</span></div><div className="studio-media-meta"><strong title={asset.originalName}>{asset.originalName}</strong><small>{asset.mimeType} · {Math.max(1, Math.round(asset.sizeBytes / 1024))} KB</small><label>Accessible description<input value={altDrafts[asset.id] ?? asset.altText ?? ''} onChange={(event) => setAltDrafts((state) => ({ ...state, [asset.id]: event.target.value }))} maxLength={300} placeholder="Describe this image" /></label><div><button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => void saveAlt(asset)}>Save alt text</button><button type="button" className="studio-icon-button" title="Copy image URL" aria-label="Copy image URL" onClick={() => void copyUrl(asset)}><Copy size={14} /></button><button type="button" className="studio-icon-button studio-danger" title="Delete unused image" aria-label="Delete unused image" onClick={() => void remove(asset)}><Trash2 size={14} /></button></div></div></article>)}{!media.length && <div className="studio-empty"><ImagePlus size={22} /><strong>No images uploaded yet.</strong><span>Use the uploader to add an image to the library.</span></div>}</div>
+  </div>;
+}
+
+function PostsTab({ posts, categories, stories, media, user, mutate }: { posts: Post[]; categories: Category[]; stories: Story[]; media: MediaAsset[]; user: StudioUser; mutate: Props['mutate'] }) {
+  const [tab, setTab] = useState<'news' | 'stories'>('news');
+  const [editorPost, setEditorPost] = useState<Post | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [storyOpen, setStoryOpen] = useState(false);
+  const publishAccess = canPublish(user, 'POSTS');
+  return <div className="studio-area-content"><div className="studio-area-intro"><div><h3>Posts &amp; News</h3><p>Manage news articles and consent-reviewed stories. Published items appear on the public News or Stories page.</p></div><div className="studio-compact-tabs"><button type="button" className={tab === 'news' ? 'active' : ''} onClick={() => setTab('news')}>News &amp; articles</button><button type="button" className={tab === 'stories' ? 'active' : ''} onClick={() => setTab('stories')}>Community stories</button></div></div>
+    {tab === 'news' ? <><div className="studio-post-toolbar"><button type="button" className="dashboard-button dashboard-button-primary" onClick={() => { setEditorPost(null); setEditorOpen(true); }}><Plus size={15} /> New article</button><CategoriesManager categories={categories} mutate={mutate} /></div><div className="studio-list">{posts.map((post) => <article className="studio-item" key={post.id}><div className="studio-item-main"><div className="studio-item-title"><strong>{post.title}</strong><StudioStatus status={post.status} /></div><span>/{post.slug} · {post.category?.name || 'Uncategorised'} · edited {dateLabel(post.updatedAt)}{post.scheduledAt ? ` · scheduled ${dateLabel(post.scheduledAt)}` : ''}</span>{post.hasUnpublishedChanges && <small className="studio-draft-note">Published version remains public · draft edits saved</small>}</div><div className="studio-item-actions"><button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => { setEditorPost(post); setEditorOpen(true); }}>Edit &amp; preview</button><button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => void mutate(`/api/admin/content/studio/posts/${post.id}/duplicate`, {}, 'POST')}><Copy size={14} /> Duplicate</button>{publishAccess && <>{(post.status !== 'PUBLISHED' || post.hasUnpublishedChanges) && <button type="button" className="dashboard-button dashboard-button-primary" onClick={() => void mutate(`/api/admin/content/studio/posts/${post.id}`, { status: 'PUBLISHED' }, 'PATCH')}>{post.status === 'PUBLISHED' ? 'Publish edits' : 'Publish'}</button>}{post.status === 'PUBLISHED' && <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => void mutate(`/api/admin/content/studio/posts/${post.id}`, { status: 'DRAFT' }, 'PATCH')}>Unpublish</button>}</>}{publishAccess && <button className="studio-icon-button studio-danger" type="button" aria-label={`Delete ${post.title}`} onClick={() => { if (window.confirm(`Delete “${post.title}”?`)) void mutate(`/api/admin/content/studio/posts/${post.id}`, {}, 'DELETE'); }}><Trash2 size={14} /></button>}</div></article>)}{!posts.length && <div className="studio-empty"><FileText size={22} /><strong>No articles published yet.</strong><span>Draft your first news article and prepare it for review.</span></div>}</div>{editorOpen && <PostEditor key={editorPost?.id || 'new'} post={editorPost} categories={categories} media={media} publishAccess={publishAccess} onCancel={() => setEditorOpen(false)} mutate={mutate} />}</> : <StoriesManager stories={stories} user={user} mutate={mutate} open={storyOpen} setOpen={setStoryOpen} />}
+  </div>;
+}
+
+function CategoriesManager({ categories, mutate }: { categories: Category[]; mutate: Props['mutate'] }) {
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<Category | null>(null);
+  const [error, setError] = useState('');
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); setError(''); const formElement = event.currentTarget; const form = new FormData(formElement); const name = String(form.get('name') || '').trim(); const slug = String(form.get('slug') || '').trim();
+    const path = editing ? `/api/admin/content/studio/categories/${editing.id}` : '/api/admin/content/studio/categories';
+    const ok = await mutate(path, { name, slug }, editing ? 'PATCH' : 'POST');
+    if (ok) { formElement.reset(); setEditing(null); setError(''); } else setError('Category name and address must be unique.');
+  };
+  const remove = async (category: Category) => {
+    const count = category._count?.posts || 0;
+    if (!window.confirm(`Delete “${category.name}”?${count ? ` Its ${count} article${count === 1 ? '' : 's'} will remain but become uncategorised.` : ''}`)) return;
+    const ok = await mutate(`/api/admin/content/studio/categories/${category.id}`, {}, 'DELETE');
+    if (ok && editing?.id === category.id) setEditing(null);
+  };
+  return <div className="studio-categories"><button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => setOpen((value) => !value)}>Categories ({categories.length})</button>{open && <div className="studio-category-form"><form key={editing?.id || 'new'} onSubmit={submit}><label>{editing ? 'Edit category' : 'New category'}<input name="name" defaultValue={editing?.name || ''} minLength={2} maxLength={120} required placeholder="Community update" /></label><label>Category slug<input name="slug" defaultValue={editing?.slug || ''} pattern="[a-z0-9]+(-[a-z0-9]+)*" maxLength={120} required placeholder="community-update" /></label><div className="studio-category-actions"><button type="submit" className="dashboard-button dashboard-button-primary">{editing ? 'Save category' : 'Add category'}</button>{editing && <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => setEditing(null)}>Cancel edit</button>}</div></form>{error && <small className="dashboard-form-error">{error}</small>}<div className="studio-category-list">{categories.map((category) => <div className="studio-category-row" key={category.id}><span>{category.name} · {category._count?.posts || 0}</span><button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => { setEditing(category); setError(''); }}>Edit</button><button type="button" className="studio-icon-button studio-danger" aria-label={`Delete ${category.name}`} title="Delete category" onClick={() => void remove(category)}><Trash2 size={13} /></button></div>)}</div></div>}</div>;
+}
+
+function PostEditor({ post, categories, media, publishAccess, onCancel, mutate }: { post: Post | null; categories: Category[]; media: MediaAsset[]; publishAccess: boolean; onCancel: () => void; mutate: Props['mutate'] }) {
+  const [error, setError] = useState('');
+  const [preview, setPreview] = useState(false);
+  const [schedule, setSchedule] = useState('');
+  const saveForm = async (formElement: HTMLFormElement, mode: 'draft' | 'publish' | 'schedule') => {
+    setError('');
+    if (mode === 'schedule' && !schedule) { setError('Choose a future date and time first.'); return; }
+    const form = new FormData(formElement);
+    const imageUrl = String(form.get('imageUrl') || '').trim();
+    const fields = {
+      slug: String(form.get('slug') || '').trim(),
+      title: String(form.get('title') || '').trim(),
+      excerpt: String(form.get('excerpt') || '').trim(),
+      body: String(form.get('body') || '').trim(),
+      imageUrl: imageUrl || null,
+      imageAlt: String(form.get('imageAlt') || '').trim() || null,
+      categoryId: String(form.get('categoryId') || '') || null,
+      metaTitle: String(form.get('metaTitle') || '').trim() || null,
+      metaDescription: String(form.get('metaDescription') || '').trim() || null,
+      ...(mode === 'publish' && publishAccess ? { status: 'PUBLISHED' } : {}),
+      ...(mode === 'schedule' && schedule ? { status: 'SCHEDULED', scheduledAt: new Date(schedule).toISOString() } : {}),
+    };
+    const ok = await mutate(post ? `/api/admin/content/studio/posts/${post.id}` : '/api/admin/content/studio/posts', fields, post ? 'PATCH' : 'POST');
+    if (ok) onCancel(); else setError('Could not save the article. Check the address, required fields, category and your assigned permission.');
+  };
+  const submit = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); void saveForm(event.currentTarget, 'draft'); };
+  return <form className="studio-editor" onSubmit={submit}><div className="studio-editor-head"><div><span className="dashboard-section-kicker">{post ? 'NEWS ARTICLE' : 'NEW NEWS ARTICLE'}</span><h4>{post?.title || 'Write a news article'}</h4><p>Posts are saved as drafts. Add metadata and use safe image references.</p></div><button type="button" className="studio-icon-button" onClick={onCancel} aria-label="Close article editor"><X size={17} /></button></div><div className="studio-form-grid"><label>Article title<input name="title" defaultValue={post?.title || ''} minLength={3} maxLength={180} required /></label><label>URL slug<input name="slug" defaultValue={post?.slug || ''} pattern="[a-z0-9]+(-[a-z0-9]+)*" maxLength={180} required /></label><label className="studio-wide">Summary<input name="excerpt" defaultValue={post?.excerpt || ''} maxLength={400} required /></label><label>Category<select name="categoryId" defaultValue={post?.categoryId || ''}><option value="">Uncategorised</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label><label>Image URL<input name="imageUrl" defaultValue={post?.imageUrl || ''} placeholder="Optional HTTPS image" /></label><label className="studio-wide">Choose uploaded image<select value={post?.imageUrl || ''} onChange={(event) => { const input = event.currentTarget.form?.elements.namedItem('imageUrl') as HTMLInputElement | null; if (input) input.value = event.target.value; }}><option value="">Choose media…</option>{media.map((asset) => <option key={asset.id} value={asset.url}>{asset.originalName}</option>)}</select></label><label className="studio-wide">Image description<input name="imageAlt" defaultValue={post?.imageAlt || ''} maxLength={300} /></label><label className="studio-wide">Article body<textarea name="body" defaultValue={post?.body || ''} rows={8} maxLength={30000} required /></label><label>Search title<input name="metaTitle" defaultValue={post?.metaTitle || ''} maxLength={180} /></label><label>Search description<textarea name="metaDescription" defaultValue={post?.metaDescription || ''} rows={2} maxLength={320} /></label>{post && publishAccess && <label>Schedule publication<input type="datetime-local" value={schedule} onChange={(event) => setSchedule(event.target.value)} /></label>}</div>{error && <p className="dashboard-form-error" role="alert">{error}</p>}<div className="studio-editor-actions"><button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => setPreview((value) => !value)}><Eye size={14} /> {preview ? 'Hide preview' : 'Preview'}</button><div className="studio-editor-submit"><button className="dashboard-button dashboard-button-secondary" type="submit">Save draft <Save size={14} /></button>{publishAccess && post && <>{schedule && <button type="button" className="dashboard-button dashboard-button-secondary" onClick={(event) => { const form = event.currentTarget.form; if (form) void saveForm(form, 'schedule'); }}>Schedule</button>}<button type="button" className="dashboard-button dashboard-button-primary" onClick={(event) => { const form = event.currentTarget.form; if (form) void saveForm(form, 'publish'); }}>Save &amp; publish <Check size={14} /></button></>}</div></div>{preview && <article className="studio-preview"><div className="studio-preview-bar"><Eye size={14} /> PREVIEW · NOT PUBLIC</div><div className="studio-preview-body"><h3>{post?.title || 'Your article title'}</h3><p>{post?.excerpt || 'Article summary will appear here.'}</p><p>{post?.body || 'The saved article body will be rendered as ordinary text.'}</p></div></article>}</form>;
+}
+
+function StoriesManager({ stories, user, mutate, open, setOpen }: { stories: Story[]; user: StudioUser; mutate: Props['mutate']; open: boolean; setOpen: (value: boolean) => void }) {
+  const [selected, setSelected] = useState<Story | null>(null);
+  const [error, setError] = useState('');
+  const [historyStory, setHistoryStory] = useState<Story | null>(null);
+  const [revisions, setRevisions] = useState<Revision[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyError, setHistoryError] = useState('');
+  const isSuper = user.role === 'SUPER_ADMIN';
+  const publishAccess = canPublish(user, 'POSTS');
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); const form = new FormData(event.currentTarget); const imageUrl = String(form.get('imageUrl') || '').trim();
+    const payload = { ...(!selected ? { slug: String(form.get('slug') || '').trim() } : {}), title: String(form.get('title') || '').trim(), excerpt: String(form.get('excerpt') || '').trim(), body: String(form.get('body') || '').trim(), imageUrl: imageUrl || null, imageAlt: String(form.get('imageAlt') || '').trim() || null, ...(isSuper ? { verifyFacts: form.get('verifyFacts') === 'on', verifyConsent: form.get('verifyConsent') === 'on' } : {}) };
+    const ok = await mutate(selected ? `/api/admin/content/stories/${selected.id}` : '/api/admin/content/stories', payload, selected ? 'PATCH' : 'POST');
+    if (ok) { setOpen(false); setSelected(null); setError(''); } else setError('Could not save. Story verification is restricted to Super Admins.');
+  };
+  const publish = (story: Story) => void mutate(`/api/admin/content/stories/${story.id}`, { status: 'PUBLISHED' }, 'PATCH');
+  const showHistory = async (story: Story) => {
+    setHistoryError(''); setHistoryStory(story); setHistoryOpen(false); setOpen(false);
+    try {
+      const result = await studioRequest<{ revisions: Revision[] }>(`/api/admin/content/stories/${story.id}/revisions`);
+      setRevisions(result.revisions); setHistoryOpen(true);
+    } catch (reason) { setHistoryError(shortError(reason)); }
+  };
+  const restore = async (revision: Revision) => {
+    if (!historyStory || !window.confirm(`Restore story revision ${revision.version}? This replaces the current story and its review state.`)) return;
+    const ok = await mutate(`/api/admin/content/stories/${historyStory.id}/restore/${revision.id}`, {}, 'POST');
+    if (ok) { setHistoryOpen(false); setHistoryStory(null); }
+  };
+  return <><div className="studio-area-intro"><div><h4>Consent-reviewed community stories</h4><p>Publication remains blocked until facts and informed consent are reviewed. Use only documented permission.</p></div><button className="dashboard-button dashboard-button-primary" type="button" onClick={() => { setSelected(null); setOpen(!open); setHistoryOpen(false); }}><Plus size={14} /> New story</button></div><div className="studio-list">{stories.map((story) => <article className="studio-item" key={story.id}><div className="studio-item-main"><div className="studio-item-title"><strong>{story.title}</strong><StudioStatus status={story.status} /></div><span>/{story.slug} · facts {story.factsVerifiedAt ? 'checked' : 'pending'} · consent {story.consentVerifiedAt ? 'checked' : 'pending'}</span></div><div className="studio-item-actions">{(story.status !== 'PUBLISHED' || publishAccess) && <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => { setSelected(story); setOpen(true); setHistoryOpen(false); setError(''); }}>Edit</button>}<button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => void showHistory(story)}><RotateCcw size={13} /> History</button>{publishAccess && story.status === 'PUBLISHED' && <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => void mutate(`/api/admin/content/stories/${story.id}`, { status: 'DRAFT' }, 'PATCH')}>Unpublish</button>}{publishAccess && story.status !== 'PUBLISHED' && <button type="button" className="dashboard-button dashboard-button-primary" onClick={() => publish(story)}>Publish</button>}</div></article>)}{!stories.length && <div className="studio-empty"><ShieldCheck size={22} /><strong>No stories are in the library yet.</strong><span>Publication requires actual facts and consent checks.</span></div>}</div>{historyError && <p className="dashboard-form-error" role="alert">{historyError}</p>}{historyOpen && historyStory && <section className="studio-revisions"><div className="studio-revisions-heading"><h5>Story history · {historyStory.title}</h5><span>Newest version first · restore requires publish permission</span></div>{revisions.map((revision) => <article key={revision.id}><div><strong>Version {revision.version}</strong><span>{dateLabel(revision.createdAt)} · {revision.createdBy?.fullName || 'System'}{typeof revision.snapshot.status === 'string' ? ` · ${revision.snapshot.status.toLowerCase().replaceAll('_', ' ')}` : ''}</span></div><button type="button" className="dashboard-button dashboard-button-secondary" disabled={!publishAccess} onClick={() => void restore(revision)}>Restore</button></article>)}{!revisions.length && <p className="studio-small-note">No saved revisions yet.</p>}</section>}{open && <form className="studio-editor" onSubmit={(event) => void submit(event)}><div className="studio-editor-head"><div><span className="dashboard-section-kicker">{selected ? 'EDIT COMMUNITY STORY' : 'NEW COMMUNITY STORY'}</span><h4>{selected?.title || 'Add a story'}</h4></div><button type="button" className="studio-icon-button" onClick={() => { setOpen(false); setSelected(null); }} aria-label="Close story editor"><X size={16} /></button></div><div className="studio-form-grid">{!selected && <label>URL slug<input name="slug" pattern="[a-z0-9]+(-[a-z0-9]+)*" required /></label>}<label>Title<input name="title" defaultValue={selected?.title || ''} maxLength={180} required /></label><label className="studio-wide">Excerpt<input name="excerpt" defaultValue={selected?.excerpt || ''} maxLength={400} required /></label><label className="studio-wide">Story body<textarea name="body" defaultValue={selected?.body || ''} rows={7} required /></label><label>Image URL<input name="imageUrl" defaultValue={selected?.imageUrl || ''} /></label><label>Image description<input name="imageAlt" defaultValue={selected?.imageAlt || ''} maxLength={300} /></label></div>{isSuper && <div className="dashboard-verification-box"><p><strong>Super Admin review required.</strong> Only check these after reviewing evidence.</p><label><input type="checkbox" name="verifyFacts" defaultChecked={Boolean(selected?.factsVerifiedAt)} /> I checked facts and sources</label><label><input type="checkbox" name="verifyConsent" defaultChecked={Boolean(selected?.consentVerifiedAt)} /> I checked informed, documented consent</label></div>}{error && <p className="dashboard-form-error" role="alert">{error}</p>}<div className="studio-editor-submit"><button className="dashboard-button dashboard-button-primary" type="submit">Save story</button><button className="dashboard-button dashboard-button-secondary" type="button" onClick={() => { setOpen(false); setSelected(null); }}>Cancel</button></div></form>}</>;
+}
+
+function PartnersTab({ partners, showcase, user, mutate, refresh, setFlash }: { partners: Partner[]; showcase: PartnerShowcase; user: StudioUser; mutate: Props['mutate']; refresh: () => void; setFlash: (message: string) => void }) {
+  const [editorPartner, setEditorPartner] = useState<Partner | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [orderedIds, setOrderedIds] = useState<string[]>(partners.map((partner) => partner.id));
+  const [eyebrow, setEyebrow] = useState(showcase.eyebrow);
+  const [headline, setHeadline] = useState(showcase.headline);
+  const [description, setDescription] = useState(showcase.description);
+  const [direction, setDirection] = useState<PartnerShowcase['direction']>(showcase.direction);
+  const [speedSeconds, setSpeedSeconds] = useState(showcase.speedSeconds);
+  const [layout, setLayout] = useState<PartnerShowcase['layout']>(showcase.layout);
+  const [preview, setPreview] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const publishAccess = canPublish(user, 'PARTNERS');
+  const serverOrder = partners.map((partner) => partner.id);
+  const orderDirty = JSON.stringify(orderedIds) !== JSON.stringify(serverOrder);
+  const orderedPartners = [...orderedIds.map((id) => partners.find((partner) => partner.id === id)).filter((partner): partner is Partner => Boolean(partner)), ...partners.filter((partner) => !orderedIds.includes(partner.id))];
+  const previewPartners = orderedPartners.filter((partner) => partner.isEnabled && partner.showOnHomepage && partner.logoUrl);
+  useEffect(() => setOrderedIds(partners.map((partner) => partner.id)), [partners]);
+  useEffect(() => {
+    setEyebrow(showcase.eyebrow); setHeadline(showcase.headline); setDescription(showcase.description);
+    setDirection(showcase.direction); setSpeedSeconds(showcase.speedSeconds); setLayout(showcase.layout);
+  }, [showcase]);
+  const move = (index: number, offset: number) => setOrderedIds((items) => { const target = index + offset; if (target < 0 || target >= items.length) return items; const next = [...items]; [next[index], next[target]] = [next[target], next[index]]; return next; });
+  const saveOrder = async () => {
+    const ok = await mutate('/api/admin/content/studio/partners/order', { ids: orderedIds }, 'PATCH');
+    if (ok) setFlash('Partner order saved as a draft. Publish existing partner updates to make the new order public.');
+  };
+  const publishPending = async () => {
+    const ok = await mutate('/api/admin/content/studio/partners/publish-pending', {}, 'POST');
+    if (ok) setFlash('Published updates for partners that were already live. New partners still need individual approval.');
+  };
+  const saveShowcase = async (publish: boolean) => {
+    setNotice(''); setError('');
+    const ok = await mutate('/api/admin/content/studio/partners/showcase', { eyebrow, headline, description, direction, speedSeconds, layout, ...(publish ? { status: 'PUBLISHED' } : {}) }, 'PATCH');
+    if (ok) setNotice(publish ? 'Showcase settings published.' : 'Showcase settings saved as a draft.');
+    else setError('The showcase settings could not be saved. Check the fields and your permissions.');
+  };
+  const unpublishShowcase = async () => {
+    if (!window.confirm('Unpublish the homepage partner showcase? Approved partners will no longer appear on the homepage.')) return;
+    const ok = await mutate('/api/admin/content/studio/partners/showcase', { status: 'DRAFT' }, 'PATCH');
+    if (ok) setNotice('The homepage showcase is unpublished.');
+  };
+  const create = () => { setEditorPartner(null); setEditorOpen(true); };
+  const remove = async (partner: Partner) => {
+    if (!window.confirm(`Delete “${partner.name}”? This removes it from the partner showcase.`)) return;
+    await mutate(`/api/admin/content/studio/partners/${partner.id}`, {}, 'DELETE');
+  };
+  return <div className="studio-area-content studio-partners-area">
+    <div className="studio-area-intro"><div><h3>Partners &amp; Sponsors Management</h3><p>Publish only organizations EVFC has genuinely partnered with, sponsored, supported, or formally collaborated with. Draft entries stay private until approved.</p></div><button className="dashboard-button dashboard-button-primary" type="button" onClick={create}><Plus size={15} /> Add partner</button></div>
+    <section className="studio-form-card studio-partner-showcase-settings"><div className="studio-area-intro"><div><h4>Homepage showcase</h4><p>Edit the section copy and presentation. Saving a draft does not change the public website.</p>{showcase.hasUnpublishedChanges && <small className="studio-draft-note">The last published showcase remains public until these changes are published.</small>}</div><StudioStatus status={showcase.status} /></div>
+      <form className="studio-form-grid" onSubmit={(event) => { event.preventDefault(); void saveShowcase(false); }}><label>Small uppercase heading<input value={eyebrow} onChange={(event) => setEyebrow(event.target.value.toUpperCase())} maxLength={80} required /></label><label>Main headline<input value={headline} onChange={(event) => setHeadline(event.target.value)} maxLength={180} required /></label><label className="studio-wide">Supporting paragraph<textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={3} maxLength={1200} required /></label><label>Carousel direction<select value={direction} onChange={(event) => setDirection(event.target.value as PartnerShowcase['direction'])}><option value="LEFT">Move left</option><option value="RIGHT">Move right</option></select></label><label>Display layout<select value={layout} onChange={(event) => setLayout(event.target.value as PartnerShowcase['layout'])}><option value="CAROUSEL">Continuous carousel</option><option value="GRID">Static logo grid</option></select></label><label className="studio-wide studio-partner-speed">Animation speed <strong>{speedSeconds} seconds per loop</strong><input type="range" min={12} max={80} value={speedSeconds} onChange={(event) => setSpeedSeconds(Number(event.target.value))} aria-label="Carousel loop duration in seconds" /><small>Lower values move faster. Reduced-motion preferences and touch scrolling are respected.</small></label><div className="studio-wide studio-editor-actions"><div className="studio-editor-submit"><button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => setPreview((value) => !value)}><Eye size={14} /> {preview ? 'Hide preview' : 'Preview changes'}</button><button type="submit" className="dashboard-button dashboard-button-secondary"><Save size={14} /> Save draft</button>{publishAccess && <button type="button" className="dashboard-button dashboard-button-primary" onClick={() => void saveShowcase(true)}><Check size={14} /> Publish showcase</button>}</div>{publishAccess && showcase.status === 'PUBLISHED' && <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => void unpublishShowcase()}>Unpublish showcase</button>}</div>{notice && <p className="studio-success-note studio-wide" role="status">{notice}</p>}{error && <p className="dashboard-form-error studio-wide" role="alert">{error}</p>}</form>
+      {preview && <PartnerShowcasePreview showcase={{ eyebrow, headline, description, direction, speedSeconds, layout }} partners={previewPartners} />}
+    </section>
+    <div className="studio-partner-toolbar"><div><strong>Partner records</strong><span>{partners.length} total · only published, enabled entries selected for the homepage are public</span></div><div className="studio-editor-submit">{orderDirty && <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => void saveOrder()}><Save size={13} /> Save order</button>}{publishAccess && partners.some((partner) => partner.status === 'PUBLISHED' && partner.hasUnpublishedChanges) && <button type="button" className="dashboard-button dashboard-button-primary" onClick={() => void publishPending()}><Check size={13} /> Publish existing updates</button>}</div></div>
+    <div className="studio-list">{orderedPartners.map((partner, index) => <article className="studio-item studio-partner-item" key={partner.id}><div className="studio-partner-thumb">{partner.logoUrl ? <img src={partnerLogoPreviewUrl(partner.logoUrl)} alt="" loading="lazy" /> : <Building2 size={21} />}</div><div className="studio-item-main"><div className="studio-item-title"><strong>{partner.name}</strong><StudioStatus status={partner.status} /></div><span>{partner.isEnabled ? 'Enabled' : 'Disabled'} · {partner.showOnHomepage ? 'Homepage selected' : 'Not on homepage'}{partner.websiteUrl ? ` · ${partner.websiteUrl}` : ''}</span>{partner.hasUnpublishedChanges && <small className="studio-draft-note">Public partner card remains unchanged until you publish updates.</small>}</div><div className="studio-item-actions"><button type="button" className="studio-icon-button" title="Move up" aria-label={`Move ${partner.name} up`} disabled={index === 0} onClick={() => move(index, -1)}><ArrowUp size={14} /></button><button type="button" className="studio-icon-button" title="Move down" aria-label={`Move ${partner.name} down`} disabled={index === orderedPartners.length - 1} onClick={() => move(index, 1)}><ArrowDown size={14} /></button><button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => { setEditorPartner(partner); setEditorOpen(true); }}>Edit</button>{publishAccess && partner.status !== 'PUBLISHED' && <button type="button" className="dashboard-button dashboard-button-primary" onClick={() => void mutate(`/api/admin/content/studio/partners/${partner.id}`, { status: 'PUBLISHED' }, 'PATCH')}>Publish</button>}{publishAccess && partner.status === 'PUBLISHED' && partner.hasUnpublishedChanges && <button type="button" className="dashboard-button dashboard-button-primary" onClick={() => void mutate(`/api/admin/content/studio/partners/${partner.id}`, { status: 'PUBLISHED' }, 'PATCH')}>Publish updates</button>}{publishAccess && partner.status === 'PUBLISHED' && <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => void mutate(`/api/admin/content/studio/partners/${partner.id}`, { status: 'DRAFT' }, 'PATCH')}>Unpublish</button>}<button type="button" className="studio-icon-button studio-danger" title="Delete partner" aria-label={`Delete ${partner.name}`} onClick={() => void remove(partner)}><Trash2 size={14} /></button></div></article>)}{!partners.length && <div className="studio-empty"><Building2 size={22} /><strong>No partner records yet.</strong><span>Do not add organizations until EVFC has confirmed and approved the relationship.</span></div>}</div>
+    {editorOpen && <PartnerEditor key={editorPartner?.id || 'new'} partner={editorPartner} sortOrder={partners.length} mutate={mutate} refresh={refresh} setFlash={setFlash} onCancel={() => setEditorOpen(false)} />}
+  </div>;
+}
+
+function partnerLogoPreviewUrl(value: string) {
+  const id = value.match(/^\/api\/content\/media\/([a-z0-9]{20,32})$/i)?.[1];
+  return id ? `/api/admin/content/studio/media/${id}/preview` : value;
+}
+
+function PartnerEditor({ partner, sortOrder, mutate, refresh, setFlash, onCancel }: { partner: Partner | null; sortOrder: number; mutate: Props['mutate']; refresh: () => void; setFlash: (message: string) => void; onCancel: () => void }) {
+  const [name, setName] = useState(partner?.name || '');
+  const [description, setDescription] = useState(partner?.description || '');
+  const [websiteUrl, setWebsiteUrl] = useState(partner?.websiteUrl || '');
+  const [logoUrl, setLogoUrl] = useState(partner?.logoUrl || '');
+  const [isEnabled, setIsEnabled] = useState(partner?.isEnabled ?? true);
+  const [showOnHomepage, setShowOnHomepage] = useState(partner?.showOnHomepage ?? true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const uploadLogo = async (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    setError('');
+    if (file.size > 5 * 1024 * 1024) { setError('Choose an image under 5 MB.'); input.value = ''; return; }
+    try {
+      const result = await studioRequest<{ media: MediaAsset }>('/api/admin/content/studio/media', { method: 'POST', headers: { 'Content-Type': file.type, 'X-File-Name': encodeURIComponent(file.name) }, body: file });
+      setLogoUrl(result.media.url); setFlash('Partner logo uploaded privately. Publish the partner to make it public.'); refresh();
+    } catch (reason) { setError(shortError(reason)); }
+    finally { input.value = ''; }
+  };
+  const save = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); setError(''); setBusy(true);
+    const payload = { name: name.trim(), description: description.trim() || null, websiteUrl: websiteUrl.trim() || null, logoUrl: logoUrl.trim() || null, sortOrder: partner?.sortOrder ?? sortOrder, isEnabled, showOnHomepage };
+    const ok = await mutate(partner ? `/api/admin/content/studio/partners/${partner.id}` : '/api/admin/content/studio/partners', payload, partner ? 'PATCH' : 'POST');
+    setBusy(false);
+    if (ok) onCancel(); else setError('Partner details could not be saved. Use HTTPS for official links, and confirm you have authority to publish any logo.');
+  };
+  return <form className="studio-editor studio-partner-editor" onSubmit={(event) => void save(event)}><div className="studio-editor-head"><div><span className="dashboard-section-kicker">{partner ? 'PARTNER RECORD' : 'NEW PARTNER DRAFT'}</span><h4>{partner ? `Edit ${partner.name}` : 'Add a verified partner'}</h4><p>Never publish a partner relationship or logo without formal confirmation and authorization.</p></div><button type="button" className="studio-icon-button" aria-label="Close partner editor" onClick={onCancel}><X size={17} /></button></div><div className="studio-form-grid"><label>Organization name<input value={name} onChange={(event) => setName(event.target.value)} minLength={2} maxLength={160} required /></label><label>Official website URL<input value={websiteUrl} onChange={(event) => setWebsiteUrl(event.target.value)} maxLength={1000} type="url" placeholder="https://organization.example" /></label><label className="studio-wide">Partner description<textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={3} maxLength={1000} placeholder="Optional: describe the verified partnership or contribution." /></label><label className="studio-wide">Logo URL<input value={logoUrl} onChange={(event) => setLogoUrl(event.target.value)} maxLength={1000} placeholder="Upload a logo or enter a trusted HTTPS image URL" /></label><label className="studio-wide studio-partner-upload">Upload or replace partner logo<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => void uploadLogo(event)} /><small>JPG, PNG or WebP · up to 5 MB · uploaded logos remain private until published.</small></label><div className="studio-wide studio-partner-preview">{logoUrl && <img src={partnerLogoPreviewUrl(logoUrl)} alt={`${name || 'Partner'} logo preview`} loading="lazy" />}<span>{name || 'Partner name preview'}</span></div><label className="studio-toggle-label"><input type="checkbox" checked={isEnabled} onChange={(event) => setIsEnabled(event.target.checked)} /> Partner is enabled</label><label className="studio-toggle-label"><input type="checkbox" checked={showOnHomepage} onChange={(event) => setShowOnHomepage(event.target.checked)} /> Show on homepage</label></div>{error && <p className="dashboard-form-error" role="alert">{error}</p>}<div className="studio-editor-submit"><button type="submit" className="dashboard-button dashboard-button-primary" disabled={busy}>{busy ? 'Saving…' : partner ? 'Save partner draft' : 'Create partner draft'} <Save size={14} /></button><button type="button" className="dashboard-button dashboard-button-secondary" onClick={onCancel}>Cancel</button></div></form>;
+}
+
+function PartnerShowcasePreview({ showcase, partners }: { showcase: Pick<PartnerShowcase, 'eyebrow' | 'headline' | 'description' | 'direction' | 'speedSeconds' | 'layout'>; partners: Partner[] }) {
+  const cards = partners.map((partner) => <article className="partner-logo-card" key={partner.id}><span className="partner-logo-frame">{partner.logoUrl && <img src={partnerLogoPreviewUrl(partner.logoUrl)} alt="" loading="lazy" />}</span><span className="partner-logo-copy"><strong>{partner.name}</strong>{partner.description && <span className="partner-logo-description">{partner.description}</span>}{partner.websiteUrl && <span className="partner-logo-website">Official website</span>}</span></article>);
+  return <section className={`partner-showcase-preview partner-showcase-preview-${showcase.layout.toLowerCase()}`} aria-label="Homepage partner showcase preview"><p className="partner-showcase-eyebrow"><span />{showcase.eyebrow}</p><h3>{showcase.headline}</h3><p className="partner-showcase-copy">{showcase.description}</p><span className="partner-preview-layout-note">{showcase.layout === 'CAROUSEL' ? `Carousel · moving ${showcase.direction.toLowerCase()} · ${showcase.speedSeconds}s loop` : 'Static logo grid'}</span>{partners.length ? showcase.layout === 'GRID' ? <div className="partner-logo-grid">{cards}</div> : <div className="partner-preview-carousel" role="region" aria-label="Preview partner carousel cards" tabIndex={0}><div className="partner-preview-carousel-list">{cards}</div></div> : <p className="partner-preview-empty">No homepage-selected logos to preview. Add only confirmed organizations with an authorized logo.</p>}</section>;
+}
+
+function LeadershipTab({ members, categories, showcase, user, mutate, refresh, setFlash }: { members: TeamMember[]; categories: TeamCategory[]; showcase: LeadershipShowcase; user: StudioUser; mutate: Props['mutate']; refresh: () => void; setFlash: (message: string) => void }) {
+  const [editorMember, setEditorMember] = useState<TeamMember | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [orderedIds, setOrderedIds] = useState<string[]>(members.map((member) => member.id));
+  const [eyebrow, setEyebrow] = useState(showcase.eyebrow);
+  const [headline, setHeadline] = useState(showcase.headline);
+  const [description, setDescription] = useState(showcase.description);
+  const [direction, setDirection] = useState<LeadershipShowcase['direction']>(showcase.direction);
+  const [speedSeconds, setSpeedSeconds] = useState(showcase.speedSeconds);
+  const [preview, setPreview] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const publishAccess = canPublish(user, 'LEADERSHIP');
+  const serverOrder = members.map((member) => member.id);
+  const orderDirty = JSON.stringify(orderedIds) !== JSON.stringify(serverOrder);
+  const orderedMembers = [...orderedIds.map((id) => members.find((member) => member.id === id)).filter((member): member is TeamMember => Boolean(member)), ...members.filter((member) => !orderedIds.includes(member.id))];
+  const homepageMembers = orderedMembers.filter((member) => member.isEnabled && member.featuredOnHomepage && member.portraitUrl);
+  useEffect(() => setOrderedIds(members.map((member) => member.id)), [members]);
+  useEffect(() => {
+    setEyebrow(showcase.eyebrow); setHeadline(showcase.headline); setDescription(showcase.description);
+    setDirection(showcase.direction); setSpeedSeconds(showcase.speedSeconds);
+  }, [showcase]);
+  const canMove = (index: number, offset: number) => {
+    const target = index + offset;
+    return target >= 0 && target < orderedMembers.length && orderedMembers[target]?.category === orderedMembers[index]?.category;
+  };
+  const move = (index: number, offset: number) => setOrderedIds((items) => {
+    const target = index + offset;
+    if (target < 0 || target >= items.length || orderedMembers[target]?.category !== orderedMembers[index]?.category) return items;
+    const next = [...items]; [next[index], next[target]] = [next[target], next[index]]; return next;
+  });
+  const saveOrder = async () => {
+    const ok = await mutate('/api/admin/content/studio/leadership/order', { ids: orderedIds }, 'PATCH');
+    if (ok) setFlash('Team order saved as a draft. Publish existing profile updates to make the new order public.');
+  };
+  const publishPending = async () => {
+    const ok = await mutate('/api/admin/content/studio/leadership/publish-pending', {}, 'POST');
+    if (ok) setFlash('Published changes to profiles that were already live. New profiles still need individual approval.');
+  };
+  const saveShowcase = async (publish: boolean) => {
+    setNotice(''); setError('');
+    const ok = await mutate('/api/admin/content/studio/leadership/showcase', { eyebrow, headline, description, direction, speedSeconds, ...(publish ? { status: 'PUBLISHED' } : {}) }, 'PATCH');
+    if (ok) setNotice(publish ? 'Homepage leadership showcase published.' : 'Homepage leadership showcase saved as a draft.');
+    else setError('The showcase settings could not be saved. Check the fields and your assigned permission.');
+  };
+  const unpublishShowcase = async () => {
+    if (!window.confirm('Unpublish the homepage leadership section? The /leadership directory remains available.')) return;
+    const ok = await mutate('/api/admin/content/studio/leadership/showcase', { status: 'DRAFT' }, 'PATCH');
+    if (ok) setNotice('The homepage leadership showcase is unpublished.');
+  };
+  const archive = async (member: TeamMember) => {
+    if (!window.confirm(`Archive ${member.fullName}’s profile? It will no longer appear publicly.`)) return;
+    await mutate(`/api/admin/content/studio/leadership/members/${member.id}`, { status: 'ARCHIVED' }, 'PATCH');
+  };
+  return <div className="studio-area-content studio-partners-area studio-leadership-area">
+    <div className="studio-area-intro"><div><h3>Leadership &amp; Team Management</h3><p>Create profiles only for people EVFC has appointed and verified. No roster, executive title or achievement is required; every profile and public link needs approval before publication.</p></div><button className="dashboard-button dashboard-button-primary" type="button" onClick={() => { setEditorMember(null); setEditorOpen(true); }}><Plus size={15} /> Add profile</button></div>
+    <section className="studio-form-card studio-partner-showcase-settings"><div className="studio-area-intro"><div><h4>Homepage leadership showcase</h4><p>Copy and carousel settings are managed here. Draft edits stay private until published.</p>{showcase.hasUnpublishedChanges && <small className="studio-draft-note">The published version remains public until you publish these changes.</small>}</div><StudioStatus status={showcase.status} /></div>
+      <form className="studio-form-grid" onSubmit={(event) => { event.preventDefault(); void saveShowcase(false); }}><label>Eyebrow<input value={eyebrow} onChange={(event) => setEyebrow(event.target.value.toUpperCase())} maxLength={80} required /></label><label>Headline<input value={headline} onChange={(event) => setHeadline(event.target.value)} maxLength={180} required /></label><label className="studio-wide">Supporting paragraph<textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={3} maxLength={1200} required /></label><label>Carousel direction<select value={direction} onChange={(event) => setDirection(event.target.value as LeadershipShowcase['direction'])}><option value="LEFT">Move left</option><option value="RIGHT">Move right</option></select></label><label className="studio-wide studio-partner-speed">Animation speed <strong>{speedSeconds} seconds per loop</strong><input type="range" min={12} max={80} value={speedSeconds} onChange={(event) => setSpeedSeconds(Number(event.target.value))} aria-label="Leadership carousel loop duration in seconds" /><small>Lower values move faster. Reduced-motion preferences, touch scrolling and hover pause are respected.</small></label><div className="studio-wide studio-editor-actions"><div className="studio-editor-submit"><button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => setPreview((value) => !value)}><Eye size={14} /> {preview ? 'Hide preview' : 'Preview changes'}</button><button type="submit" className="dashboard-button dashboard-button-secondary"><Save size={14} /> Save draft</button>{publishAccess && <button type="button" className="dashboard-button dashboard-button-primary" onClick={() => void saveShowcase(true)}><Check size={14} /> Publish showcase</button>}</div>{publishAccess && showcase.status === 'PUBLISHED' && <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => void unpublishShowcase()}>Unpublish showcase</button>}</div>{notice && <p className="studio-success-note studio-wide" role="status">{notice}</p>}{error && <p className="dashboard-form-error studio-wide" role="alert">{error}</p>}</form>
+      {preview && <LeadershipShowcasePreview showcase={{ eyebrow, headline, description, direction, speedSeconds }} members={homepageMembers} />}
+    </section>
+    <LeadershipCategoriesManager categories={categories} mutate={mutate} />
+    <div className="studio-partner-toolbar"><div><strong>Leadership &amp; team profiles</strong><span>{members.length} records · only individually approved, published profiles are public</span></div><div className="studio-editor-submit">{orderDirty && <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => void saveOrder()}><Save size={13} /> Save order</button>}{publishAccess && members.some((member) => member.status === 'PUBLISHED' && member.hasUnpublishedChanges) && <button type="button" className="dashboard-button dashboard-button-primary" onClick={() => void publishPending()}><Check size={13} /> Publish existing updates</button>}</div></div>
+    <div className="studio-list">{orderedMembers.map((member, index) => <article className="studio-item studio-partner-item" key={member.id}><div className="studio-partner-thumb">{member.portraitUrl ? <img src={teamPortraitPreviewUrl(member.portraitUrl)} alt="" loading="lazy" /> : <span className="studio-member-placeholder">EVFC</span>}</div><div className="studio-item-main"><div className="studio-item-title"><strong>{member.fullName}</strong><StudioStatus status={member.status} /></div><span>{member.title} · {member.categoryName}{member.department ? ` · ${member.department}` : ''} · /leadership/{member.slug}</span>{member.featuredOnHomepage && <small className="studio-draft-note">Selected for the homepage showcase{member.isEnabled ? '' : ' · currently disabled'}</small>}{member.hasUnpublishedChanges && <small className="studio-draft-note">The public profile remains unchanged until you publish updates.</small>}</div><div className="studio-item-actions"><button type="button" className="studio-icon-button" title="Move up" aria-label={`Move ${member.fullName} up`} disabled={!canMove(index, -1)} onClick={() => move(index, -1)}><ArrowUp size={14} /></button><button type="button" className="studio-icon-button" title="Move down" aria-label={`Move ${member.fullName} down`} disabled={!canMove(index, 1)} onClick={() => move(index, 1)}><ArrowDown size={14} /></button><button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => { setEditorMember(member); setEditorOpen(true); }}>Edit profile</button>{publishAccess && member.status !== 'PUBLISHED' && <button type="button" className="dashboard-button dashboard-button-primary" onClick={() => void mutate(`/api/admin/content/studio/leadership/members/${member.id}`, { status: 'PUBLISHED' }, 'PATCH')}>Publish</button>}{publishAccess && member.status === 'PUBLISHED' && member.hasUnpublishedChanges && <button type="button" className="dashboard-button dashboard-button-primary" onClick={() => void mutate(`/api/admin/content/studio/leadership/members/${member.id}`, { status: 'PUBLISHED' }, 'PATCH')}>Publish updates</button>}{publishAccess && member.status === 'PUBLISHED' && <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => void mutate(`/api/admin/content/studio/leadership/members/${member.id}`, { status: 'DRAFT' }, 'PATCH')}>Unpublish</button>}{publishAccess && member.status !== 'ARCHIVED' && <button type="button" className="studio-icon-button studio-danger" title="Archive profile" aria-label={`Archive ${member.fullName}`} onClick={() => void archive(member)}><Trash2 size={14} /></button>}{publishAccess && member.status === 'ARCHIVED' && <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => void mutate(`/api/admin/content/studio/leadership/members/${member.id}`, { status: 'DRAFT' }, 'PATCH')}>Restore draft</button>}</div></article>)}{!members.length && <div className="studio-empty"><Building2 size={22} /><strong>No leadership profiles have been added.</strong><span>Add a profile only after EVFC has verified the person’s appointment, portrait permission and public details.</span></div>}</div>
+    {editorOpen && <TeamMemberEditor key={editorMember?.id || 'new'} member={editorMember} categories={categories} sortOrder={members.length} publishAccess={publishAccess} mutate={mutate} refresh={refresh} setFlash={setFlash} onCancel={() => setEditorOpen(false)} />}
+  </div>;
+}
+
+function LeadershipCategoriesManager({ categories, mutate }: { categories: TeamCategory[]; mutate: Props['mutate'] }) {
+  const [expanded, setExpanded] = useState(false);
+  const [editing, setEditing] = useState<TeamCategory | null>(null);
+  const [slug, setSlug] = useState('');
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [sortOrder, setSortOrder] = useState(0);
+  const [error, setError] = useState('');
+  const beginEdit = (category: TeamCategory) => {
+    setEditing(category); setSlug(category.slug); setName(category.name); setDescription(category.description || ''); setSortOrder(category.sortOrder); setError('');
+  };
+  const reset = () => { setEditing(null); setSlug(''); setName(''); setDescription(''); setSortOrder(categories.length * 10); setError(''); };
+  const save = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); setError('');
+    const path = editing ? `/api/admin/content/studio/leadership/categories/${encodeURIComponent(editing.slug)}` : '/api/admin/content/studio/leadership/categories';
+    const ok = await mutate(path, { slug: slug.trim().toLowerCase(), name: name.trim(), description: description.trim() || null, sortOrder }, editing ? 'PATCH' : 'POST');
+    if (ok) reset(); else setError('The category could not be saved. Use a unique lowercase slug and a clear display name.');
+  };
+  const remove = async (category: TeamCategory) => {
+    const count = category._count?.teamMembers || 0;
+    if (count) { setError('Reassign all profiles before removing this category.'); return; }
+    if (!window.confirm(`Remove the “${category.name}” category?`)) return;
+    const ok = await mutate(`/api/admin/content/studio/leadership/categories/${encodeURIComponent(category.slug)}`, {}, 'DELETE');
+    if (ok && editing?.slug === category.slug) reset();
+  };
+  return <section className="studio-leadership-categories"><div className="studio-leadership-categories-head"><div><h4>Configurable profile categories</h4><p>Set the directory sections used for board, advisory, executive, department, regional, programme, volunteer and other team profiles. Role titles remain individually configurable.</p><small>Category name and order changes update published directory labels immediately; profile details still follow their own publish workflow.</small></div><button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => { setExpanded((value) => !value); if (!expanded) reset(); }}>{expanded ? 'Close categories' : `Manage categories · ${categories.length}`}</button></div>
+    {expanded && <div className="studio-category-form studio-leadership-category-form"><form onSubmit={(event) => void save(event)}><div className="studio-form-grid"><label>Category name<input value={name} onChange={(event) => setName(event.target.value)} minLength={2} maxLength={120} required placeholder="Regional leadership" /></label><label>URL key<input value={slug} onChange={(event) => setSlug(event.target.value.toLowerCase())} pattern="[a-z0-9]+(-[a-z0-9]+)*" minLength={2} maxLength={80} required placeholder="regional-leadership" /></label><label className="studio-wide">Directory description<textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={2} maxLength={500} placeholder="Optional explanatory line for this section" /></label><label>Display order<input type="number" value={sortOrder} onChange={(event) => setSortOrder(Number(event.target.value))} min={0} max={10000} step={1} required /></label></div><div className="studio-editor-submit"><button type="submit" className="dashboard-button dashboard-button-primary"><Save size={13} /> {editing ? 'Save category' : 'Add category'}</button>{editing && <button type="button" className="dashboard-button dashboard-button-secondary" onClick={reset}>Cancel edit</button>}</div></form>{error && <p className="dashboard-form-error" role="alert">{error}</p>}<div className="studio-category-list">{categories.map((category) => <div className="studio-category-row studio-leadership-category-row" key={category.id}><span><strong>{category.name}</strong><small>/{category.slug} · order {category.sortOrder} · {category._count?.teamMembers || 0} profiles</small></span><button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => beginEdit(category)}>Edit</button><button type="button" className="studio-icon-button studio-danger" title="Remove empty category" aria-label={`Remove ${category.name}`} disabled={Boolean(category._count?.teamMembers)} onClick={() => void remove(category)}><Trash2 size={13} /></button></div>)}</div></div>}
+  </section>;
+}
+
+function studioLeadershipCategory(value: string, categories: TeamCategory[]) {
+  return categories.find((category) => category.slug === value)?.name || value.replaceAll('-', ' ');
+}
+
+function teamPortraitPreviewUrl(value: string) {
+  const id = value.match(/^\/api\/content\/media\/([a-z0-9]{20,32})$/i)?.[1];
+  return id ? `/api/admin/content/studio/media/${id}/preview` : value;
+}
+
+function TeamMemberEditor({ member, categories, sortOrder, publishAccess, mutate, refresh, setFlash, onCancel }: { member: TeamMember | null; categories: TeamCategory[]; sortOrder: number; publishAccess: boolean; mutate: Props['mutate']; refresh: () => void; setFlash: (message: string) => void; onCancel: () => void }) {
+  const [slug, setSlug] = useState(member?.slug || '');
+  const [fullName, setFullName] = useState(member?.fullName || '');
+  const [title, setTitle] = useState(member?.title || '');
+  const [category, setCategory] = useState<string>(member?.category || categories[0]?.slug || 'team-members');
+  const [department, setDepartment] = useState(member?.department || '');
+  const [summary, setSummary] = useState(member?.summary || '');
+  const [biography, setBiography] = useState(member?.biography || '');
+  const [portraitUrl, setPortraitUrl] = useState(member?.portraitUrl || '');
+  const [qualifications, setQualifications] = useState(member?.qualifications || '');
+  const [experience, setExperience] = useState(member?.experience || '');
+  const [responsibilities, setResponsibilities] = useState(member?.responsibilities || '');
+  const [expertise, setExpertise] = useState(member?.expertise || '');
+  const [achievements, setAchievements] = useState(member?.achievements || '');
+  const [linkedinUrl, setLinkedinUrl] = useState(member?.linkedinUrl || '');
+  const [publicEmail, setPublicEmail] = useState(member?.publicEmail || '');
+  const [socialLinks, setSocialLinks] = useState<TeamSocialLink[]>(member?.socialLinks || []);
+  const [isEnabled, setIsEnabled] = useState(member?.isEnabled ?? true);
+  const [featuredOnHomepage, setFeaturedOnHomepage] = useState(member?.featuredOnHomepage ?? false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const uploadPortrait = async (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    setError('');
+    if (!file.type.match(/^image\/(jpeg|png|webp)$/) || file.size > 5 * 1024 * 1024) { setError('Choose a JPG, PNG or WebP portrait under 5 MB.'); input.value = ''; return; }
+    try {
+      const result = await studioRequest<{ media: MediaAsset }>('/api/admin/content/studio/media', { method: 'POST', headers: { 'Content-Type': file.type, 'X-File-Name': encodeURIComponent(file.name) }, body: file });
+      setPortraitUrl(result.media.url); setFlash('Portrait uploaded privately. It becomes public only when the profile is approved and published.'); refresh();
+    } catch (reason) { setError(shortError(reason)); }
+    finally { input.value = ''; }
+  };
+  const save = async (publish = false) => {
+    setError(''); setBusy(true);
+    const payload = { slug: slug.trim(), fullName: fullName.trim(), title: title.trim(), category, department: department.trim() || null, summary: summary.trim(), biography: biography.trim(), portraitUrl: portraitUrl.trim() || null, qualifications: qualifications.trim() || null, experience: experience.trim() || null, responsibilities: responsibilities.trim() || null, expertise: expertise.trim() || null, achievements: achievements.trim() || null, linkedinUrl: linkedinUrl.trim() || null, publicEmail: publicEmail.trim() || null, socialLinks: socialLinks.filter((link) => link.label.trim() && link.url.trim()).map((link) => ({ label: link.label.trim(), url: link.url.trim() })), sortOrder: member?.sortOrder ?? sortOrder, isEnabled, featuredOnHomepage };
+    const ok = await mutate(member ? `/api/admin/content/studio/leadership/members/${member.id}` : '/api/admin/content/studio/leadership/members', { ...payload, ...(publish && member ? { status: 'PUBLISHED' } : {}) }, member ? 'PATCH' : 'POST');
+    setBusy(false);
+    if (ok) onCancel(); else setError('Profile could not be saved. Check required fields, unique slug, safe HTTPS links and your assigned permission.');
+  };
+  const submit = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); void save(false); };
+  const publish = (event: MouseEvent<HTMLButtonElement>) => {
+    const form = event.currentTarget.form;
+    if (!form?.reportValidity() || !publishAccess) return;
+    void save(true);
+  };
+  return <form className="studio-editor studio-team-editor" onSubmit={submit}><div className="studio-editor-head"><div><span className="dashboard-section-kicker">{member ? 'LEADERSHIP PROFILE' : 'NEW PROFILE DRAFT'}</span><h4>{member ? `Edit ${member.fullName}` : 'Add a verified appointee'}</h4><p>Enter only facts supported by EVFC records. Profiles require a portrait, confirmed appointment and approval before publication.</p></div><button type="button" className="studio-icon-button" aria-label="Close profile editor" onClick={onCancel}><X size={17} /></button></div>
+    <div className="studio-team-profile-preview">{portraitUrl ? <img src={teamPortraitPreviewUrl(portraitUrl)} alt="Profile portrait preview" loading="lazy" /> : <span>Portrait preview</span>}<div><strong>{fullName || 'Full name'}</strong><span>{title || 'Official title'}{department ? ` · ${department}` : ''}</span><small>{studioLeadershipCategory(category, categories)}</small></div></div>
+    <div className="studio-form-grid"><label>Full name<input value={fullName} onChange={(event) => { setFullName(event.target.value); if (!member && !slug) setSlug(event.target.value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')); }} minLength={2} maxLength={160} required /></label><label>Profile URL slug<input value={slug} onChange={(event) => setSlug(event.target.value.toLowerCase())} pattern="[a-z0-9]+(-[a-z0-9]+)*" maxLength={180} required placeholder="name-family" /></label><label>Official title<input value={title} onChange={(event) => setTitle(event.target.value)} minLength={2} maxLength={180} required placeholder="Use only an appointed title" /></label><label>Category<select value={category} onChange={(event) => setCategory(event.target.value)} required>{categories.map((item) => <option key={item.id} value={item.slug}>{item.name}</option>)}</select></label><label>Department<input value={department} onChange={(event) => setDepartment(event.target.value)} maxLength={120} placeholder="Optional, only if confirmed" /></label><label className="studio-wide">Short biography / card summary<input value={summary} onChange={(event) => setSummary(event.target.value)} minLength={10} maxLength={500} required placeholder="Verified public-facing summary" /></label><label className="studio-wide">Biography<textarea value={biography} onChange={(event) => setBiography(event.target.value)} rows={5} minLength={20} maxLength={8000} required placeholder="Use only verified, approved information." /></label><label className="studio-wide">Portrait URL<input value={portraitUrl} onChange={(event) => setPortraitUrl(event.target.value)} maxLength={1000} placeholder="Upload an authorized portrait or enter an HTTPS image URL" /></label><label className="studio-wide studio-partner-upload">Upload or replace portrait<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => void uploadPortrait(event)} /><small>JPG, PNG or WebP · up to 5 MB · uploaded portraits remain private until profile publication.</small></label><label>Qualifications<input value={qualifications} onChange={(event) => setQualifications(event.target.value)} maxLength={5000} placeholder="Optional; verify before entry" /></label><label>Relevant experience<input value={experience} onChange={(event) => setExperience(event.target.value)} maxLength={5000} placeholder="Optional; verify before entry" /></label><label className="studio-wide">Responsibilities<textarea value={responsibilities} onChange={(event) => setResponsibilities(event.target.value)} rows={3} maxLength={5000} /></label><label>Areas of expertise<textarea value={expertise} onChange={(event) => setExpertise(event.target.value)} rows={3} maxLength={5000} /></label><label>Verified achievements<textarea value={achievements} onChange={(event) => setAchievements(event.target.value)} rows={3} maxLength={5000} /></label><label>Approved LinkedIn URL<input type="url" value={linkedinUrl} onChange={(event) => setLinkedinUrl(event.target.value)} maxLength={1000} placeholder="https://www.linkedin.com/in/…" /></label><label>Approved public email<input type="email" value={publicEmail} onChange={(event) => setPublicEmail(event.target.value)} maxLength={254} placeholder="Optional, publicly approved address" /></label></div>
+    <section className="studio-team-socials"><div className="studio-team-socials-head"><div><strong>Approved public social links</strong><small>Add only EVFC-approved public profiles. Links remain optional.</small></div><button type="button" className="dashboard-button dashboard-button-secondary" disabled={socialLinks.length >= 8} onClick={() => setSocialLinks((items) => [...items, { label: '', url: '' }])}><Plus size={13} /> Add link</button></div>{socialLinks.map((link, index) => <div className="studio-nav-link-row" key={`social-${index}`}><input aria-label="Social link label" placeholder="e.g. Instagram" value={link.label} maxLength={40} onChange={(event) => setSocialLinks((items) => items.map((item, at) => at === index ? { ...item, label: event.target.value } : item))} /><input aria-label="Social link HTTPS URL" placeholder="https://…" type="url" value={link.url} maxLength={1000} onChange={(event) => setSocialLinks((items) => items.map((item, at) => at === index ? { ...item, url: event.target.value } : item))} /><button type="button" className="studio-icon-button studio-danger" aria-label="Remove social link" onClick={() => setSocialLinks((items) => items.filter((_, at) => at !== index))}><X size={13} /></button></div>)}</section>
+    <div className="studio-form-grid"><label className="studio-toggle-label"><input type="checkbox" checked={isEnabled} onChange={(event) => setIsEnabled(event.target.checked)} /> Profile is enabled</label><label className="studio-toggle-label"><input type="checkbox" checked={featuredOnHomepage} onChange={(event) => setFeaturedOnHomepage(event.target.checked)} /> Feature on homepage carousel</label></div>
+    <div className="dashboard-verification-box"><p><strong>Publication review.</strong> Confirm this person is currently appointed, each profile fact is verified, the portrait is authorized, and optional email/social links are approved.</p><span>Saving keeps a draft private. Publishing requires LEADERSHIP publish permission and a portrait.</span></div>{error && <p className="dashboard-form-error" role="alert">{error}</p>}<div className="studio-editor-submit"><button type="submit" className="dashboard-button dashboard-button-secondary" disabled={busy}>{busy ? 'Saving…' : member ? 'Save profile draft' : 'Create profile draft'} <Save size={14} /></button>{member && publishAccess && <button type="button" className="dashboard-button dashboard-button-primary" disabled={busy} onClick={publish}><Check size={14} /> Save &amp; publish</button>}<button type="button" className="dashboard-button dashboard-button-secondary" onClick={onCancel}>Cancel</button></div>
+  </form>;
+}
+
+function LeadershipShowcasePreview({ showcase, members }: { showcase: Pick<LeadershipShowcase, 'eyebrow' | 'headline' | 'description' | 'direction' | 'speedSeconds'>; members: TeamMember[] }) {
+  return <section className="leadership-showcase-preview"><p>{showcase.eyebrow}</p><h3>{showcase.headline}</h3><span>{showcase.description}</span><small>{members.length} approved-feature selection{members.length === 1 ? '' : 's'} · moving {showcase.direction.toLowerCase()} · {showcase.speedSeconds}s loop</small>{members.length ? <div className="leadership-preview-cards">{members.map((member) => <article key={member.id}>{member.portraitUrl && <img src={teamPortraitPreviewUrl(member.portraitUrl)} alt="" loading="lazy" />}<strong>{member.fullName}</strong><span>{member.title}</span></article>)}</div> : <p className="studio-small-note">No enabled homepage-selected portraits to preview. Publish only approved appointees.</p>}</section>;
+}
+
+function BrandTab({ brand, mutate }: { brand: Brand; mutate: Props['mutate'] }) {
+  const [palette, setPalette] = useState<Brand['palette']>(brand.palette || 'forest');
+  const [tagline, setTagline] = useState(brand.tagline || '');
+  const [notice, setNotice] = useState('');
+  useEffect(() => { setPalette(brand.palette || 'forest'); setTagline(brand.tagline || ''); }, [brand]);
+  const save = async (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); setNotice(''); const ok = await mutate('/api/admin/content/studio/brand', { palette, tagline }); setNotice(ok ? 'Brand settings saved and audited.' : 'Brand settings could not be saved.'); };
+  return <div className="studio-area-content"><div className="studio-area-intro"><div><h3>Brand &amp; Design</h3><p>Choose from approved EVFC themes. Brand controls cannot inject CSS, scripts, or arbitrary fonts.</p></div></div><form className="studio-form-card" onSubmit={save}><fieldset className="studio-palette-grid"><legend>Approved colour palette</legend>{paletteOptions.map((item) => <label className={`studio-palette-option${palette === item.id ? ' selected' : ''}`} key={item.id}><input type="radio" name="palette" value={item.id} checked={palette === item.id} onChange={() => setPalette(item.id)} /><span className={`studio-palette-swatch studio-swatch-${item.id}`} /><strong>{item.label}</strong><small>{item.description}</small></label>)}</fieldset><label className="studio-field-label">Public brand tagline<input value={tagline} onChange={(event) => setTagline(event.target.value)} maxLength={180} placeholder="Hope. Dignity. A better tomorrow." /></label><div className="studio-theme-sample" data-theme={palette}><span>THE EVFC THEME PREVIEW</span><strong>{tagline || 'A considered public message.'}</strong><button type="button">Approved action style</button></div>{notice && <p className="studio-success-note" role="status">{notice}</p>}<button className="dashboard-button dashboard-button-primary" type="submit"><Save size={14} /> Save brand settings</button></form></div>;
+}
+
+function NavigationTab({ navigation, mutate }: { navigation: Navigation; mutate: Props['mutate'] }) {
+  const [main, setMain] = useState<NavigationGroup[]>(navigation.main || []);
+  const [footer, setFooter] = useState<NavigationGroup[]>(navigation.footer || []);
+  const [error, setError] = useState('');
+  useEffect(() => { setMain(navigation.main || []); setFooter(navigation.footer || []); }, [navigation]);
+  const updateGroup = (which: 'main' | 'footer', index: number, next: NavigationGroup) => (which === 'main' ? setMain : setFooter)((items) => items.map((item, itemIndex) => itemIndex === index ? next : item));
+  const moveGroup = (which: 'main' | 'footer', index: number, offset: number) => (which === 'main' ? setMain : setFooter)((items) => { const to = index + offset; if (to < 0 || to >= items.length) return items; const next = [...items]; [next[index], next[to]] = [next[to], next[index]]; return next; });
+  const addGroup = (which: 'main' | 'footer') => (which === 'main' ? setMain : setFooter)((items) => [...items, { title: 'New group', links: [{ label: 'New link', href: '/' }] }]);
+  const save = async () => {
+    setError('');
+    const cleanGroups = (groups: NavigationGroup[]) => groups.filter((group) => group.title.trim() && group.links.length).map((group) => ({ title: group.title.trim(), links: group.links.filter((link) => link.label.trim() && link.href.trim()) }));
+    const ok = await mutate('/api/admin/content/studio/navigation', { main: cleanGroups(main), footer: cleanGroups(footer) });
+    if (!ok) setError('Could not save navigation. Each remaining group needs a title and at least one link; destinations must be safe internal paths or HTTPS links.');
+  };
+  return <div className="studio-area-content"><div className="studio-area-intro"><div><h3>Navigation</h3><p>Arrange grouped header and footer links. Destinations are limited to safe site paths or HTTPS links.</p></div><button type="button" className="dashboard-button dashboard-button-primary" onClick={() => void save()}><Save size={14} /> Save navigation</button></div><NavigationGroups title="Main navigation groups" groups={main} which="main" updateGroup={updateGroup} moveGroup={moveGroup} addGroup={addGroup} /><NavigationGroups title="Footer navigation groups" groups={footer} which="footer" updateGroup={updateGroup} moveGroup={moveGroup} addGroup={addGroup} />{error && <p className="dashboard-form-error" role="alert">{error}</p>}</div>;
+}
+
+function NavigationGroups({ title, groups, which, updateGroup, moveGroup, addGroup }: { title: string; groups: NavigationGroup[]; which: 'main' | 'footer'; updateGroup: (which: 'main' | 'footer', index: number, next: NavigationGroup) => void; moveGroup: (which: 'main' | 'footer', index: number, offset: number) => void; addGroup: (which: 'main' | 'footer') => void }) {
+  return <section className="studio-nav-groups"><div className="studio-section-builder-head"><div><h4>{title}</h4><p>Use the arrows to reorder groups and links.</p></div><button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => addGroup(which)}><Plus size={13} /> Add group</button></div>{groups.map((group, index) => <article className="studio-nav-group" key={`${which}-${index}`}><div className="studio-nav-group-head"><input aria-label="Navigation group title" value={group.title} onChange={(event) => updateGroup(which, index, { ...group, title: event.target.value })} maxLength={60} /><button type="button" className="studio-icon-button" disabled={index === 0} title="Move group up" onClick={() => moveGroup(which, index, -1)}><ArrowUp size={14} /></button><button type="button" className="studio-icon-button" disabled={index === groups.length - 1} title="Move group down" onClick={() => moveGroup(which, index, 1)}><ArrowDown size={14} /></button><button type="button" className="studio-icon-button studio-danger" title="Remove group" onClick={() => updateGroup(which, index, { ...group, links: [] })}><Trash2 size={14} /></button></div>{group.links.map((link, linkIndex) => <div className="studio-nav-link-row" key={`${linkIndex}-${link.label}`}><input aria-label="Link label" placeholder="Link label" value={link.label} onChange={(event) => updateGroup(which, index, { ...group, links: group.links.map((item, at) => at === linkIndex ? { ...item, label: event.target.value } : item) })} maxLength={80} /><input aria-label="Link destination" placeholder="/about" value={link.href} onChange={(event) => updateGroup(which, index, { ...group, links: group.links.map((item, at) => at === linkIndex ? { ...item, href: event.target.value } : item) })} maxLength={240} /><button type="button" className="studio-icon-button" disabled={linkIndex === 0} title="Move link up" onClick={() => updateGroup(which, index, { ...group, links: moveArray(group.links, linkIndex, -1) })}><ArrowUp size={13} /></button><button type="button" className="studio-icon-button" disabled={linkIndex === group.links.length - 1} title="Move link down" onClick={() => updateGroup(which, index, { ...group, links: moveArray(group.links, linkIndex, 1) })}><ArrowDown size={13} /></button><button type="button" className="studio-icon-button studio-danger" title="Remove link" onClick={() => updateGroup(which, index, { ...group, links: group.links.filter((_, at) => at !== linkIndex) })}><X size={13} /></button></div>)}<button type="button" className="studio-add-link" onClick={() => updateGroup(which, index, { ...group, links: [...group.links, { label: 'New link', href: '/' }] })}><Plus size={13} /> Add link</button></article>)}</section>;
+}
+function moveArray<T>(items: T[], index: number, offset: number) { const target = index + offset; if (target < 0 || target >= items.length) return items; const next = [...items]; [next[index], next[target]] = [next[target], next[index]]; return next; }
+
+function SettingsTab({ settings, permissionUsers, user, mutate }: { settings: WebsiteSettings; permissionUsers: StudioUser[]; user: StudioUser; mutate: Props['mutate'] }) {
+  const [announcement, setAnnouncement] = useState(settings.announcement || '');
+  const [contactEmail, setContactEmail] = useState(settings.contactEmail || '');
+  const [notice, setNotice] = useState('');
+  useEffect(() => { setAnnouncement(settings.announcement || ''); setContactEmail(settings.contactEmail || ''); }, [settings]);
+  const save = async (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); setNotice(''); const ok = await mutate('/api/admin/content/studio/settings', { announcement, contactEmail }); setNotice(ok ? 'Website settings saved and added to the audit history.' : 'Settings could not be saved. Check the email address.'); };
+  return <div className="studio-area-content"><div className="studio-area-intro"><div><h3>Website Settings</h3><p>Manage public contact details and the short announcement shown above the website navigation.</p></div></div><form className="studio-form-card studio-settings-form" onSubmit={save}><label className="studio-field-label">Announcement text<input value={announcement} onChange={(event) => setAnnouncement(event.target.value)} maxLength={180} placeholder="A vision of hope. A mission of change." /></label><label className="studio-field-label">Public contact email<input type="email" value={contactEmail} onChange={(event) => setContactEmail(event.target.value)} maxLength={254} placeholder="contact@example.org" /></label>{notice && <p className="studio-success-note" role="status">{notice}</p>}<button type="submit" className="dashboard-button dashboard-button-primary"><Save size={14} /> Save website settings</button></form>
+    {user.role === 'SUPER_ADMIN' && <section className="studio-permissions"><div className="studio-area-intro"><div><h3>Website Studio permissions</h3><p>Grant per-person edit and publish access. Server-side checks enforce these assignments for every request.</p></div><span className="studio-security-mark"><ShieldCheck size={16} /> Super Admin only</span></div>{permissionUsers.filter((member) => member.role !== 'SUPER_ADMIN').map((member) => <PermissionEditor key={member.id} member={member} mutate={mutate} />)}{!permissionUsers.filter((member) => member.role !== 'SUPER_ADMIN').length && <p className="studio-small-note">There are no non-Super Admin staff accounts to assign yet.</p>}</section>}
+  </div>;
+}
+
+function PermissionEditor({ member, mutate }: { member: StudioUser; mutate: Props['mutate'] }) {
+  const [grants, setGrants] = useState<StudioGrant[]>(member.cmsPermissions || []);
+  const [notice, setNotice] = useState('');
+  useEffect(() => setGrants(member.cmsPermissions || []), [member.cmsPermissions]);
+  const value = (area: CmsArea) => grants.find((grant) => grant.area === area) || { area, canEdit: false, canPublish: false };
+  const setGrant = (area: CmsArea, patch: Partial<StudioGrant>) => setGrants((items) => { const current = value(area); const next = { ...current, ...patch }; const rest = items.filter((item) => item.area !== area); return next.canEdit || next.canPublish ? [...rest, next] : rest; });
+  const save = async () => { setNotice(''); const ok = await mutate(`/api/admin/content/studio/permissions/${member.id}`, { grants }); setNotice(ok ? 'Access updated.' : 'Permission update failed.'); };
+  return <article className="studio-permission-card"><div className="studio-permission-head"><div><strong>{member.fullName}</strong><span>{member.email} · {member.role.replaceAll('_', ' ')}</span></div><button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => void save()}><Save size={13} /> Save access</button></div><div className="studio-permission-grid"><span>Website area</span><span>Edit</span><span>Publish</span>{allCmsAreas.map((area) => { const grant = value(area.id); return <div className="studio-permission-row" key={area.id}><strong>{area.label}</strong><label><input type="checkbox" checked={grant.canEdit} onChange={(event) => setGrant(area.id, { canEdit: event.target.checked, canPublish: event.target.checked ? grant.canPublish : false })} /> Edit</label><label><input type="checkbox" checked={grant.canPublish} onChange={(event) => setGrant(area.id, { canEdit: event.target.checked || grant.canEdit, canPublish: event.target.checked })} /> Publish</label></div>; })}</div>{notice && <small className={notice === 'Access updated.' ? 'studio-success-note' : 'dashboard-form-error'} role="status">{notice}</small>}</article>;
+}
+
+function StudioStatus({ status }: { status: string }) {
+  return <span className={`studio-status studio-status-${status.toLowerCase()}`}>{status.replaceAll('_', ' ')}</span>;
+}

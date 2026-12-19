@@ -1,0 +1,370 @@
+/* Readability layer: keep prose and useful controls at a comfortable size on every route. */
+:root {
+  --reading-size: 16px;
+  --supporting-size: 14px;
+}
+
+/* Public page copy, including CMS pages, published stories, campaigns and long-form articles. */
+#main-content p:not(.eyebrow):not(.proposal-label):not(.courage-article-kicker):not(.justice-article-kicker) {
+  font-size: var(--reading-size);
+  line-height: 1.7;
+}
+#main-content a {
+  font-size: var(--reading-size);
+  line-height: 1.45;
+}
+#main-content button {
+  font-size: var(--reading-size);
+  line-height: 1.35;
+}
+#main-content label {
+  font-size: var(--supporting-size);
+  line-height: 1.5;
+}
+#main-content input,
+#main-content select,
+#main-content textarea {
+  font-size: var(--reading-size);
+  line-height: 1.45;
+}
+#main-content .donation-result-card .proposal-label {
+  font-size: var(--supporting-size);
+  line-height: 1.45;
+  letter-spacing: .08em;
+}
+#main-content .breadcrumbs,
+#main-content .hero-image-caption,
+#main-content .custom-amount-wrap > span,
+#main-content .pending-tag,
+#main-content .pending-tag-dark,
+#main-content .gallery-tile figcaption span {
+  font-size: var(--supporting-size);
+  line-height: 1.45;
+  letter-spacing: .04em;
+  white-space: normal;
+}
+
+/* Short, non-paragraph explanations and labels that carry useful meaning. */
+#main-content .giving-reassurance strong,
+#main-content .principle-list strong,
+#main-content .donate-transparency-link strong,
+#main-content .contact-detail-pending strong,
+#main-content .result-summary strong {
+  font-size: var(--reading-size);
+}
+#main-content .value-item h3,
+#main-content .transparency-row h3,
+#main-content .transparency-library h3 {
+  font-size: 18px;
+  line-height: 1.35;
+}
+#main-content .donate-promise-list > div,
+#main-content .involvement-checklist > div,
+#main-content .partner-types > span,
+#main-content .campaign-standards-grid > div,
+#main-content .policy-requirements > div,
+#main-content .form-preview-foot,
+#main-content .interest-form-notice,
+#main-content .currency-note,
+#main-content .donation-privacy-note,
+#main-content .form-footnote,
+#main-content .amount-note,
+#main-content .impact-stat-grid article > span,
+#main-content .donate-transparency-link > span,
+#main-content .transparency-head,
+#main-content .status-pill,
+#main-content .transparency-foot,
+#main-content .video-card-caption small,
+#main-content .video-card-status,
+#main-content .cms-campaign-target span,
+#main-content .result-summary span {
+  font-size: var(--supporting-size);
+  line-height: 1.55;
+}
+#main-content .what-we-do-audience-list span {
+  font-size: var(--supporting-size);
+  line-height: 1.5;
+}
+#main-content .donation-status-message {
+  font-size: var(--reading-size);
+  line-height: 1.6;
+}
+#main-content .impact-signature,
+#main-content .giving-bottom,
+#main-content .together-bottom {
+  font-size: var(--supporting-size);
+  line-height: 1.55;
+}
+
+/* Header, navigation and footer remain readable without turning decorative labels into body copy. */
+.public-site .announcement-bar,
+.public-site .language-chip {
+  font-size: var(--supporting-size);
+  line-height: 1.4;
+}
+.public-site .announcement-bar {
+  height: auto;
+  min-height: 36px;
+}
+.public-site .announcement-inner {
+  height: auto;
+  min-height: 36px;
+  padding-block: 6px;
+}
+.public-site .main-nav a,
+.public-site .nav-group > summary,
+.public-site .nav-dropdown a {
+  font-size: var(--supporting-size);
+  line-height: 1.4;
+}
+.public-site .button,
+.public-site .hero-watch-link,
+.public-site .text-link,
+.public-site .focus-card-content a,
+.public-site .giving-details-link,
+.public-site .impact-page-link,
+.public-site .together-explore,
+.public-site .directory-text-link,
+.public-site .involvement-link,
+.public-site .page-bottom-cta a,
+.public-site .news-sidebar a,
+.public-site .courage-text-link,
+.public-site .result-links a {
+  font-size: var(--supporting-size);
+  line-height: 1.45;
+}
+.public-site .ribbon-inner span {
+  font-size: var(--supporting-size);
+}
+.public-site .newsletter-inner p,
+.public-site .footer-contact-col p {
+  font-size: var(--reading-size);
+  line-height: 1.65;
+}
+.public-site .newsletter-status > span,
+.public-site .newsletter-status small {
+  font-size: var(--supporting-size);
+  line-height: 1.5;
+}
+.public-site .newsletter-status {
+  min-height: 48px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+}
+.public-site .footer-organization-note,
+.public-site .footer-heading,
+.public-site .footer-links-col a,
+.public-site .footer-contact-status,
+.public-site .footer-bottom,
+.public-site .admin-preview-link {
+  font-size: var(--supporting-size);
+  line-height: 1.5;
+  letter-spacing: normal;
+}
+.public-site .footer-heading {
+  min-height: 0;
+  margin-bottom: 14px;
+  letter-spacing: .04em;
+}
+.public-site .footer-bottom {
+  letter-spacing: .01em;
+}
+
+/* Published CMS story and campaign metadata is secondary, but remains legible. */
+#main-content .cms-campaign-date,
+#main-content .cms-campaign-target span {
+  font-size: var(--supporting-size);
+}
+
+/* Staff and donor pages use the same reading-size floor for help text, records and controls. */
+.secure-dashboard-shell p:not(.dashboard-kicker):not(.admin-overline):not(.dashboard-section-kicker),
+.donor-dashboard-page p:not(.dashboard-kicker) {
+  font-size: 15px;
+  line-height: 1.65;
+}
+.secure-dashboard-shell .dashboard-setup-notice,
+.secure-dashboard-shell .dashboard-info-note,
+.secure-dashboard-shell .dashboard-security-banner,
+.secure-dashboard-shell .dashboard-alert,
+.secure-dashboard-shell .dashboard-access-foot,
+.donor-dashboard-page .dashboard-setup-notice,
+.donor-dashboard-page .dashboard-info-note,
+.donor-dashboard-page .dashboard-alert,
+.donor-dashboard-page .donor-privacy-note {
+  font-size: 14px;
+  line-height: 1.6;
+}
+.secure-dashboard-shell .dashboard-form label,
+.donor-dashboard-page .dashboard-form label,
+.secure-dashboard-shell .dashboard-verification-box label {
+  font-size: 14px;
+  line-height: 1.5;
+}
+.secure-dashboard-shell .dashboard-form input,
+.secure-dashboard-shell .dashboard-form select,
+.secure-dashboard-shell .dashboard-form textarea,
+.secure-dashboard-shell .dashboard-table select,
+.donor-dashboard-page .dashboard-form input,
+.donor-dashboard-page .dashboard-form select,
+.donor-dashboard-page .dashboard-form textarea {
+  font-size: 16px;
+  line-height: 1.45;
+}
+.secure-dashboard-shell .dashboard-button,
+.secure-dashboard-shell .dashboard-quiet-button,
+.secure-dashboard-shell .dashboard-back-link,
+.secure-dashboard-shell .dashboard-tab-button,
+.donor-dashboard-page .dashboard-button,
+.donor-dashboard-page .dashboard-quiet-button,
+.donor-dashboard-page .dashboard-back-link,
+.donor-dashboard-page .donor-tabs button {
+  font-size: 14px;
+  line-height: 1.4;
+}
+.secure-dashboard-shell .dashboard-table th,
+.secure-dashboard-shell .dashboard-table td,
+.donor-dashboard-page .dashboard-table th,
+.donor-dashboard-page .dashboard-table td {
+  font-size: 14px;
+  line-height: 1.5;
+}
+.secure-dashboard-shell .dashboard-table td strong,
+.secure-dashboard-shell .dashboard-content-row > div:first-child > strong,
+.secure-dashboard-shell .dashboard-content-row > div:first-child > span:not(.dashboard-status-badge),
+.secure-dashboard-shell .dashboard-cell-sub,
+.secure-dashboard-shell .dashboard-form-grid label small,
+.secure-dashboard-shell .dashboard-verification-box p,
+.secure-dashboard-shell .dashboard-verification-box label,
+.secure-dashboard-shell .dashboard-footnote,
+.secure-dashboard-shell .dashboard-empty-state p,
+.secure-dashboard-shell .dashboard-panel-heading p,
+.secure-dashboard-shell .admin-panel-head p,
+.secure-dashboard-shell .dashboard-loading,
+.donor-dashboard-page .donor-welcome-row > div:first-child > p:last-child,
+.donor-dashboard-page .donor-identity-card strong,
+.donor-dashboard-page .donor-identity-card small,
+.donor-dashboard-page .dashboard-metric-tile small,
+.donor-dashboard-page .donor-currency-totals > div > span,
+.donor-dashboard-page .donor-currency-totals > p {
+  font-size: 14px;
+  line-height: 1.55;
+}
+.secure-dashboard-shell .dashboard-form-error,
+.secure-dashboard-shell .dashboard-form-success,
+.secure-dashboard-shell .dashboard-content-row > div:first-child > strong,
+.secure-dashboard-shell .dashboard-empty-state h3,
+.secure-dashboard-shell .admin-route-empty h3,
+.secure-dashboard-shell .admin-panel-head h2,
+.secure-dashboard-shell .secure-admin-sidebar .admin-nav-item,
+.secure-dashboard-shell .secure-admin-sidebar .sidebar-help strong,
+.secure-dashboard-shell .secure-admin-sidebar .sidebar-identity strong,
+.secure-dashboard-shell .secure-admin-sidebar .sidebar-back-link,
+.donor-dashboard-page .dashboard-form-error,
+.donor-dashboard-page .dashboard-form-success,
+.donor-dashboard-page .donor-tabs button {
+  font-size: 15px;
+  line-height: 1.45;
+}
+.secure-dashboard-shell .admin-preview-alert > a {
+  font-size: 14px;
+}
+.secure-dashboard-shell .admin-metric-card .metric-label,
+.secure-dashboard-shell .secure-metric-card .metric-label,
+.secure-dashboard-shell .admin-metric-card .metric-foot,
+.secure-dashboard-shell .secure-metric-card .metric-foot {
+  font-size: 14px;
+  line-height: 1.45;
+}
+.secure-dashboard-shell .dashboard-security-pill,
+.secure-dashboard-shell .dashboard-role-chip,
+.secure-dashboard-shell .dashboard-table code,
+.secure-dashboard-shell .dashboard-content-row code,
+.donor-dashboard-page .dashboard-security-pill,
+.donor-dashboard-page .dashboard-table code {
+  font-size: 12px;
+  line-height: 1.4;
+}
+.secure-dashboard-shell .dashboard-status-badge,
+.donor-dashboard-page .dashboard-status-badge {
+  font-size: 14px;
+  line-height: 1.35;
+}
+.secure-dashboard-shell .dashboard-text-control,
+.secure-dashboard-shell .admin-export-button,
+.secure-dashboard-shell .admin-breadcrumb,
+.secure-dashboard-shell .sidebar-help span,
+.secure-dashboard-shell .sidebar-identity small {
+  font-size: 14px;
+  line-height: 1.45;
+}
+.secure-dashboard-shell .admin-search input {
+  font-size: 16px;
+}
+.secure-dashboard-shell .admin-footer-note {
+  font-size: 14px;
+  line-height: 1.5;
+  letter-spacing: normal;
+}
+.donor-dashboard-page .dashboard-metric-tile > span {
+  font-size: 14px;
+  line-height: 1.4;
+}
+.donor-dashboard-page .dashboard-metric-tile strong,
+.donor-dashboard-page .donor-currency-totals > div > strong {
+  line-height: 1.25;
+}
+
+@media (max-width: 700px) {
+  #main-content .frequency-switch button {
+    font-size: var(--supporting-size);
+    line-height: 1.35;
+  }
+  .public-site .announcement-bar {
+    height: auto;
+    min-height: 40px;
+    padding-block: 7px;
+  }
+  .public-site .announcement-inner {
+    min-height: 26px;
+  }
+  .public-site .together-bottom {
+    flex-wrap: wrap;
+  }
+  .public-site .together-bottom a {
+    white-space: normal;
+  }
+  .public-site .transparency-head,
+  .public-site .transparency-foot {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-block: 11px;
+  }
+  .public-site .footer-main-multipage .footer-heading {
+    min-height: 0;
+  }
+  .public-site .footer-bottom {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .donor-dashboard-header {
+    flex-wrap: wrap;
+    row-gap: 10px;
+    padding-block: 12px;
+  }
+  .donor-dashboard-header > div {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+}
+
+@media (max-width: 420px) {
+  #main-content .amount-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .secure-dashboard-shell .admin-footer-note {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}

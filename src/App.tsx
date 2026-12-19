@@ -1,0 +1,1550 @@
+import { type CSSProperties, FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import EvfcLogo from './EvfcLogo';
+import { AdminDashboard, DonorPortal } from './Dashboards';
+import { LeadershipDirectoryPage, LeadershipNotFound, LeadershipProfileLoading, LeadershipProfilePage, LeadershipShowcaseSection, type PublicLeadershipData, type PublicTeamMember } from './LeadershipShowcase';
+import {
+  ArrowDownRight,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  BookOpen,
+  Building2,
+  CalendarDays,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleHelp,
+  FileText,
+  Globe2,
+  HandHeart,
+  Heart,
+  Leaf,
+  LockKeyhole,
+  Mail,
+  MapPin,
+  Menu,
+  Phone,
+  ShieldCheck,
+  Sparkles,
+  UsersRound,
+  Wallet,
+  X,
+} from 'lucide-react';
+
+type Currency = 'NGN' | 'USD' | 'GBP' | 'EUR' | 'CAD';
+type Frequency = 'once' | 'monthly';
+type PageLink = { label: string; href: string };
+type PublicCmsSection = { type?: 'text' | 'image' | 'video' | 'cta' | 'columns'; heading?: string; body?: string; imageUrl?: string | null; imageAlt?: string | null; videoUrl?: string | null; linkLabel?: string | null; href?: string | null; items?: { heading: string; body: string }[] };
+type PublicCmsPage = { slug: string; title: string; content: { introduction?: string; sections?: PublicCmsSection[] }; metaTitle: string | null; metaDescription: string | null; publishedAt?: string | null };
+type PublicCmsStory = { slug: string; title: string; excerpt: string; body: string; imageUrl: string | null; imageAlt: string | null; publishedAt: string | null };
+type PublicCmsPost = { slug: string; title: string; excerpt: string; body: string; imageUrl: string | null; imageAlt: string | null; categoryName: string | null; publishedAt: string | null; metaTitle: string | null; metaDescription: string | null };
+type PublicCampaign = { slug: string; title: string; summary: string; description: string; targetAmountMinor: string | null; targetCurrency: string | null; startsAt: string | null; endsAt: string | null; publishedAt: string | null };
+type PublicPartner = { id: string; name: string; description: string | null; websiteUrl: string | null; logoUrl: string; sortOrder: number };
+type PublicPartnerShowcase = { eyebrow: string; headline: string; description: string; direction: 'LEFT' | 'RIGHT'; speedSeconds: number; layout: 'CAROUSEL' | 'GRID' };
+type PublicPartnerShowcaseData = { showcase: PublicPartnerShowcase | null; partners: PublicPartner[] };
+type PublicNavGroup = { title: string; links: PageLink[] };
+type PublicSiteSettings = { announcement?: string; contactEmail?: string; brand?: { palette?: string; tagline?: string }; navigation?: { main?: PublicNavGroup[]; footer?: PublicNavGroup[] } };
+
+const currencyLocales: Record<Currency, string> = {
+  NGN: 'en-NG', USD: 'en-US', GBP: 'en-GB', EUR: 'en-IE', CAD: 'en-CA',
+};
+const suggestedAmounts: Record<Currency, number[]> = {
+  NGN: [5000, 10000, 25000, 50000],
+  USD: [15, 30, 75, 150],
+  GBP: [10, 25, 50, 100],
+  EUR: [10, 25, 50, 100],
+  CAD: [15, 35, 75, 150],
+};
+
+function formatCurrency(amount: number, currency: Currency) {
+  return new Intl.NumberFormat(currencyLocales[currency], {
+    style: 'currency', currency,
+    maximumFractionDigits: currency === 'NGN' ? 0 : 2,
+    minimumFractionDigits: 0,
+  }).format(amount);
+}
+
+function Brand({ inverse = false }: { inverse?: boolean }) {
+  return (
+    <a className={`brand brand-logo${inverse ? ' brand-inverse' : ''}`} href="/" aria-label="Elegant Vision Foundation & Charity home">
+      <EvfcLogo />
+    </a>
+  );
+}
+
+function AnnouncementBar({ message }: { message?: string }) {
+  return (
+    <div className="announcement-bar">
+      <div className="announcement-inner">
+        <span><Sparkles size={14} strokeWidth={1.8} /> {message || 'A vision of hope. A mission of change.'}</span>
+        <span className="announcement-location"><Globe2 size={13} strokeWidth={1.8} /> Nigeria-focused · Guided by dignity</span>
+      </div>
+    </div>
+  );
+}
+
+function NavGroup({ title, links, onNavigate, open, onToggle }: {
+  title: string;
+  links: PageLink[];
+  onNavigate: () => void;
+  open: boolean;
+  onToggle: (title: string) => void;
+}) {
+  return (
+    <details className="nav-group" open={open}>
+      <summary
+        aria-expanded={open}
+        onClick={(event) => {
+          event.preventDefault();
+          onToggle(title);
+        }}
+      >
+        {title}<ChevronDown size={12} />
+      </summary>
+      <div className="nav-dropdown">
+        {links.map((link) => <a key={link.href} href={link.href} onClick={onNavigate}>{link.label}<ArrowUpRight size={13} /></a>)}
+      </div>
+    </details>
+  );
+}
+
+const defaultMainNavigation: PublicNavGroup[] = [
+  { title: 'About', links: [{ label: 'About EVFC', href: '/about' }, { label: 'Mission & vision', href: '/mission' }, { label: 'Leadership & team', href: '/leadership' }, { label: 'Contact', href: '/contact' }] },
+  { title: 'Our work', links: [{ label: 'What we do', href: '/what-we-do' }, { label: 'Projects', href: '/projects' }, { label: 'Campaigns', href: '/campaigns' }, { label: 'Our impact', href: '/impact' }, { label: 'Standing for justice', href: '/standing-for-justice' }, { label: 'Gallery', href: '/gallery' }] },
+  { title: 'Stories', links: [{ label: 'Stories of hope', href: '/stories' }, { label: 'A Call for Courage', href: '/a-call-for-courage' }, { label: 'News & articles', href: '/news' }, { label: 'Events', href: '/events' }] },
+  { title: 'Get involved', links: [{ label: 'Volunteer', href: '/volunteer' }, { label: 'Become a partner', href: '/partners' }, { label: 'Fundraise for EVFC', href: '/fundraise' }] },
+];
+
+function SiteHeader({ navigation = defaultMainNavigation }: { navigation?: PublicNavGroup[] }) {
+  const [scrolled, setScrolled] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [openNavGroup, setOpenNavGroup] = useState<string | null>(null);
+  const navRef = useRef<HTMLElement | null>(null);
+  const toggleNavGroup = (title: string) => setOpenNavGroup((current) => current === title ? null : title);
+  const closeMenu = () => {
+    setMobileMenuOpen(false);
+    setOpenNavGroup(null);
+  };
+  const toggleMobileMenu = () => {
+    setMobileMenuOpen((open) => !open);
+    setOpenNavGroup(null);
+  };
+
+  useEffect(() => {
+    const handleScroll = () => setScrolled(window.scrollY > 12);
+    handleScroll();
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
+
+  useEffect(() => {
+    if (!openNavGroup) return;
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      if (!navRef.current?.contains(event.target as Node)) setOpenNavGroup(null);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      navRef.current?.querySelector<HTMLElement>('.nav-group[open] > summary')?.focus();
+      setOpenNavGroup(null);
+    };
+    document.addEventListener('pointerdown', closeOnOutsidePointer);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsidePointer);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [openNavGroup]);
+
+  return (
+    <header className={`site-header${scrolled ? ' is-scrolled' : ''}`}>
+      <div className="site-header-inner">
+        <Brand />
+        <nav ref={navRef} className={`main-nav${mobileMenuOpen ? ' nav-open' : ''}`} aria-label="Main navigation">
+          {navigation.map((group) => <NavGroup key={group.title} title={group.title} open={openNavGroup === group.title} onToggle={toggleNavGroup} onNavigate={closeMenu} links={group.links} />)}
+          <a className="mobile-nav-donate" href="/donate" onClick={closeMenu}>Make a gift <ArrowUpRight size={15} /></a>
+        </nav>
+        <div className="header-actions">
+          <span className="language-chip" aria-label="Current language: English">EN <ChevronDown size={13} /></span>
+          <a className="button button-dark header-donate" href="/donate">Donate <ArrowUpRight size={15} /></a>
+          <button className="menu-toggle" type="button" aria-label={mobileMenuOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={mobileMenuOpen} onClick={toggleMobileMenu}>
+            {mobileMenuOpen ? <X size={21} /> : <Menu size={21} />}
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+}
+
+const defaultFooterNavigation: PublicNavGroup[] = [
+  { title: 'ABOUT & ACCOUNTABILITY', links: [{ label: 'About EVFC', href: '/about' }, { label: 'Mission & vision', href: '/mission' }, { label: 'Leadership & team', href: '/leadership' }, { label: 'Our impact', href: '/impact' }, { label: 'Contact us', href: '/contact' }, { label: 'Safeguarding', href: '/safeguarding' }, { label: 'Privacy policy', href: '/privacy' }] },
+  { title: 'OUR WORK', links: [{ label: 'What we do', href: '/what-we-do' }, { label: 'Projects', href: '/projects' }, { label: 'Campaigns', href: '/campaigns' }, { label: 'Standing for Justice', href: '/standing-for-justice' }, { label: 'Stories', href: '/stories' }, { label: 'News & articles', href: '/news' }, { label: 'Gallery', href: '/gallery' }] },
+  { title: 'TAKE PART', links: [{ label: 'Donate', href: '/donate' }, { label: 'Volunteer', href: '/volunteer' }, { label: 'Become a partner', href: '/partners' }, { label: 'Fundraise for EVFC', href: '/fundraise' }, { label: 'Events', href: '/events' }, { label: 'Donation policy', href: '/donation-policy' }, { label: 'Donor portal', href: '/donor' }] },
+];
+
+function SiteFooter({ contactEmail, footerGroups = defaultFooterNavigation, tagline }: { contactEmail?: string; footerGroups?: PublicNavGroup[]; tagline?: string }) {
+  return (
+    <>
+      <section className="footer-newsletter">
+        <div className="newsletter-inner page-container">
+          <div><span className="newsletter-kicker">STAY CONNECTED WITH EVFC</span><h2>Updates with purpose.</h2><p>Our news, programme updates and ways to take part will be shared here.</p></div>
+          <div className="newsletter-form newsletter-status" role="status"><span>EMAIL UPDATES ARE NOT OPEN YET</span><small>We will publish our official sign-up when it is ready.</small></div>
+        </div>
+      </section>
+      <footer className="site-footer">
+        <div className="footer-main page-container footer-main-multipage">
+          <div className="footer-brand-col"><Brand inverse /><p>{tagline || <>Hope. Dignity.<br />A better tomorrow.</>}</p><span className="footer-organization-note">We focus on dignity, opportunity and community wellbeing in Nigeria.</span></div>
+          {footerGroups.map((group) => <div className="footer-links-col" key={group.title}><span className="footer-heading">{group.title}</span>{group.links.map((link) => <a key={`${link.href}-${link.label}`} href={link.href}>{link.label}</a>)}</div>)}
+          <div className="footer-contact-col"><span className="footer-heading">STAY CONNECTED</span>{contactEmail ? <p>For enquiries, email <a href={`mailto:${contactEmail}`}>{contactEmail}</a>.</p> : <p>Our official contact channels are being confirmed. We will publish them here once approved.</p>}<span className="footer-contact-status"><span /> {contactEmail ? 'CONTACT EMAIL PUBLISHED' : 'CONTACT CHANNELS PENDING'}</span></div>
+        </div>
+        <div className="footer-bottom page-container"><span>© 2026 ELEGANT VISION FOUNDATION &amp; CHARITY</span><span>Made with care. Built on truth.</span><a href="/admin" className="admin-preview-link">Staff sign-in</a></div>
+      </footer>
+    </>
+  );
+}
+
+function SiteShell({ children }: { children: ReactNode }) {
+  const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
+  const slug = pathname === '/' ? 'home' : pathname.replace(/^\/+|\/+$/g, '').replaceAll('/', '-');
+  const isPrivateOrTransactionPage = pathname === '/donor' || pathname.startsWith('/donation/');
+  const isLeadershipRoute = pathname === '/leadership' || pathname.startsWith('/leadership/');
+  const leadershipSlug = pathname.startsWith('/leadership/') ? pathname.slice('/leadership/'.length) : '';
+  const [cmsPage, setCmsPage] = useState<PublicCmsPage | null>(null);
+  const [cmsStories, setCmsStories] = useState<PublicCmsStory[]>([]);
+  const [cmsPosts, setCmsPosts] = useState<PublicCmsPost[]>([]);
+  const [cmsArticle, setCmsArticle] = useState<PublicCmsPost | null>(null);
+  const [cmsCampaigns, setCmsCampaigns] = useState<PublicCampaign[]>([]);
+  const [partnerShowcase, setPartnerShowcase] = useState<PublicPartnerShowcaseData | null>(null);
+  const [leadershipData, setLeadershipData] = useState<PublicLeadershipData | null>(null);
+  const [leadershipMember, setLeadershipMember] = useState<PublicTeamMember | null>(null);
+  const [leadershipProfileLoaded, setLeadershipProfileLoaded] = useState(false);
+  const [settings, setSettings] = useState<PublicSiteSettings>({});
+
+  useEffect(() => {
+    let active = true;
+    setCmsPage(null);
+    setCmsStories([]);
+    setCmsPosts([]);
+    setCmsArticle(null);
+    setCmsCampaigns([]);
+    setPartnerShowcase(null);
+    setLeadershipData(null);
+    setLeadershipMember(null);
+    setLeadershipProfileLoaded(false);
+    const load = async () => {
+      const settingsRequest = fetch('/api/content/settings', { cache: 'no-store' })
+        .then((response) => response.ok ? response.json() as Promise<{ settings: PublicSiteSettings }> : null)
+        .then((payload) => { if (active && payload) setSettings(payload.settings || {}); })
+        .catch(() => undefined);
+      const pageRequest = !isPrivateOrTransactionPage && !isLeadershipRoute
+        ? fetch(`/api/content/pages/${encodeURIComponent(slug)}`, { cache: 'no-store' })
+          .then((response) => response.ok ? response.json() as Promise<{ page: PublicCmsPage }> : null)
+          .then((payload) => { if (active && payload?.page) setCmsPage(payload.page); })
+          .catch(() => undefined)
+        : Promise.resolve();
+      const storiesRequest = pathname === '/stories'
+        ? fetch('/api/content/stories', { cache: 'no-store' })
+          .then((response) => response.ok ? response.json() as Promise<{ stories: PublicCmsStory[] }> : null)
+          .then((payload) => { if (active && payload) setCmsStories(payload.stories || []); })
+          .catch(() => undefined)
+        : Promise.resolve();
+      const postsRequest = pathname === '/news' || pathname === '/' || pathname === '/home'
+        ? fetch('/api/content/posts', { cache: 'no-store' })
+          .then((response) => response.ok ? response.json() as Promise<{ posts: PublicCmsPost[] }> : null)
+          .then((payload) => { if (active && payload) setCmsPosts(payload.posts || []); })
+          .catch(() => undefined)
+        : Promise.resolve();
+      const postSlug = pathname.startsWith('/news/') ? pathname.slice('/news/'.length) : '';
+      const articleRequest = postSlug
+        ? fetch(`/api/content/posts/${encodeURIComponent(postSlug)}`, { cache: 'no-store' })
+          .then((response) => response.ok ? response.json() as Promise<{ post: PublicCmsPost }> : null)
+          .then((payload) => { if (active && payload?.post) setCmsArticle(payload.post); })
+          .catch(() => undefined)
+        : Promise.resolve();
+      const campaignsRequest = pathname === '/campaigns'
+        ? fetch('/api/content/campaigns', { cache: 'no-store' })
+          .then((response) => response.ok ? response.json() as Promise<{ campaigns: PublicCampaign[] }> : null)
+          .then((payload) => { if (active && payload) setCmsCampaigns(payload.campaigns || []); })
+          .catch(() => undefined)
+        : Promise.resolve();
+      const partnersRequest = pathname === '/' || pathname === '/home'
+        ? fetch('/api/content/partners', { cache: 'no-store' })
+          .then((response) => response.ok ? response.json() as Promise<PublicPartnerShowcaseData> : null)
+          .then((payload) => { if (active && payload) setPartnerShowcase(payload); })
+          .catch(() => undefined)
+        : Promise.resolve();
+      const leadershipRequest = pathname === '/' || pathname === '/leadership'
+        ? fetch('/api/content/leadership', { cache: 'no-store' })
+          .then((response) => response.ok ? response.json() as Promise<PublicLeadershipData> : null)
+          .then((payload) => { if (active && payload) setLeadershipData(payload); })
+          .catch(() => undefined)
+        : Promise.resolve();
+      const leadershipMemberRequest = leadershipSlug
+        ? fetch(`/api/content/leadership/${encodeURIComponent(leadershipSlug)}`, { cache: 'no-store' })
+          .then((response) => response.ok ? response.json() as Promise<{ member: PublicTeamMember }> : null)
+          .then((payload) => { if (active) { setLeadershipMember(payload?.member || null); setLeadershipProfileLoaded(true); } })
+          .catch(() => { if (active) setLeadershipProfileLoaded(true); })
+        : Promise.resolve();
+      await Promise.all([settingsRequest, pageRequest, storiesRequest, postsRequest, articleRequest, campaignsRequest, partnersRequest, leadershipRequest, leadershipMemberRequest]);
+    };
+    void load();
+    return () => { active = false; };
+  }, [isLeadershipRoute, isPrivateOrTransactionPage, leadershipSlug, pathname, slug]);
+
+  return (
+    <div className="public-site" data-theme={settings.brand?.palette || 'forest'}>
+      <a className="skip-link" href="#main-content">Skip to content</a>
+      <AnnouncementBar message={settings.announcement} />
+      <SiteHeader navigation={settings.navigation?.main || defaultMainNavigation} />
+      {cmsPage ? pathname === '/' ? <CmsHomePage page={cmsPage} partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : <CmsPublicPage page={cmsPage} /> : cmsArticle ? <CmsPostArticle post={cmsArticle} /> : pathname === '/stories' && cmsStories.length ? <CmsStoriesPage stories={cmsStories} /> : pathname === '/campaigns' && cmsCampaigns.length ? <CmsCampaignsPage campaigns={cmsCampaigns} /> : pathname === '/news' && cmsPosts.length ? <CmsPostsPage posts={cmsPosts} /> : pathname === '/' ? <HomePage partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : pathname === '/leadership' ? <LeadershipDirectoryPage data={leadershipData} /> : pathname.startsWith('/leadership/') ? leadershipProfileLoaded ? leadershipMember ? <LeadershipProfilePage member={leadershipMember} /> : <LeadershipNotFound /> : <LeadershipProfileLoading /> : children}
+      <SiteFooter contactEmail={settings.contactEmail} footerGroups={settings.navigation?.footer || defaultFooterNavigation} tagline={settings.brand?.tagline} />
+    </div>
+  );
+}
+
+function CmsHomePage({ page, partnerShowcase, leadership, news }: { page: PublicCmsPage; partnerShowcase: PublicPartnerShowcaseData | null; leadership: PublicLeadershipData | null; news: PublicCmsPost[] }) {
+  const title = page.title || 'Hope. Dignity. A better tomorrow.';
+  const introduction = page.content.introduction?.trim() || 'We focus on dignity, wellbeing and opportunity for children, families and communities in Nigeria.';
+  useEffect(() => {
+    document.title = page.metaTitle || `${page.title} — EVFC`;
+    const description = document.querySelector<HTMLMetaElement>('meta[name="description"]');
+    if (description) description.content = page.metaDescription || introduction;
+  }, [introduction, page]);
+  return <main id="main-content" className="cms-home-page"><section className="cms-home-hero"><div className="page-container"><p className="eyebrow eyebrow-light"><span className="eyebrow-line" /> ELEGANT VISION FOUNDATION &amp; CHARITY</p><h1>{title}</h1><p>{introduction}</p><div className="hero-actions"><a className="button button-gold" href="/donate">Be part of the change <ArrowUpRight size={16} /></a><a className="button button-outline-light" href="/about">Discover EVFC <ArrowRight size={15} /></a></div></div></section><section className="page-section"><div className="page-container cms-public-content">{page.content.sections?.map((section, index) => <CmsSection key={`${page.slug}-${index}`} section={section} fallbackTitle={page.title} />)}</div></section><LeadershipShowcaseSection data={leadership} /><PartnerShowcaseSection data={partnerShowcase} /><HomepageNewsSection posts={news} /></main>;
+}
+
+function PartnerShowcaseSection({ data }: { data: PublicPartnerShowcaseData | null }) {
+  const showcase = data?.showcase;
+  const carouselRef = useRef<HTMLDivElement>(null);
+  const [animateCarousel, setAnimateCarousel] = useState(false);
+  const partners = useMemo(() => (data?.partners || []).filter((partner) => partner.name && partner.logoUrl), [data?.partners]);
+  useEffect(() => {
+    const viewport = carouselRef.current;
+    if (!viewport || showcase?.layout !== 'CAROUSEL' || partners.length === 0) {
+      setAnimateCarousel(false);
+      return;
+    }
+    const group = viewport.querySelector<HTMLElement>('.partner-carousel-group:not([aria-hidden="true"])');
+    if (!group) return;
+    const measure = () => setAnimateCarousel(group.getBoundingClientRect().width > viewport.clientWidth + 1);
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(viewport);
+    observer?.observe(group);
+    window.addEventListener('resize', measure);
+    return () => { observer?.disconnect(); window.removeEventListener('resize', measure); };
+  }, [partners, showcase?.layout]);
+  if (!showcase) return null;
+  const duration = Number.isFinite(showcase.speedSeconds) ? Math.min(80, Math.max(12, showcase.speedSeconds)) : 32;
+  return <section className={`partner-showcase partner-showcase-${showcase.layout.toLowerCase()}`} id="home-partners" aria-labelledby="partner-showcase-title">
+    <div className="partner-showcase-pattern" aria-hidden="true" />
+    <div className="partner-showcase-heading page-container"><p className="partner-showcase-eyebrow"><span />{showcase.eyebrow}</p><h2 id="partner-showcase-title">{showcase.headline}</h2><p>{showcase.description}</p></div>
+    {partners.length === 0
+      ? <p className="partner-showcase-empty" role="status">Only confirmed and approved partner organizations will appear here.</p>
+      : showcase.layout === 'GRID'
+        ? <div className="partner-logo-grid page-container">{partners.map((partner) => <PartnerLogoCard key={partner.id} partner={partner} />)}</div>
+        : <div className="partner-carousel-wrap" ref={carouselRef} role="region" aria-label="EVFC approved partners" tabIndex={0}>
+          <div className={`partner-carousel-track partner-carousel-${showcase.direction.toLowerCase()}${animateCarousel ? '' : ' partner-carousel-static'}`} style={{ '--partner-loop-duration': `${duration}s` } as CSSProperties}>
+            <div className="partner-carousel-group">{partners.map((partner) => <PartnerLogoCard key={partner.id} partner={partner} />)}</div>
+            <div className="partner-carousel-group" aria-hidden="true">{partners.map((partner) => <PartnerLogoCard key={`copy-${partner.id}`} partner={partner} duplicate />)}</div>
+          </div>
+        </div>}
+  </section>;
+}
+
+function PartnerLogoCard({ partner, duplicate = false }: { partner: PublicPartner; duplicate?: boolean }) {
+  const cardContent = <><span className="partner-logo-frame"><img src={partner.logoUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" /></span><span className="partner-logo-copy"><strong>{partner.name}</strong>{partner.description && <span className="partner-logo-description">{partner.description}</span>}{partner.websiteUrl && <span className="partner-logo-website">Official website <ArrowUpRight size={13} /></span>}</span></>;
+  return partner.websiteUrl
+    ? <a className="partner-logo-card" href={partner.websiteUrl} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" aria-label={`${partner.name} official website`} tabIndex={duplicate ? -1 : undefined}>{cardContent}</a>
+    : <article className="partner-logo-card">{cardContent}</article>;
+}
+
+function CmsPublicPage({ page }: { page: PublicCmsPage }) {
+  const introduction = page.content.introduction?.trim() || page.content.sections?.[0]?.body || 'We will add confirmed information to this page when it is ready to publish.';
+  useEffect(() => {
+    const title = page.metaTitle || `${page.title} — EVFC`;
+    const descriptionText = page.metaDescription || introduction;
+    document.title = title;
+    const description = document.querySelector<HTMLMetaElement>('meta[name="description"]');
+    if (description) description.content = descriptionText;
+    const openGraphTitle = document.querySelector<HTMLMetaElement>('meta[property="og:title"]');
+    if (openGraphTitle) openGraphTitle.content = title;
+    const openGraphDescription = document.querySelector<HTMLMetaElement>('meta[property="og:description"]');
+    if (openGraphDescription) openGraphDescription.content = descriptionText;
+  }, [introduction, page]);
+  return <main id="main-content" className="inner-page cms-public-page"><PageHero kicker="FROM EVFC" crumb={page.title} title={page.title} description={introduction} /><section className="page-section"><div className="page-container cms-public-content">{page.content.sections?.map((section, index) => <CmsSection key={`${page.slug}-${index}`} section={section} fallbackTitle={page.title} />)}</div></section></main>;
+}
+
+function CmsSection({ section, fallbackTitle }: { section: PublicCmsSection; fallbackTitle: string }) {
+  const type = section.type || 'text';
+  return <article className={`cms-public-section cms-public-section-${type}`}>
+    {section.heading && <h2>{section.heading}</h2>}
+    {section.body && <p>{section.body}</p>}
+    {type === 'image' && section.imageUrl && <figure><img src={section.imageUrl} alt={section.imageAlt || ''} loading="lazy" referrerPolicy="no-referrer" />{section.imageAlt && <figcaption>{section.imageAlt}</figcaption>}</figure>}
+    {type === 'video' && section.videoUrl && <SafeCmsVideo url={section.videoUrl} title={section.heading || fallbackTitle} />}
+    {type === 'cta' && section.href && <a className="button button-dark cms-public-cta" href={section.href}>{section.linkLabel || 'Learn more'} <ArrowUpRight size={15} /></a>}
+    {type === 'columns' && section.items && <div className="cms-public-columns">{section.items.map((item, index) => <article key={`${item.heading}-${index}`}><h3>{item.heading}</h3><p>{item.body}</p></article>)}</div>}
+  </article>;
+}
+
+function SafeCmsVideo({ url, title }: { url: string; title: string }) {
+  const embed = getCmsEmbedUrl(url);
+  if (!embed) return null;
+  return <iframe className="cms-public-video" src={embed} title={title} loading="lazy" referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-presentation" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen />;
+}
+function getCmsEmbedUrl(value: string) {
+  try {
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase().replace(/^www\./, '');
+    if (url.protocol !== 'https:') return '';
+    if (host === 'youtu.be') { const id = url.pathname.match(/^\/([\w-]{11})\/?$/)?.[1]; return id ? `https://www.youtube-nocookie.com/embed/${id}` : ''; }
+    if (host === 'youtube.com' || host === 'm.youtube.com') { const id = url.searchParams.get('v') || url.pathname.match(/^\/(?:embed|shorts)\/([\w-]{11})$/)?.[1] || ''; return /^[\w-]{11}$/.test(id) ? `https://www.youtube-nocookie.com/embed/${id}` : ''; }
+    if (host === 'youtube-nocookie.com') { const id = url.pathname.match(/^\/embed\/([\w-]{11})$/)?.[1]; return id ? `https://www.youtube-nocookie.com/embed/${id}` : ''; }
+    if (host === 'vimeo.com' || host === 'player.vimeo.com') { const id = url.pathname.match(/(?:^|\/)(\d{6,12})\/?$/)?.[1]; return id ? `https://player.vimeo.com/video/${id}` : ''; }
+    return '';
+  } catch { return ''; }
+}
+
+function CmsPostsPage({ posts }: { posts: PublicCmsPost[] }) {
+  useEffect(() => { document.title = 'News & Articles — EVFC'; }, []);
+  return <main id="main-content" className="inner-page cms-public-page"><PageHero kicker="NEWS &amp; ARTICLES" crumb="News" title={<>Updates with <em>purpose.</em></>} description="Read verified news and updates from Elegant Vision Foundation & Charity." /><section className="page-section"><div className="page-container cms-news-grid">{posts.map((post) => <article className="cms-news-card" key={post.slug}>{post.imageUrl && <a href={`/news/${post.slug}`}><img src={post.imageUrl} alt={post.imageAlt || ''} loading="lazy" referrerPolicy="no-referrer" /></a>}<div><span className="proposal-label proposal-label-green">{post.categoryName || 'EVFC UPDATE'}</span><h2><a href={`/news/${post.slug}`}>{post.title}</a></h2><p className="cms-news-excerpt">{post.excerpt}</p><a className="text-link" href={`/news/${post.slug}`}>Read article <ArrowRight size={14} /></a></div></article>)}</div></section></main>;
+}
+
+function HomepageNewsSection({ posts }: { posts: PublicCmsPost[] }) {
+  const latest = posts.slice(0, 3);
+  return <section className="home-news-section section-pad" aria-labelledby="home-news-title"><div className="page-container"><div className="home-news-heading"><div><p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> NEWS &amp; UPDATES</p><h2 id="home-news-title">News with <em>purpose.</em></h2><p>Verified updates from Elegant Vision Foundation &amp; Charity.</p></div><a className="text-link" href="/news">All news &amp; articles <ArrowRight size={15} /></a></div>{latest.length ? <div className="home-news-grid">{latest.map((post) => <article className="home-news-card" key={post.slug}>{post.imageUrl && <a className="home-news-image" href={`/news/${encodeURIComponent(post.slug)}`} tabIndex={-1} aria-hidden="true"><img src={post.imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /></a>}<div className="home-news-card-copy"><span className="home-news-kicker">{post.categoryName || 'EVFC UPDATE'}{post.publishedAt ? ` · ${new Intl.DateTimeFormat('en-NG', { dateStyle: 'medium' }).format(new Date(post.publishedAt))}` : ''}</span><h3><a href={`/news/${encodeURIComponent(post.slug)}`}>{post.title}</a></h3><p>{post.excerpt}</p><a className="text-link" href={`/news/${encodeURIComponent(post.slug)}`}>Read update <ArrowRight size={14} /></a></div></article>)}</div> : <div className="home-news-empty" role="status"><span>UPDATES ARE BEING PREPARED</span><p>No approved news articles have been published yet. Verified EVFC updates will appear here once ready.</p><a href="/news">Visit News &amp; Articles <ArrowRight size={14} /></a></div>}</div></section>;
+}
+
+function CmsPostArticle({ post }: { post: PublicCmsPost }) {
+  const description = post.metaDescription || post.excerpt;
+  useEffect(() => {
+    document.title = post.metaTitle || `${post.title} — EVFC`;
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="description"]');
+    if (meta) meta.content = description;
+  }, [description, post]);
+  return <main id="main-content" className="inner-page cms-public-page"><PageHero kicker={post.categoryName || 'EVFC NEWS'} crumb="News article" title={post.title} description={post.excerpt} /><section className="page-section"><article className="page-container cms-news-article">{post.imageUrl && <img src={post.imageUrl} alt={post.imageAlt || ''} loading="lazy" referrerPolicy="no-referrer" />}<div className="cms-news-article-meta"><span>{post.categoryName || 'EVFC UPDATE'}</span>{post.publishedAt && <time dateTime={post.publishedAt}>{new Intl.DateTimeFormat('en-NG', { dateStyle: 'long' }).format(new Date(post.publishedAt))}</time>}</div>{post.body.split(/\n+/).map((paragraph, index) => paragraph.trim() ? <p key={index}>{paragraph.trim()}</p> : null)}<a className="text-link" href="/news"><ArrowLeft size={14} /> Back to News &amp; Articles</a></article></section></main>;
+}
+
+function CmsStoriesPage({ stories }: { stories: PublicCmsStory[] }) {
+  return <main id="main-content" className="inner-page cms-public-page"><PageHero kicker="STORIES FROM OUR COMMUNITY" crumb="Stories" title={<>Stories, shared with <em>care.</em></>} description="We share stories with accuracy, informed consent and respect for each person’s agency, privacy and dignity." /><section className="page-section"><div className="page-container cms-story-grid">{stories.map((story) => <article className="cms-story-card" key={story.slug}>{story.imageUrl && <img src={story.imageUrl} alt={story.imageAlt || ''} loading="lazy" referrerPolicy="no-referrer" />}<div><span className="proposal-label proposal-label-green">EVFC STORY</span><h2>{story.title}</h2><p className="cms-story-excerpt">{story.excerpt}</p>{story.body.split(/\n+/).map((paragraph, index) => paragraph.trim() ? <p key={`${story.slug}-${index}`}>{paragraph.trim()}</p> : null)}</div></article>)}</div></section></main>;
+}
+
+function CmsCampaignsPage({ campaigns }: { campaigns: PublicCampaign[] }) {
+  return <main id="main-content" className="inner-page cms-public-page"><PageHero kicker="CURRENT EVFC APPEALS" crumb="Campaigns" title={<>Campaigns, shaped by <em>purpose.</em></>} description="Explore the appeals EVFC has open for support. Each published campaign explains its purpose and displays any confirmed target or closing date." /><section className="page-section"><div className="page-container cms-campaign-grid">{campaigns.map((campaign) => <article className="cms-campaign-card" key={campaign.slug}><span className="proposal-label proposal-label-green">OPEN EVFC CAMPAIGN</span><h2>{campaign.title}</h2><p className="cms-campaign-summary">{campaign.summary}</p><p>{campaign.description}</p>{campaign.targetAmountMinor && campaign.targetCurrency && <div className="cms-campaign-target"><span>Campaign target</span><strong>{formatPublicCampaignTarget(campaign.targetAmountMinor, campaign.targetCurrency)}</strong></div>}{campaign.endsAt && <p className="cms-campaign-date">Campaign end date · {new Intl.DateTimeFormat('en-NG', { dateStyle: 'medium' }).format(new Date(campaign.endsAt))}</p>}</article>)}</div></section></main>;
+}
+
+function formatPublicCampaignTarget(amountMinor: string, currency: string) {
+  const amount = Number(amountMinor) / 100;
+  if (!Number.isFinite(amount)) return 'Target not available';
+  try { return new Intl.NumberFormat('en', { style: 'currency', currency, maximumFractionDigits: 2 }).format(amount); }
+  catch { return `${currency} ${amount.toFixed(2)}`; }
+}
+
+function DonationForm({ compact = false }: { compact?: boolean }) {
+  const [frequency, setFrequency] = useState<Frequency>('once');
+  const [currency, setCurrency] = useState<Currency>('NGN');
+  const [selectedAmount, setSelectedAmount] = useState<number | null>(10000);
+  const [customAmount, setCustomAmount] = useState('');
+  const [cause, setCause] = useState('General support');
+  const [anonymous, setAnonymous] = useState(false);
+  const [donorName, setDonorName] = useState('');
+  const [donorEmail, setDonorEmail] = useState('');
+  const [donorPhone, setDonorPhone] = useState('');
+  const [notice, setNotice] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [paymentConfig, setPaymentConfig] = useState<{ paymentsEnabled: boolean; supportedCurrencies: Currency[]; recurringEnabled: boolean } | null>(null);
+  const amount = selectedAmount ?? Number(customAmount);
+  const amountIsValid = Number.isFinite(amount) && amount > 0;
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/payments/config', { cache: 'no-store' })
+      .then(async (response) => {
+        if (!response.ok) throw new Error('PAYMENT_STATUS_UNAVAILABLE');
+        return await response.json() as { paymentsEnabled: boolean; supportedCurrencies: Currency[]; recurringEnabled: boolean };
+      })
+      .then((config) => { if (active) setPaymentConfig(config); })
+      .catch(() => { if (active) setPaymentConfig({ paymentsEnabled: false, supportedCurrencies: [], recurringEnabled: false }); });
+    return () => { active = false; };
+  }, []);
+
+  const paymentReadyForCurrency = paymentConfig?.paymentsEnabled === true && paymentConfig.supportedCurrencies.includes(currency);
+  const canSubmit = paymentReadyForCurrency && amountIsValid && !isSubmitting && (frequency === 'once' || paymentConfig?.recurringEnabled === true);
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (isSubmitting) return;
+    if (!amountIsValid) { setNotice('Please choose or enter a valid gift amount to continue.'); return; }
+    if (!paymentReadyForCurrency) {
+      setNotice('Secure giving is not currently available for this currency. No gift or contact information has been submitted.');
+      return;
+    }
+    if (frequency === 'monthly' && !paymentConfig?.recurringEnabled) {
+      setNotice('Monthly giving is not currently available. No gift has been submitted.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    let donationRequestStarted = false;
+    try {
+      const configResponse = await fetch('/api/payments/config', { cache: 'no-store' });
+      if (!configResponse.ok) {
+        setNotice('We could not check online giving availability. No gift or contact information has been submitted.');
+        return;
+      }
+      const config = await configResponse.json() as { paymentsEnabled: boolean; supportedCurrencies: Currency[]; recurringEnabled: boolean };
+      setPaymentConfig(config);
+      if (!config.paymentsEnabled) {
+        setNotice('Online giving is currently unavailable. No gift or contact information has been submitted.');
+        return;
+      }
+      if (frequency === 'monthly' && !config.recurringEnabled) {
+        setNotice('Monthly giving is not currently available. No gift has been submitted.');
+        return;
+      }
+      if (!config.supportedCurrencies.includes(currency)) {
+        setNotice(`${currency} giving is not available through the current payment account. No gift has been submitted.`);
+        return;
+      }
+      const designation = cause.startsWith('Education') ? 'education' : cause.startsWith('Health') ? 'health' : cause.startsWith('Community') || cause.startsWith('Women') ? 'community' : 'general';
+      donationRequestStarted = true;
+      const paymentResponse = await fetch('/api/donations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          amount, currency, frequency, designation,
+          donor: { email: donorEmail, name: anonymous ? undefined : donorName, phone: donorPhone || undefined, anonymous },
+        }),
+      });
+      const payload = await paymentResponse.json() as { checkoutUrl?: string; message?: string; error?: string };
+      if (paymentResponse.ok && payload.checkoutUrl) {
+        const checkout = new URL(payload.checkoutUrl);
+        if (checkout.protocol === 'https:' && checkout.hostname === 'checkout.paystack.com') {
+          window.location.assign(checkout.toString());
+          return;
+        }
+        setNotice('The payment provider returned an invalid checkout address. No redirect was made.');
+        return;
+      }
+      setNotice(payload.message || 'Payment setup could not be completed. No payment has been confirmed.');
+    } catch {
+      setNotice(donationRequestStarted
+        ? 'We could not confirm the checkout response. Please check your payment account before trying again.'
+        : 'We could not confirm online giving availability. No gift or contact information has been submitted.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+  const changeCurrency = (value: Currency) => { setCurrency(value); setSelectedAmount(suggestedAmounts[value][1]); setCustomAmount(''); setNotice(''); };
+
+  return (
+    <>
+      <div className={`donation-card${compact ? ' donation-card-compact' : ''}`}>
+        <div className="donation-card-head"><div><span className="card-kicker">YOUR GENEROSITY, YOUR WAY</span><h3>Choose your gift</h3></div><span className="donation-leaf"><Leaf size={18} /></span></div>
+        <form className="donation-form" onSubmit={handleSubmit}>
+          <div className="frequency-switch" role="group" aria-label="Gift frequency">
+            <button type="button" className={frequency === 'once' ? 'selected' : ''} aria-pressed={frequency === 'once'} onClick={() => setFrequency('once')}>One-time</button>
+            <button type="button" className={frequency === 'monthly' ? 'selected' : ''} aria-pressed={frequency === 'monthly'} disabled={!paymentConfig?.recurringEnabled} onClick={() => setFrequency('monthly')}>Monthly <span className="frequency-spark">{paymentConfig?.recurringEnabled ? '✳' : 'Not available'}</span></button>
+          </div>
+          <div className="donation-field-row"><label className="field-label" htmlFor={compact ? 'home-currency' : 'page-currency'}>Currency</label><div className="select-wrap currency-select-wrap"><select id={compact ? 'home-currency' : 'page-currency'} value={currency} onChange={(event) => changeCurrency(event.target.value as Currency)}><option value="NGN" disabled={paymentConfig?.paymentsEnabled === true && !paymentConfig.supportedCurrencies.includes('NGN')}>NGN · Nigerian naira</option><option value="USD" disabled={paymentConfig?.paymentsEnabled === true && !paymentConfig.supportedCurrencies.includes('USD')}>USD · US dollar</option><option value="GBP" disabled={paymentConfig?.paymentsEnabled === true && !paymentConfig.supportedCurrencies.includes('GBP')}>GBP · British pound</option><option value="EUR" disabled={paymentConfig?.paymentsEnabled === true && !paymentConfig.supportedCurrencies.includes('EUR')}>EUR · Euro</option><option value="CAD" disabled={paymentConfig?.paymentsEnabled === true && !paymentConfig.supportedCurrencies.includes('CAD')}>CAD · Canadian dollar</option></select><ChevronDown size={15} aria-hidden="true" /></div></div>
+          <div className="amount-grid" aria-label="Choose a gift amount">{suggestedAmounts[currency].map((value) => <button key={value} type="button" className={`amount-option${selectedAmount === value ? ' is-selected' : ''}`} aria-pressed={selectedAmount === value} onClick={() => { setSelectedAmount(value); setCustomAmount(''); setNotice(''); }}>{formatCurrency(value, currency)}</button>)}</div>
+          <label className="field-label custom-label" htmlFor={compact ? 'home-custom-amount' : 'page-custom-amount'}>Or enter a custom amount</label>
+          <div className="custom-amount-wrap"><span>{currency}</span><input id={compact ? 'home-custom-amount' : 'page-custom-amount'} type="number" min="1" step={currency === 'NGN' ? '1' : '0.01'} inputMode="decimal" placeholder="Enter amount" value={customAmount} onChange={(event) => { setCustomAmount(event.target.value); setSelectedAmount(null); setNotice(''); }} aria-describedby={compact ? 'home-amount-note' : 'page-amount-note'} /></div>
+          <p className="amount-note" id={compact ? 'home-amount-note' : 'page-amount-note'} role="status">
+            {paymentConfig === null
+              ? 'Checking online giving availability…'
+              : !paymentConfig.paymentsEnabled
+                ? 'Online giving is currently unavailable. No payment or contact information will be submitted.'
+                : !paymentReadyForCurrency
+                  ? `${currency} giving is not available. Choose an accepted currency: ${paymentConfig.supportedCurrencies.join(', ')}.`
+                  : 'You will confirm your gift through secure Paystack checkout. Card details are entered only on Paystack, not on EVFC’s website.'}
+          </p>
+          <label className="field-label cause-label" htmlFor={compact ? 'home-cause' : 'page-cause'}>Which priority area interests you most?</label>
+          <div className="select-wrap"><select id={compact ? 'home-cause' : 'page-cause'} value={cause} onChange={(event) => { setCause(event.target.value); setNotice(''); }}><option>General support</option><option>Education &amp; opportunity</option><option>Health &amp; wellbeing</option><option>Women &amp; youth empowerment</option><option>Community &amp; social support</option></select><ChevronDown size={15} aria-hidden="true" /></div>
+          <p className="amount-note">Your selection records an area of interest; it does not restrict your gift to a specific programme or project.</p>
+          <div className="donor-details">
+            <div className="input-pair">
+              <label className="sr-only" htmlFor={compact ? 'home-donor-name' : 'page-donor-name'}>Your name</label>
+              <input id={compact ? 'home-donor-name' : 'page-donor-name'} type="text" autoComplete="name" placeholder={anonymous ? 'Name hidden for anonymous gift' : 'Full name'} required={!anonymous} disabled={anonymous || !paymentReadyForCurrency} value={donorName} onChange={(event) => setDonorName(event.target.value)} />
+              <label className="sr-only" htmlFor={compact ? 'home-donor-email' : 'page-donor-email'}>Email address</label>
+              <input id={compact ? 'home-donor-email' : 'page-donor-email'} type="email" autoComplete="email" placeholder="Email address" required disabled={!paymentReadyForCurrency} value={donorEmail} onChange={(event) => setDonorEmail(event.target.value)} />
+            </div>
+            <label className="sr-only" htmlFor={compact ? 'home-donor-phone' : 'page-donor-phone'}>Phone number (optional)</label>
+            <input className="optional-phone-input" id={compact ? 'home-donor-phone' : 'page-donor-phone'} type="tel" autoComplete="tel" placeholder="Phone number (optional)" disabled={!paymentReadyForCurrency} value={donorPhone} onChange={(event) => setDonorPhone(event.target.value)} />
+            <label className="anonymous-check"><input type="checkbox" checked={anonymous} disabled={!paymentReadyForCurrency} onChange={(event) => setAnonymous(event.target.checked)} /><span className="checkmark"><Check size={12} /></span><span>Keep my gift anonymous</span></label>
+          </div>
+          <button className="button button-gold donation-submit" type="submit" disabled={!canSubmit}>
+            {isSubmitting ? 'Checking payment options…' : paymentConfig === null ? 'Checking online giving…' : !paymentConfig.paymentsEnabled ? 'Online giving unavailable' : !paymentReadyForCurrency ? 'Currency not available' : frequency === 'monthly' && !paymentConfig.recurringEnabled ? 'Monthly giving unavailable' : 'Continue to secure checkout'} <ArrowRight size={17} />
+          </button>
+          {notice && <p className="donation-status-message" role="status">{notice}</p>}
+          <p className="form-footnote"><LockKeyhole size={13} /> When online giving is available, card details are entered only on Paystack’s checkout, never on this website.</p>
+          <p className="donation-privacy-note">When giving is available, EVFC receives your name (unless you choose anonymity), email, optional phone, gift amount, currency and area preference to set up and record the transaction. Paystack receives the information needed to process checkout. <a href="/privacy">Read our privacy notice status</a>.</p>
+        </form>
+      </div>
+    </>
+  );
+}
+
+const causeAreas = [
+  { slug: 'education', title: 'Education & child development', short: 'A focus on learning and development for children and young people facing barriers to education.', icon: BookOpen, image: 'https://images.unsplash.com/photo-1509062522246-3755977927d7?auto=format&fit=crop&w=1100&q=85' },
+  { slug: 'health', title: 'Health awareness & access', short: 'A focus on health awareness and more equitable access to appropriate, quality services.', icon: Heart, image: 'https://images.unsplash.com/photo-1509099836639-18ba1795216d?auto=format&fit=crop&w=1100&q=85' },
+  { slug: 'women-youth-empowerment', title: 'Women & youth empowerment', short: 'A focus on skills, agency and economic opportunity for women and young people.', icon: UsersRound },
+  { slug: 'social-support', title: 'Social support & community wellbeing', short: 'A focus on practical, dignified support and stronger wellbeing for families and communities.', icon: HandHeart, image: 'https://images.unsplash.com/photo-1559027615-cd4628902d4a?auto=format&fit=crop&w=1100&q=85' },
+];
+
+function PageHero({ kicker, title, description, crumb }: { kicker: string; title: ReactNode; description: string; crumb: string }) {
+  return (
+    <section className="inner-hero">
+      <div className="inner-hero-ornament" aria-hidden="true"><span>EVFC</span></div>
+      <div className="page-container inner-hero-content">
+        <div className="breadcrumbs"><a href="/">Home</a><ChevronRight size={12} /><span>{crumb}</span></div>
+        <p className="eyebrow eyebrow-light"><span className="eyebrow-line" /> {kicker}</p>
+        <h1>{title}</h1>
+        <p className="inner-hero-description">{description}</p>
+      </div>
+      <div className="inner-hero-bottom"><span>HOPE · DIGNITY · A BETTER TOMORROW</span><span>EVFC / {crumb.toUpperCase()}</span></div>
+    </section>
+  );
+}
+
+function PageIntro({ kicker, title, children }: { kicker?: string; title: ReactNode; children: ReactNode }) {
+  return <div className="page-intro-block"><div>{kicker && <p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> {kicker}</p>}<h2>{title}</h2></div><div className="page-intro-copy">{children}</div></div>;
+}
+
+function StatusNote({ children, tone = 'light' }: { children: ReactNode; tone?: 'light' | 'dark' }) {
+  return <div className={`status-note status-note-${tone}`}><span><CircleHelp size={17} /></span><p>{children}</p></div>;
+}
+
+function HomePage({ partnerShowcase = null, leadership = null, news = [] }: { partnerShowcase?: PublicPartnerShowcaseData | null; leadership?: PublicLeadershipData | null; news?: PublicCmsPost[] }) {
+  return (
+    <main id="main-content" className="home-page">
+      <section className="hero" aria-labelledby="hero-title">
+        <video className="hero-video" autoPlay muted loop playsInline preload="metadata" poster="/media/tbc-slider-poster.jpg" aria-hidden="true" tabIndex={-1}>
+          <source src="/media/tbc-slider-video.mp4" type="video/mp4" />
+        </video>
+        <div className="hero-shade" /><div className="hero-grain" aria-hidden="true" />
+        <div className="hero-content page-container"><div className="hero-copy"><div className="eyebrow eyebrow-light"><span className="eyebrow-line" /> ELEGANT VISION FOUNDATION &amp; CHARITY</div><h1 id="hero-title">Dignity opens the door to <em>possibility.</em></h1><p>We are Elegant Vision Foundation &amp; Charity (EVFC), an organisation focused on dignity, wellbeing and opportunity for children, families and communities in Nigeria.</p><div className="hero-actions"><a className="button button-gold" href="/donate">Be part of the change <ArrowUpRight size={17} /></a><a className="button button-outline-light" href="/about">Discover EVFC <ArrowRight size={16} /></a><a className="hero-watch-link" href="#home-videos"><ArrowDownRight size={16} /> Video updates <ArrowRight size={13} /></a></div></div><div className="hero-bottomline"><span className="hero-image-caption"><span className="caption-dot" /> Illustrative video</span><a href="#home-intro" className="hero-scroll" aria-label="Scroll to discover our approach"><span>SCROLL TO DISCOVER</span><ArrowDownRight size={17} /></a><span className="hero-index">01 <span /> HOME</span></div></div>
+        <div className="hero-side-note" aria-hidden="true"><span>HOPE · DIGNITY · A BETTER TOMORROW</span></div>
+      </section>
+      <div className="ribbon-bar"><div className="ribbon-inner"><span>Compassion, with purpose</span><i /><span>People before statistics</span><i /><span>Progress with accountability</span><i /><span className="ribbon-last">Hope that moves forward</span></div></div>
+
+      <section className="intro-section section-pad" id="home-intro">
+        <div className="intro-grid page-container"><div className="intro-aside"><span className="section-index">01 / OUR APPROACH</span><div className="intro-aside-mark"><Leaf size={28} strokeWidth={1.25} /><span>PEOPLE</span><span>WITH CARE</span></div></div><div className="intro-main"><p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> HOPE. DIGNITY. A BETTER TOMORROW.</p><h2>Good intentions deserve <em>thoughtful action.</em></h2><div className="intro-bottom"><p className="intro-lead">Our priorities are education, health, social support, and the empowerment of women and young people. We believe lasting progress begins with listening, partnership, respect for local knowledge and responsible action.</p><a className="text-link" href="/about">Get to know EVFC <ArrowUpRight size={16} /></a></div></div></div>
+        <div className="values-row page-container"><article className="value-item"><span className="value-icon"><Heart size={20} strokeWidth={1.55} /></span><div><h3>People, always</h3><p>Every person deserves to be met with care, respect and dignity.</p></div></article><article className="value-item"><span className="value-icon"><BookOpen size={20} strokeWidth={1.55} /></span><div><h3>Integrity in every detail</h3><p>We communicate clearly, steward resources responsibly and report only what we can substantiate.</p></div></article><article className="value-item"><span className="value-icon"><Leaf size={20} strokeWidth={1.55} /></span><div><h3>Progress built to last</h3><p>We value community insight, practical solutions and learning that strengthens future work.</p></div></article></div>
+      </section>
+
+
+
+      <section className="focus-section section-pad"><div className="section-heading page-container"><div><p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> OUR PRIORITIES</p><h2>What we do starts with <em>people and opportunity.</em></h2></div><p className="section-heading-copy">Our strategic priorities bring together education, health, women and youth empowerment, and social support. We will share programme details and results when they are confirmed and reviewed.</p></div><div className="focus-grid page-container">{causeAreas.map((cause, index) => { const Icon = cause.icon; return <article className={`focus-card${index === 0 ? ' focus-card-large' : ''}`} key={cause.slug}><img src={cause.image || 'https://images.unsplash.com/photo-1559027615-cd4628902d4a?auto=format&fit=crop&w=1100&q=85'} alt={`Illustrative image representing EVFC’s ${cause.title.toLowerCase()} priority`} loading="lazy" /><div className="focus-card-overlay" /><div className="focus-card-top"><span>PRIORITY 0{index + 1}</span><span className="focus-icon"><Icon size={18} /></span></div><div className="focus-card-content"><span className="proposal-label">STRATEGIC PRIORITY</span><h3>{cause.title}</h3><p>{cause.short}</p><a href={`/causes/${cause.slug}`}>Read about this priority <ArrowUpRight size={15} /></a></div></article>; })}</div><div className="focus-disclaimer page-container"><span className="disclaimer-mark"><CircleHelp size={16} /></span><p><strong>Our commitment to clear reporting:</strong> These priorities guide our direction. We will publish programme scope, partners, budgets and results once each has been confirmed and approved for public reporting. <a href="/what-we-do">Explore all our priorities <ArrowRight size={13} /></a></p></div></section>
+
+      <section className="giving-section" id="home-giving"><div className="giving-decoration" aria-hidden="true"><span>EVFC</span></div><div className="giving-layout page-container"><div className="giving-copy"><p className="eyebrow eyebrow-light"><span className="eyebrow-line" /> MAKE A DIFFERENCE</p><h2>Give with intention.<br /><em>Make room for hope.</em></h2><p className="giving-lead">Your generosity helps advance our priorities and strengthen community wellbeing. Every gift deserves careful stewardship and clear information.</p><div className="giving-reassurance"><span className="reassurance-icon"><ShieldCheck size={19} /></span><div><strong>Responsible giving</strong><p>We are committed to explaining each appeal, verifying payments and reporting confirmed progress.</p></div></div><div className="currency-note"><Globe2 size={15} /> Currency availability is confirmed before secure checkout</div><a className="giving-details-link" href="/donate">Explore the donation experience <ArrowRight size={15} /></a></div><DonationForm compact /></div><div className="giving-bottom page-container"><span>THE ELEGANT VISION FOUNDATION &amp; CHARITY</span><span>GIVING IS A CHOICE. TRUST IS OUR RESPONSIBILITY.</span></div></section>
+
+      <section className="impact-section"><div className="impact-orb impact-orb-one" aria-hidden="true" /><div className="impact-orb impact-orb-two" aria-hidden="true" /><div className="impact-layout page-container"><div className="impact-copy"><p className="eyebrow eyebrow-light"><span className="eyebrow-line" /> TRUST, TRANSPARENCY &amp; ACCOUNTABILITY</p><h2>Trust is built in <em>the details.</em></h2><p>Accountability is part of our work. We are committed to publishing information supported by records, explaining what the figures mean and updating our reporting as it is reviewed.</p><div className="impact-signature"><span className="signature-mark"><ShieldCheck size={19} /></span><span>Our commitment: <strong>truth before totals.</strong></span></div><a href="/impact" className="impact-page-link">Visit our impact &amp; accountability page <ArrowRight size={15} /></a></div><div className="transparency-panel"><div className="transparency-head"><span>THE EVFC STANDARD</span><span className="status-pill"><i /> PUBLIC REPORTS NOT YET PUBLISHED</span></div><div className="transparency-row"><span className="transparency-icon"><FileText size={18} /></span><div><h3>Financial reporting</h3><p>We will publish reviewed financial reports and explain how gifts are allocated.</p></div><span className="pending-tag">NOT YET PUBLISHED</span></div><div className="transparency-row"><span className="transparency-icon"><BookOpen size={18} /></span><div><h3>Programmes &amp; outcomes</h3><p>Our updates will describe confirmed goals, locations, activities and outcomes.</p></div><span className="pending-tag">NOT YET PUBLISHED</span></div><div className="transparency-row"><span className="transparency-icon"><UsersRound size={18} /></span><div><h3>Governance &amp; safeguarding</h3><p>We will publish approved governance and safeguarding information as it is confirmed.</p></div><span className="pending-tag">NOT YET PUBLISHED</span></div><div className="transparency-foot"><span>Clear records. Dignified storytelling. Accountable action.</span><ArrowUpRight size={16} /></div></div></div></section>
+
+      <section className="video-section section-pad" id="home-videos" aria-labelledby="home-videos-title">
+        <div className="page-container video-layout">
+          <div className="video-copy">
+            <p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> VIDEO UPDATES</p>
+            <h2 id="home-videos-title">Verified stories, <em>when ready.</em></h2>
+            <p>We will publish an official video collection here once the EVFC channel and its content have been confirmed. No public channel link is available on this page yet.</p>
+          </div>
+          <div className="video-channel-card video-channel-card-pending" role="status">
+            <span className="video-channel-art" aria-hidden="true">
+              <span className="video-art-orbit video-art-orbit-one" />
+              <span className="video-art-orbit video-art-orbit-two" />
+              <span className="video-art-label"><CircleHelp size={17} /> VIDEO CHANNEL STATUS</span>
+              <span className="video-art-mark">EVFC</span>
+              <span className="video-art-bottom">OFFICIAL CHANNEL LINK NOT YET PUBLISHED</span>
+            </span>
+            <span className="video-card-caption">
+              <span><strong>Video updates</strong><small>We will share a verified link here.</small></span>
+              <span className="video-card-status">NOT YET AVAILABLE</span>
+            </span>
+          </div>
+        </div>
+      </section>
+
+      <LeadershipShowcaseSection data={leadership} />
+
+      <PartnerShowcaseSection data={partnerShowcase} />
+
+      <section className="stories-section section-pad"><div className="stories-layout page-container"><div className="stories-copy"><p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> STORIES OF HOPE</p><h2>Every story deserves to be told <em>with care.</em></h2><p>Human stories are never marketing props. When EVFC shares a story, it should be accurate, consent-led and centred on the strength and agency of the people who live it.</p><a className="text-link" href="/stories">Visit stories of hope <ArrowUpRight size={16} /></a></div><div className="story-feature"><div className="story-image-wrap"><img src="https://images.unsplash.com/photo-1469571486292-0ba58a3f068b?auto=format&fit=crop&w=1100&q=85" alt="Illustrative image of people joining hands in a circle" loading="lazy" /><span className="story-image-tag"><span /> ILLUSTRATIVE IMAGE</span><span className="story-number">01</span></div><div className="story-feature-copy"><div><span className="coming-label">A NOTE ON OUR STORIES</span><h3>People first. Always.</h3></div><p>Verified stories will appear here when there is something meaningful to share — and permission to share it.</p><ArrowUpRight className="story-arrow" size={20} /></div></div></div></section>
+
+
+
+      <HomepageNewsSection posts={news} />
+
+      <section className="together-section"><div className="together-inner page-container"><div className="together-heading"><div><p className="eyebrow eyebrow-light"><span className="eyebrow-line" /> A BETTER TOMORROW, TOGETHER</p><h2>There is room for <em>every kind of care.</em></h2></div><a href="/fundraise" className="together-explore">See all ways to take part <ArrowRight size={15} /></a></div><div className="involvement-options"><article className="involvement-card"><span className="involvement-icon"><HandHeart size={22} /></span><div><span className="involvement-kicker">LEND YOUR TIME</span><h3>Volunteer</h3><p>Bring your time, skills and perspective to a purpose-led community.</p><a className="involvement-link" href="/volunteer">Explore volunteering <ArrowUpRight size={15} /></a></div></article><article className="involvement-card"><span className="involvement-icon"><Building2 size={22} /></span><div><span className="involvement-kicker">WORK WITH US</span><h3>Partner</h3><p>Explore the possibility of building thoughtful, lasting change together.</p><a className="involvement-link" href="/partners">Explore partnership <ArrowUpRight size={15} /></a></div></article></div><div className="together-bottom"><span>For those who believe a little care can change a lot.</span><a href="/donate">Make a gift <ArrowUpRight size={16} /></a></div></div></section>
+      <DirectoryLinks />
+    </main>
+  );
+}
+
+function DirectoryLinks() {
+  const cards = [
+    { title: 'Projects & campaigns', body: 'Explore EVFC priorities and check for published campaigns.', href: '/projects', icon: Heart },
+    { title: 'News & events', body: 'Read verified updates and find confirmed events from EVFC.', href: '/news', icon: CalendarDays },
+    { title: 'Gallery', body: 'View illustrative photography and our standards for consent and context.', href: '/gallery', icon: Sparkles },
+    { title: 'Contact EVFC', body: 'Find our official contact channels as they are published.', href: '/contact', icon: Mail },
+  ];
+  return <section className="directory-section"><div className="page-container"><div className="directory-heading"><p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> EXPLORE EVFC</p><h2>More ways to <em>stay connected.</em></h2></div><div className="directory-grid">{cards.map(({ title, body, href, icon: Icon }) => <a className="directory-card" key={href} href={href}><span className="directory-icon"><Icon size={19} /></span><h3>{title}</h3><p>{body}</p><span className="directory-arrow"><ArrowUpRight size={16} /></span></a>)}</div></div></section>;
+}
+
+function AboutPage() {
+  return (
+    <main id="main-content" className="inner-page about-page">
+      <PageHero
+        kicker="ABOUT EVFC"
+        crumb="About EVFC"
+        title={<>A Nigeria-focused organisation for <em>dignity and opportunity.</em></>}
+        description="Elegant Vision Foundation & Charity (EVFC) is an organisation focused on strengthening wellbeing and widening opportunity for children, families and communities in Nigeria."
+      />
+      <section className="page-section about-page-section">
+        <div className="page-container">
+          <PageIntro kicker="WHO WE ARE" title={<>We believe every person deserves the chance to <em>thrive.</em></>}>
+            <p>We are guided by a simple conviction: dignity, access and opportunity should not depend on where a person is born, their income or their circumstances. Our purpose is to help children, families and communities build safer, healthier and more fulfilling futures.</p>
+            <p>Our priorities span education and child development, health awareness and access, women and youth empowerment, and social support. We approach these priorities with compassion, respect for local knowledge and a commitment to accountability.</p>
+          </PageIntro>
+
+          <div className="about-profile-grid" aria-label="EVFC at a glance">
+            <article>
+              <span className="about-profile-label">OUR FOCUS</span>
+              <strong>Nigeria</strong>
+              <p>We are rooted in Nigeria and committed to strengthening opportunity across diverse communities.</p>
+            </article>
+            <article>
+              <span className="about-profile-label">PEOPLE AT THE CENTRE</span>
+              <strong>Children, families &amp; communities</strong>
+              <p>We give particular attention to people facing barriers linked to age, disability, gender or economic hardship.</p>
+            </article>
+            <article>
+              <span className="about-profile-label">OUR COMMITMENT</span>
+              <strong>Dignity &amp; accountability</strong>
+              <p>We aim to listen, work in partnership, steward resources responsibly and report progress honestly.</p>
+            </article>
+          </div>
+
+          <p className="about-section-kicker">WHAT GUIDES US</p>
+          <div className="about-values-grid">
+            <article><span>01</span><Heart size={21} /><h3>Compassion with dignity</h3><p>We listen, respect each person’s agency and respond with care.</p></article>
+            <article><span>02</span><BookOpen size={21} /><h3>Opportunity that lasts</h3><p>We focus on connected pathways in education, health, empowerment and social support.</p></article>
+            <article><span>03</span><ShieldCheck size={21} /><h3>Accountability in action</h3><p>We value careful stewardship, informed consent and evidence-led reporting.</p></article>
+          </div>
+
+          <StatusNote><strong>Our standard of accountability:</strong> We publish organisational and programme information only when it is accurate, approved and supported by records. This profile describes EVFC’s purpose and priorities; it does not claim specific programme results.</StatusNote>
+          <div className="page-cta-row">
+            <a className="button button-dark" href="/what-we-do">Explore our priorities <ArrowRight size={16} /></a>
+            <a className="text-link" href="/mission">Read our mission &amp; vision <ArrowUpRight size={15} /></a>
+          </div>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function MissionPage() {
+  return (
+    <main id="main-content" className="inner-page mission-page">
+      <PageHero
+        kicker="OUR MISSION & VISION"
+        crumb="Mission & vision"
+        title={<>Care that opens doors.<br /><em>Opportunity that lasts.</em></>}
+        description="Our mission and vision express why we exist and the future we work toward: a future shaped by dignity, wellbeing and meaningful opportunity."
+      />
+      <section className="page-section">
+        <div className="page-container">
+          <div className="mission-banner">
+            <div>
+              <span className="proposal-label proposal-label-green">OUR PURPOSE</span>
+              <h2>“Hope. Dignity. <em>A better tomorrow.</em>”</h2>
+            </div>
+            <span className="mission-mark"><Leaf size={28} /></span>
+          </div>
+          <div className="mission-columns">
+            <article>
+              <p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> OUR MISSION</p>
+              <h3>We work to widen access to education, health and practical social support, helping children, families and underserved communities build safer, healthier futures with dignity.</h3>
+              <p>We focus on the barriers that limit people’s ability to learn, stay well and participate fully in their communities.</p>
+            </article>
+            <article>
+              <p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> OUR VISION</p>
+              <h3>A society where every person can live with dignity, contribute meaningfully and access the opportunities needed to thrive.</h3>
+              <p>We envision communities where care, fairness and opportunity are part of everyday life.</p>
+            </article>
+          </div>
+          <h2 className="section-subheading">The principles behind our work</h2>
+          <div className="principle-list">
+            <div><span>01</span><strong>Compassion and dignity</strong><p>We listen, respect each person’s agency and respond to people with care.</p></div>
+            <div><span>02</span><strong>Equity and opportunity</strong><p>We seek to reduce barriers to essential services and meaningful opportunity.</p></div>
+            <div><span>03</span><strong>Partnership and learning</strong><p>We value community insight, collaboration and continuous learning.</p></div>
+            <div><span>04</span><strong>Accountability</strong><p>We steward resources carefully and communicate progress with honesty and context.</p></div>
+          </div>
+          <StatusNote><strong>Our commitment:</strong> These statements set our direction. Programme activity and measured outcomes will be reported separately, with evidence and context.</StatusNote>
+          <div className="page-cta-row"><a className="button button-dark" href="/what-we-do">Explore our priorities <ArrowRight size={16} /></a><a className="text-link" href="/about">About EVFC <ArrowUpRight size={15} /></a></div>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function CausesPage() {
+  return (
+    <main id="main-content" className="inner-page what-we-do-page">
+      <PageHero
+        kicker="OUR WORK"
+        crumb="What we do"
+        title={<>Turning compassion into <em>practical opportunity.</em></>}
+        description="Our priorities bring together education, health, women and youth empowerment, and social support for children, families and communities across Nigeria."
+      />
+      <section className="page-section">
+        <div className="page-container">
+          <PageIntro kicker="OUR STRATEGIC PRIORITIES" title={<>Four priorities.<br /><em>One human purpose.</em></>}>
+            <p>At EVFC, we see opportunity as interconnected. Learning, health, economic agency and reliable social support all contribute to individual and community wellbeing.</p>
+            <p>We are committed to approaches shaped by local insight, respect for people’s dignity and clear accountability for resources and results.</p>
+          </PageIntro>
+
+          <div className="causes-directory">
+            {causeAreas.map(({ slug, title, short, icon: Icon, image }, index) => (
+              <a className={`cause-directory-card${image ? ' has-image' : ''}`} href={`/causes/${slug}`} key={slug}>
+                {image && <img src={image} alt={`Illustrative stock image representing ${title}`} loading="lazy" />}
+                <div className="cause-directory-card-shade" />
+                <div className="cause-directory-head"><span>OUR PRIORITY {String(index + 1).padStart(2, '0')}</span><span className="cause-directory-icon"><Icon size={18} /></span></div>
+                <div className="cause-directory-body"><span className="proposal-label">STRATEGIC PRIORITY</span><h3>{title}</h3><p>{short}</p><span className="directory-text-link">Explore this priority <ArrowUpRight size={15} /></span></div>
+              </a>
+            ))}
+          </div>
+
+          <section className="what-we-do-audience" aria-labelledby="audience-heading">
+            <div>
+              <p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> WHO WE SEEK TO SERVE</p>
+              <h2 id="audience-heading">People and communities <em>at the centre.</em></h2>
+              <p>Our priorities centre children and families, with particular attention to women, young people, older adults, people with disabilities and communities facing barriers to essential services.</p>
+            </div>
+            <div className="what-we-do-audience-list">
+              <span>Children &amp; young people</span>
+              <span>Women &amp; families</span>
+              <span>Underserved communities</span>
+              <span>Older adults &amp; people with disabilities</span>
+            </div>
+          </section>
+
+          <div className="what-we-do-approach">
+            <p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> HOW WE WORK</p>
+            <div className="what-we-do-approach-grid">
+              <article><span>01</span><h3>Listen and collaborate</h3><p>We value lived experience, community knowledge and partnerships built around shared goals.</p></article>
+              <article><span>02</span><h3>Build practical opportunity</h3><p>We focus on pathways that strengthen learning, health, skills and social wellbeing.</p></article>
+              <article><span>03</span><h3>Measure and learn</h3><p>We are committed to tracking activity, learning from results and reporting progress clearly.</p></article>
+            </div>
+          </div>
+
+          <div className="what-we-do-visual-note"><CircleHelp size={16} /><p>Photography on this page is illustrative stock imagery. It does not depict EVFC projects, participants or partner communities.</p></div>
+          <StatusNote><strong>Programme status:</strong> These priorities guide EVFC’s direction; they are not a list of services currently open for enrolment. We will publish programme scope, locations, eligibility and referral information once a specific activity is confirmed and approved.</StatusNote>
+          <div className="justice-related-link"><div><span className="justice-related-kicker">OUR ADVOCACY</span><h2>Standing for Justice</h2><p>Explore EVFC’s position on fairness, human dignity and the consequences of unjust incarceration. This is an advocacy statement, not a legal service.</p></div><a className="button button-dark" href="/standing-for-justice">Read our statement <ArrowUpRight size={15} /></a></div>
+          <div className="page-cta-row"><a className="button button-dark" href="/mission">Read our mission &amp; vision <ArrowRight size={16} /></a><a className="text-link" href="/about">More about EVFC <ArrowUpRight size={15} /></a></div>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function CauseDetailPage({ slug }: { slug: string }) {
+  const cause = causeAreas.find((item) => item.slug === slug);
+  if (!cause) return <EmptyPage />;
+  const Icon = cause.icon;
+  const details: Record<string, { statement: string; delivery: string; evidence: string }> = {
+    education: {
+      statement: 'We see learning as a foundation for choice, confidence and lifelong opportunity. Our priority is to address barriers that keep children and young people—including those out of school—from accessing education.',
+      delivery: 'Programme locations, curriculum, eligibility and school partnerships are not currently published. We will share the details of any confirmed activity before inviting applications.',
+      evidence: 'We are committed to reporting participation and learning progress through verified programme records. No impact figures are published on this page.',
+    },
+    health: {
+      statement: 'We aim to advance health awareness and access to appropriate services, with an emphasis on dignity, reliable information and responsible community engagement.',
+      delivery: 'Specific services, locations, eligibility, qualified providers and referral pathways will be published before any activity begins.',
+      evidence: 'No clinical service or health outcome figures are reported here. Future updates will be grounded in approved records and appropriate safeguards.',
+    },
+    'women-youth-empowerment': {
+      statement: 'We believe women and young people should have access to practical skills, economic opportunity and a meaningful voice in community life.',
+      delivery: 'Training areas, eligibility, locations, partners and programme dates will be published when a specific activity is confirmed.',
+      evidence: 'We are committed to tracking participation and outcomes responsibly. No participant or economic outcome figures are published here.',
+    },
+    'social-support': {
+      statement: 'We aim to advance practical, dignified support that helps children, families and underserved communities meet essential needs and strengthen wellbeing.',
+      delivery: 'The form of support, eligibility, local referral routes and safeguarding arrangements will be confirmed before any service is announced.',
+      evidence: 'This page does not represent current casework or distributions. We will publish results only when they are supported by appropriate, consented records.',
+    },
+  };
+  const detail = details[cause.slug];
+  return (
+    <main id="main-content" className="inner-page cause-detail-page">
+      <PageHero
+        kicker="EVFC PRIORITY"
+        crumb={`What we do / ${cause.title}`}
+        title={<>{cause.title.split(' ').slice(0, -1).join(' ')} <em>{cause.title.split(' ').slice(-1)}</em></>}
+        description={cause.short}
+      />
+      <section className="page-section">
+        <div className="page-container">
+          <div className="cause-detail-intro">
+            <span className="cause-detail-icon"><Icon size={24} /></span>
+            <div>
+              <span className="proposal-label proposal-label-green">OUR PRIORITY</span>
+              <h2>What this priority means to us.</h2>
+              <p>{detail.statement}</p>
+            </div>
+          </div>
+          <div className="cause-detail-grid">
+            <article><span>01 / PURPOSE</span><h3>Why this matters</h3><p>{detail.statement}</p></article>
+            <article><span>02 / DELIVERY &amp; ACCESS</span><h3>How this priority becomes action</h3><p>{detail.delivery}</p></article>
+            <article><span>03 / EVIDENCE &amp; ACCOUNTABILITY</span><h3>How we will report progress</h3><p>{detail.evidence}</p></article>
+          </div>
+          <div className="cause-detail-actions"><a className="button button-dark" href="/what-we-do">Back to our priorities <ArrowLeft size={16} /></a><a className="text-link" href="/about">About EVFC <ArrowUpRight size={15} /></a></div>
+          <StatusNote>This page describes EVFC’s strategic direction; it is not a service directory or an active appeal. Availability, eligibility and referral details will be published when a specific programme is confirmed.</StatusNote>
+        </div>
+      </section>
+    </main>
+  );
+}
+function DonatePage() {
+  return (
+    <main id="main-content" className="inner-page donate-page">
+      <PageHero
+        kicker="SUPPORT EVFC"
+        crumb="Donate"
+        title={<>Your generosity can <em>advance opportunity.</em></>}
+        description="Choose a gift amount and priority. We check payment availability before checkout, and every successful payment is verified with the provider."
+      />
+      <section className="page-section donate-page-section">
+        <div className="page-container donate-page-grid">
+          <div className="donate-page-copy">
+            <p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> GIVING TO EVFC</p>
+            <h2>Give with confidence.<br /><em>Know what happens next.</em></h2>
+            <p>Our priorities include education, health, women and youth empowerment, and social support. A gift through this form supports EVFC’s broader work; your priority selection records an interest, not a restriction to a specific programme or project. Review any published campaign terms before giving.</p>
+            <div className="donate-promise-list">
+              <div><span><Check size={14} /></span><p>Secure Paystack checkout when online giving is available</p></div>
+              <div><span><Check size={14} /></span><p>Provider verification before a payment is shown as successful</p></div>
+              <div><span><Check size={14} /></span><p>Card details are never entered or stored on this website</p></div>
+            </div>
+            <div className="donate-transparency-link"><ShieldCheck size={19} /><span><strong>Every gift deserves clear information.</strong><br />If secure checkout is unavailable, no payment will be taken.</span></div>
+            <a className="text-link" href="/impact">Explore our accountability commitments <ArrowUpRight size={15} /></a>
+          </div>
+          <DonationForm />
+        </div>
+      </section>
+      <section className="page-bottom-cta"><div className="page-container"><span className="eyebrow eyebrow-light"><span className="eyebrow-line" /> BEFORE YOU GIVE</span><p>Our commitment is to care for every contribution and communicate its purpose clearly.</p><a href="/impact">Visit impact &amp; accountability <ArrowRight size={15} /></a></div></section>
+    </main>
+  );
+}
+function ImpactPage() {
+  return (
+    <main id="main-content" className="inner-page">
+      <PageHero kicker="IMPACT & ACCOUNTABILITY" crumb="Impact" title={<>Trust is built <em>with evidence.</em></>} description="We are committed to reporting progress with evidence, context and candour. Figures are published only when the underlying records have been verified and approved." />
+      <section className="page-section">
+        <div className="page-container">
+          <div className="impact-intro-grid">
+            <div><p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> OUR REPORTING COMMITMENT</p><h2>We will not fill the gaps <em>with estimates.</em></h2></div>
+            <p>We do not currently publish verified totals for people reached, projects completed, communities served or active volunteers. We will add figures when reliable records are available and their meaning can be explained clearly.</p>
+          </div>
+          <div className="impact-stat-grid">
+            <article><span>PEOPLE SUPPORTED</span><strong>—</strong><p>Figure not yet published</p></article>
+            <article><span>PROJECTS COMPLETED</span><strong>—</strong><p>Figure not yet published</p></article>
+            <article><span>COMMUNITIES REACHED</span><strong>—</strong><p>Figure not yet published</p></article>
+            <article><span>ACTIVE VOLUNTEERS</span><strong>—</strong><p>Figure not yet published</p></article>
+          </div>
+          <h2 className="section-subheading">Our transparency library</h2>
+          <div className="transparency-library">
+            <article><span className="library-icon"><FileText size={18} /></span><div><h3>Annual &amp; financial reporting</h3><p>We will publish reviewed reports and explain how resources are allocated.</p></div><span className="pending-tag-dark">NOT YET PUBLISHED</span></article>
+            <article><span className="library-icon"><BookOpen size={18} /></span><div><h3>Programme updates</h3><p>Our updates will describe confirmed goals, activities, learning and outcomes.</p></div><span className="pending-tag-dark">NOT YET PUBLISHED</span></article>
+            <article><span className="library-icon"><ShieldCheck size={18} /></span><div><h3>Governance &amp; safeguarding</h3><p>We will publish approved governance and safeguarding information as it is confirmed.</p></div><span className="pending-tag-dark">NOT YET PUBLISHED</span></article>
+          </div>
+          <StatusNote>A dash means a verified figure is not currently published; it does not mean zero activity. We will report results with dates, definitions and relevant context.</StatusNote>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function ProjectsPage() {
+  return (
+    <main id="main-content" className="inner-page">
+      <PageHero kicker="OUR PROJECTS" crumb="Projects" title={<>Projects shaped by purpose.<br /><em>Progress with evidence.</em></>} description="We aim to design projects around clearly understood needs, community insight and measurable goals." />
+      <section className="page-section">
+        <div className="page-container">
+          <div className="empty-state-panel">
+            <span className="empty-state-icon"><Building2 size={25} /></span>
+            <span className="proposal-label proposal-label-green">PROJECT DIRECTORY</span>
+            <h2>No project profiles are currently published.</h2>
+            <p>When a project is approved for publication, its profile will set out the purpose, location, intended participants, timeframe, partners and how progress will be measured.</p>
+            <a className="button button-dark" href="/what-we-do">Explore our priorities <ArrowRight size={16} /></a>
+          </div>
+          <div className="project-guidance-grid">
+            <article><span>01</span><h3>Purpose &amp; context</h3><p>Each project will explain the need it addresses and the community context.</p></article>
+            <article><span>02</span><h3>Delivery &amp; learning</h3><p>We will share confirmed activities, timelines and what we learn along the way.</p></article>
+            <article><span>03</span><h3>Progress &amp; stewardship</h3><p>Updates will connect verified results with clear information on how resources are used.</p></article>
+          </div>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function CampaignsPage() {
+  return (
+    <main id="main-content" className="inner-page">
+      <PageHero kicker="EVFC CAMPAIGNS" crumb="Campaigns" title={<>A clear purpose for <em>every appeal.</em></>} description="Every EVFC appeal should explain the need, the intended use of funds, the timeframe and how progress will be reported." />
+      <section className="page-section">
+        <div className="page-container">
+          <div className="campaign-status-banner">
+            <div className="campaign-status-icon"><Heart size={23} /></div>
+            <div><span className="proposal-label proposal-label-green">CAMPAIGN DIRECTORY</span><h2>No campaign listings are available here right now.</h2><p>This page will display an appeal when its purpose, target, timeframe and payment arrangements have been confirmed and published.</p></div>
+          </div>
+          <div className="campaign-standards">
+            <h2>What every campaign will make clear.</h2>
+            <div className="campaign-standards-grid">
+              <div><Check size={16} /><span>The need the appeal is designed to address</span></div>
+              <div><Check size={16} /><span>Who the campaign intends to support</span></div>
+              <div><Check size={16} /><span>How funds will be used and progress reported</span></div>
+              <div><Check size={16} /><span>The goal, dates and verified giving total</span></div>
+            </div>
+            <a className="button button-dark" href="/donate">Explore giving to EVFC <ArrowRight size={16} /></a>
+          </div>
+          <StatusNote>We show campaign goals, amounts raised and deadlines only when an approved campaign is open and its records are available.</StatusNote>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function CouragePage() {
+  return (
+    <main id="main-content" className="inner-page courage-page">
+      <PageHero kicker="A MESSAGE FROM EVFC" crumb="A Call for Courage" title={<>A Call for Courage,<br /><em>Unity &amp; Love Before It’s Too Late</em></>} description="We believe courage, compassion and solidarity can help build communities where every person is seen, respected and able to thrive." />
+      <section className="page-section courage-section">
+        <div className="page-container">
+          <div className="courage-opening">
+            <span className="courage-opening-mark">EVFC<br />/ VOICE</span>
+            <p>At EVFC, we believe care is not a private virtue alone; it is a shared responsibility. When hardship, exclusion or injustice touches one person, its effects can reach families and communities.</p>
+          </div>
+          <div className="courage-reading-layout">
+            <aside className="courage-rail">
+              <span className="courage-rail-kicker">THE HEART OF OUR MESSAGE</span>
+              <blockquote>A society is strongest when it safeguards the dignity of every person.</blockquote>
+              <span className="courage-rail-rule" />
+              <span className="courage-rail-note">ONE WORLD.<br />SHARED RESPONSIBILITY.</span>
+            </aside>
+            <article className="courage-article">
+              <p className="courage-article-kicker">COURAGE · UNITY · LOVE</p>
+              <p>We live in a world of extraordinary connection and persistent inequality. Across languages, cultures and beliefs, people share a need for safety, belonging and the chance to build a future.</p>
+              <p>We believe no one should be treated as invisible. Where people are excluded or harmed, silence can allow that harm to continue. Courage begins in everyday choices: listening without judgement, speaking against injustice and offering practical support.</p>
+              <h2>Unity without <em>erasing difference.</em></h2>
+              <p>Unity is not uniformity. It does not ask people to set aside their culture, identity or convictions. It asks us to meet difference with respect and to defend the dignity of every person.</p>
+              <p>Children often show us how connection can begin—with curiosity, play and openness. As adults, communities and institutions, we have a responsibility to nurture that openness through the choices we make and the systems we shape.</p>
+              <blockquote className="courage-pullquote">“The world needs people with the <em>courage to care</em> — and the commitment to act.”</blockquote>
+              <h2>Make care <em>visible.</em></h2>
+              <p>We call on individuals, community leaders, public institutions, businesses and civil society to build relationships across boundaries, challenge practices that deepen exclusion and turn shared values into practical action.</p>
+              <p>Courage without empathy can become harsh; care without fairness can fall short. We need both: compassion that honours people’s agency and commitment that sustains change.</p>
+              <p>Start close to home. Notice who is being left out. Listen to people affected by a decision. Offer support in ways that respect their wishes. Use your influence to challenge unfairness and widen opportunity.</p>
+              <p>At EVFC, we believe that when we care for one another, we strengthen the whole community. The time to choose courage, unity and love is now.</p>
+            </article>
+          </div>
+          <div className="courage-endnote">
+            <span className="eyebrow eyebrow-light"><span className="eyebrow-line" /> THE TIME FOR COURAGE IS NOW</span>
+            <h2>Care is a choice we make <em>together.</em></h2>
+            <p>Listen. Speak up. Lend a hand. Build communities where people can count on one another.</p>
+            <div className="courage-end-actions">
+              <a className="button button-gold" href="/volunteer">Explore volunteering <ArrowUpRight size={15} /></a>
+              <a className="button button-outline-light" href="/donate">Support EVFC <ArrowRight size={15} /></a>
+              <a className="courage-text-link" href="/mission">Read our mission &amp; vision <ArrowUpRight size={15} /></a>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  );
+}
+function JusticePage() {
+  return (
+    <main id="main-content" className="inner-page justice-page">
+      <PageHero
+        kicker="JUSTICE & HUMAN DIGNITY"
+        crumb="Standing for Justice"
+        title={<>Standing for Justice<br /><em>Fairness. Dignity. Due process.</em></>}
+        description="We believe justice should protect human dignity, uphold fairness and respond proportionately to each person’s circumstances."
+      />
+      <section className="page-section justice-section">
+        <div className="page-container">
+          <div className="justice-disclosure" role="note">
+            <span className="justice-disclosure-icon"><ShieldCheck size={19} /></span>
+            <div>
+              <strong>Our position and scope</strong>
+              <p>This page expresses EVFC’s advocacy position. We do not provide legal advice, representation or casework through this website. The information here is not a substitute for advice from a qualified legal professional.</p>
+            </div>
+          </div>
+
+          <div className="justice-opening">
+            <span className="justice-opening-index">A STATEMENT ON FAIRNESS</span>
+            <p>Justice should protect people and <em>strengthen communities.</em></p>
+            <span className="justice-opening-rule" />
+          </div>
+
+          <div className="justice-reading-layout">
+            <aside className="justice-rail" aria-label="Justice advocacy principle">
+              <span className="justice-rail-kicker">THE PRINCIPLE</span>
+              <blockquote>“Rehabilitation over punishment. Fairness over bureaucracy.”</blockquote>
+              <span className="justice-rail-rule" />
+              <span className="justice-rail-note">EMPATHY · VISION<br />FAIRNESS · COMMITMENT</span>
+            </aside>
+
+            <article className="justice-article">
+              <p className="justice-article-kicker">EVFC · STANDING FOR JUSTICE</p>
+              <p>We believe justice systems should uphold due process, equality before the law and proportionate responses. A minor offence or inability to pay a fine should never make a person’s dignity invisible.</p>
+              <p>Incarceration can affect far more than the person sentenced. It may interrupt caregiving, education, employment and family stability. These consequences deserve careful consideration, particularly when people are already facing economic hardship.</p>
+
+              <h2>Small offences.<br /><em>Consequences that reach far.</em></h2>
+              <div className="justice-case-note" role="note">
+                <span className="justice-case-label">ILLUSTRATIVE SCENARIO · NOT AN EVFC CASE</span>
+                <p>A person who cannot pay a fine after losing income may face deeper debt or separation from dependants if detained. This example is hypothetical and is not a documented case, testimonial or account of legal assistance by EVFC.</p>
+                <p className="justice-case-disclaimer">Every matter requires individual assessment, due process and advice from a qualified legal professional.</p>
+              </div>
+              <p>When financial hardship is met only with punishment, a difficult situation can become harder for individuals, families and communities. We support approaches that consider the circumstances, protect rights and seek outcomes that are fair, lawful and humane.</p>
+
+              <h2>Why stand <em>for justice?</em></h2>
+              <p>Fair treatment supports trust in public institutions and helps communities remain safe and resilient. Decisions made in a courtroom can shape family life, livelihoods and a person’s ability to participate in society.</p>
+              <div className="justice-impact-grid">
+                <article>
+                  <span>01 / PEOPLE &amp; FAMILIES</span>
+                  <h3>Protect dignity</h3>
+                  <p>Every person deserves due process and treatment that recognises their humanity and circumstances.</p>
+                </article>
+                <article>
+                  <span>02 / COMMUNITIES</span>
+                  <h3>Prevent deeper hardship</h3>
+                  <p>Proportionate responses can help avoid compounding financial strain and family disruption.</p>
+                </article>
+                <article>
+                  <span>03 / PUBLIC RESPONSIBILITY</span>
+                  <h3>Build fair institutions</h3>
+                  <p>Transparent, consistent systems strengthen public trust and equal treatment under the law.</p>
+                </article>
+              </div>
+
+              <blockquote className="justice-pullquote">“Advocate persistently, knowing that lasting change takes <em>time and dedication.</em>”</blockquote>
+
+              <h2>The EVFC framework <em>for advocacy.</em></h2>
+              <p>Our advocacy is guided by four principles: empathy, vision, fairness and commitment. They keep people’s dignity at the centre of how we think about justice and reform.</p>
+              <div className="justice-framework-grid">
+                <article>
+                  <span className="justice-framework-index">01</span>
+                  <span className="justice-framework-label">EMPATHY</span>
+                  <h3>Understand the human story</h3>
+                  <p>Listen to people affected and consider how decisions shape families and futures.</p>
+                </article>
+                <article>
+                  <span className="justice-framework-index">02</span>
+                  <span className="justice-framework-label">VISION</span>
+                  <h3>Imagine a fairer system</h3>
+                  <p>Support justice that protects rights and considers rehabilitation alongside public safety.</p>
+                </article>
+                <article>
+                  <span className="justice-framework-index">03</span>
+                  <span className="justice-framework-label">FAIRNESS</span>
+                  <h3>Stand for equal treatment</h3>
+                  <p>Promote consistent, proportionate decisions without discrimination.</p>
+                </article>
+                <article>
+                  <span className="justice-framework-index">04</span>
+                  <span className="justice-framework-label">COMMITMENT</span>
+                  <h3>Stay with the work</h3>
+                  <p>Strengthen awareness and pursue thoughtful, sustained progress.</p>
+                </article>
+              </div>
+              <p className="justice-editor-note">This statement sets out EVFC’s advocacy position. It does not describe an active legal service or provide guidance on an individual case.</p>
+            </article>
+          </div>
+
+          <div className="justice-endnote">
+            <span className="eyebrow eyebrow-light"><span className="eyebrow-line" /> STANDING FOR JUSTICE</span>
+            <h2>Empathy, fairness and <em>the courage to act.</em></h2>
+            <p>We stand for a society where every person’s rights and dignity are respected.</p>
+            <div className="justice-end-actions">
+              <a className="button button-gold" href="/a-call-for-courage">Read our call for courage <ArrowUpRight size={15} /></a>
+              <a className="button button-outline-light" href="/mission">Read our mission &amp; vision <ArrowRight size={15} /></a>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  );
+}
+function StoriesPage() {
+  return <main id="main-content" className="inner-page"><PageHero kicker="STORIES FROM OUR COMMUNITY" crumb="Stories" title={<>Stories that honour <em>the people in them.</em></>} description="We share stories with accuracy, informed consent and respect for each person’s agency, privacy and dignity." /><section className="page-section"><div className="page-container stories-page-grid"><div className="story-principles"><p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> OUR STORY STANDARD</p><h2>People are never <em>props.</em></h2><p>We share community stories only when details have been checked, consent is informed and each person’s dignity is protected.</p><div className="principle-list"><div><span>01</span><strong>Consent, first</strong><p>Clear permission for words, images and the context in which they appear.</p></div><div><span>02</span><strong>Context, always</strong><p>Accurate descriptions that avoid simplifying people’s lives into a fundraising hook.</p></div><div><span>03</span><strong>Outcomes, verified</strong><p>Any result or impact claim supported by an appropriate record.</p></div></div></div><div className="empty-state-panel story-empty-panel"><span className="empty-state-icon"><BookOpen size={24} /></span><span className="proposal-label proposal-label-green">FEATURED REFLECTION</span><h2>A Call for Courage, Unity &amp; Love Before It’s Too Late</h2><p>A reflection on shared humanity, the courage to care and the responsibility to stand up for one another.</p><a className="button button-dark" href="/a-call-for-courage">Read the call <ArrowRight size={15} /></a><p className="story-no-case-studies">Beneficiary stories will be published only when facts and informed consent are confirmed.</p></div></div></section></main>;
+}
+
+function VolunteerPage() {
+  return (
+    <main id="main-content" className="inner-page">
+      <PageHero kicker="VOLUNTEER WITH EVFC" crumb="Volunteer" title={<>Bring your skills.<br /><em>Strengthen community.</em></>} description="We value people who share our commitment to dignity, opportunity and practical community support." />
+      <section className="page-section">
+        <div className="page-container involvement-page-grid">
+          <div className="involvement-page-copy">
+            <p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> VOLUNTEERING AT EVFC</p>
+            <h2>Good work is built <em>together.</em></h2>
+            <p>When recruitment opens, we will publish clear roles that match our priorities and respect each person’s time, skills and experience. Role expectations, safeguarding requirements and the support available will be set out before applications begin.</p>
+            <div className="involvement-checklist">
+              <div><Check size={15} /> Clear role descriptions and time commitments</div>
+              <div><Check size={15} /> Appropriate safeguarding and screening processes</div>
+              <div><Check size={15} /> Named supervision and ongoing support</div>
+              <div><Check size={15} /> Secure and respectful handling of applicant information</div>
+            </div>
+            <StatusNote>Volunteer recruitment is not currently open through this website. We will publish confirmed opportunities and the official application route before inviting applications.</StatusNote>
+          </div>
+          <PreviewInterestForm mode="volunteer" />
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function PartnersPage() {
+  return (
+    <main id="main-content" className="inner-page">
+      <PageHero kicker="PARTNER WITH EVFC" crumb="Partners" title={<>Purpose grows when <em>we work together.</em></>} description="We value collaboration with organisations, institutions and community groups that share our commitment to human dignity and opportunity." />
+      <section className="page-section">
+        <div className="page-container involvement-page-grid">
+          <div className="involvement-page-copy">
+            <p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> PARTNERSHIPS</p>
+            <h2>Start with shared <em>values.</em></h2>
+            <p>We believe strong partnerships are built on shared purpose, mutual respect and clear accountability. As our programme plans and partnership criteria are confirmed, we will publish opportunities and explain how to explore collaboration with EVFC.</p>
+            <div className="partner-types">
+              <span>Community collaboration</span><span>Institutional partnership</span><span>Corporate social impact</span><span>Campaign sponsorship</span>
+            </div>
+            <StatusNote>EVFC has no open partnership call on this page at present. No affiliation, endorsement or agreement is implied by this list of possible collaboration areas.</StatusNote>
+          </div>
+          <PreviewInterestForm mode="partner" />
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function FundraisePage() {
+  return (
+    <main id="main-content" className="inner-page">
+      <PageHero kicker="FUNDRAISE FOR EVFC" crumb="Fundraise" title={<>Bring people together <em>for good.</em></>} description="Community fundraising can help advance a shared purpose when it is authorised, transparent and carefully managed." />
+      <section className="page-section">
+        <div className="page-container">
+          <PageIntro kicker="FUNDRAISING WITH EVFC" title={<>Every appeal must be <em>safe and accountable.</em></>}>
+            <p>We want supporters to have clear guidance before raising funds in EVFC’s name. Any authorised fundraiser must connect to a confirmed purpose, use approved materials and explain how contributions are handled.</p>
+            <p>Fundraising pages, matching gifts and peer-to-peer campaigns are not currently open through this website.</p>
+          </PageIntro>
+          <div className="fundraise-steps">
+            <article><span>01</span><h3>Confirm the purpose</h3><p>Raise funds only for a purpose or campaign authorised by EVFC.</p></article>
+            <article><span>02</span><h3>Use approved materials</h3><p>Share accurate campaign information and the official giving route.</p></article>
+            <article><span>03</span><h3>Report responsibly</h3><p>Share confirmed progress and handle contributions transparently.</p></article>
+          </div>
+          <div className="fundraise-note"><ShieldCheck size={20} /><p><strong>Fundraising through this website is not currently open.</strong><br />Please do not create or circulate an EVFC fundraising page without written authorisation.</p></div>
+          <a className="button button-dark" href="/donate">Explore giving to EVFC <ArrowRight size={16} /></a>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function EventsPage() {
+  return (
+    <main id="main-content" className="inner-page">
+      <PageHero kicker="EVFC EVENTS" crumb="Events" title={<>Come together with <em>purpose.</em></>} description="We aim to create space for learning, connection and practical action in support of stronger communities." />
+      <section className="page-section">
+        <div className="page-container">
+          <div className="empty-state-panel">
+            <span className="empty-state-icon"><CalendarDays size={25} /></span>
+            <span className="proposal-label proposal-label-green">EVENTS &amp; GATHERINGS</span>
+            <h2>No confirmed EVFC events are listed here yet.</h2>
+            <p>We will publish event dates, venues, registration details and accessibility information once each gathering is confirmed.</p>
+            <a className="button button-dark" href="/contact">Contact EVFC <ArrowRight size={16} /></a>
+          </div>
+          <div className="events-guidance"><span><MapPin size={17} /></span><p>Every event notice will include location and access information.</p><span><CalendarDays size={17} /></span><p>Dates and registration details will be shared only after confirmation.</p></div>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function NewsPage() {
+  return (
+    <main id="main-content" className="inner-page">
+      <PageHero kicker="NEWS &amp; INSIGHTS" crumb="News & articles" title={<>Updates worth <em>your attention.</em></>} description="Here we share announcements, perspectives and verified updates from EVFC’s work and community." />
+      <section className="page-section">
+        <div className="page-container news-page-layout">
+          <div className="news-feature-empty">
+            <span className="proposal-label proposal-label-green">FROM EVFC</span>
+            <h2>No EVFC articles are listed here yet.</h2>
+            <p>We will share useful, accurate updates when we have confirmed information to report. We will add context to each article and correct significant errors as soon as practicable.</p>
+            <a className="text-link" href="/stories">Read how we share stories <ArrowUpRight size={15} /></a>
+          </div>
+          <aside className="news-sidebar">
+            <span className="eyebrow eyebrow-green"><span className="eyebrow-line" /> OUR EDITORIAL STANDARD</span>
+            <h3>Useful. Accurate. Human.</h3>
+            <p>We communicate with care, name the context and distinguish confirmed information from opinion.</p>
+            <a href="/impact">Explore accountability <ArrowRight size={14} /></a>
+            <a href="/events">See EVFC events <ArrowRight size={14} /></a>
+          </aside>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+const galleryImages = [
+  { url: 'https://images.unsplash.com/photo-1488521787991-ed7bbaae773c?auto=format&fit=crop&w=1000&q=85', alt: 'Illustrative image of children outdoors', label: 'A moment of possibility' },
+  { url: 'https://images.unsplash.com/photo-1509062522246-3755977927d7?auto=format&fit=crop&w=1000&q=85', alt: 'Illustrative classroom scene', label: 'Space to learn' },
+  { url: 'https://images.unsplash.com/photo-1509099836639-18ba1795216d?auto=format&fit=crop&w=1000&q=85', alt: 'Illustrative portrait of young people', label: 'The promise of tomorrow' },
+  { url: 'https://images.unsplash.com/photo-1559027615-cd4628902d4a?auto=format&fit=crop&w=1000&q=85', alt: 'Illustrative image of a community working together', label: 'Stronger together' },
+  { url: 'https://images.unsplash.com/photo-1469571486292-0ba58a3f068b?auto=format&fit=crop&w=1000&q=85', alt: 'Illustrative image of people joining hands', label: 'Care in community' },
+];
+
+function GalleryPage() {
+  return (
+    <main id="main-content" className="inner-page">
+      <PageHero kicker="EVFC GALLERY" crumb="Gallery" title={<>A visual space for <em>careful storytelling.</em></>} description="We believe images should honour people, reflect their context and be shared only with informed consent." />
+      <section className="page-section">
+        <div className="page-container">
+          <div className="gallery-notice"><Sparkles size={19} /><p><strong>Illustrative photography.</strong> The images on this page are stock photographs. They do not depict EVFC programmes, participants or partner communities.</p></div>
+          <div className="gallery-grid">{galleryImages.map((image, index) => <figure className={`gallery-tile gallery-tile-${index + 1}`} key={image.url}><img src={image.url} alt={image.alt} loading="lazy" /><figcaption><span>ILLUSTRATIVE · {String(index + 1).padStart(2, '0')}</span><strong>{image.label}</strong></figcaption></figure>)}</div>
+          <StatusNote>We will publish EVFC photography with accurate captions, appropriate context and documented consent.</StatusNote>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function ContactPage() {
+  return (
+    <main id="main-content" className="inner-page">
+      <PageHero kicker="CONTACT EVFC" crumb="Contact" title={<>A conversation begins <em>with listening.</em></>} description="We publish contact details in the site footer once they are confirmed. The contact form on this page is not currently available." />
+      <section className="page-section">
+        <div className="page-container contact-page-grid">
+          <div className="contact-info-panel">
+            <p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> GET IN TOUCH</p>
+            <h2>We will share our contact details <em>once confirmed.</em></h2>
+            <p>Check the site footer for our current public email. Telephone, office and social media details will be added here only after they are confirmed.</p>
+            <div className="contact-detail-pending"><span><Mail size={18} /></span><div><strong>Email</strong><p>See the footer for our current public email</p></div></div>
+            <div className="contact-detail-pending"><span><Phone size={18} /></span><div><strong>Telephone</strong><p>To be published when confirmed</p></div></div>
+            <div className="contact-detail-pending"><span><MapPin size={18} /></span><div><strong>Office</strong><p>Location details to be published when confirmed</p></div></div>
+            <StatusNote>We publish official contact details only after they have been confirmed.</StatusNote>
+          </div>
+          <PreviewInterestForm mode="contact" />
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function PolicyPage({ policy }: { policy: 'privacy' | 'safeguarding' | 'donation-policy' }) {
+  const copy = {
+    privacy: { label: 'PRIVACY & DATA', crumb: 'Privacy policy', description: 'We take the privacy and dignity of everyone who engages with EVFC seriously.' },
+    safeguarding: { label: 'SAFEGUARDING', crumb: 'Safeguarding', description: 'Safety, respect and protection from harm must guide every interaction with people and communities.' },
+    'donation-policy': { label: 'GIVING WITH CONFIDENCE', crumb: 'Donation policy', description: 'We are committed to clear, responsible and respectful stewardship of every contribution.' },
+  }[policy];
+  const title = policy === 'privacy' ? <>Your privacy, treated with <em>care.</em></> : policy === 'safeguarding' ? <>Safety and dignity <em>come first.</em></> : <>Every gift deserves <em>clear terms.</em></>;
+  const requirements = policy === 'privacy'
+    ? ['What information we collect and why', 'How information is protected and how long it is kept', 'How you can access, correct or raise a concern about your information']
+    : policy === 'safeguarding'
+      ? ['Who is responsible for safeguarding and reporting concerns', 'How we protect children and adults at risk', 'How we obtain consent and use images safely']
+      : ['Which payment methods and giving types are accepted', 'How refunds, cancellations and failed payments are handled', 'How currencies, fees and designated gifts are treated'];
+  const currentNotice = policy === 'privacy'
+    ? 'The contact, volunteer, partner and email-update sections on this website do not have submission forms. When online giving is enabled, details entered into the donation form are sent to EVFC to set up and record the gift; information needed to process checkout is sent to Paystack, where card details are entered rather than on this website. Staff and donor sign-in are enabled only after required database, site-origin and email-delivery settings are configured; donor sign-in uses a one-time email link. This notice is not a complete privacy policy and does not yet set out approved retention periods or data-rights procedures.'
+    : policy === 'safeguarding'
+      ? 'No dedicated safeguarding reporting form or contact is published on this website. Volunteer recruitment is not open here, and the volunteer and partner pages do not collect applications. If someone is in immediate danger, contact local emergency services or an appropriate local safeguarding authority.'
+      : 'When online giving is enabled, this website supports one-time Paystack checkout only; recurring gifts are not enabled. Card details are entered on Paystack, not on this website. This site does not issue donation receipts or submit refund requests. Check any published campaign terms before giving.';
+  const policyName = policy === 'privacy' ? 'privacy notice' : policy === 'safeguarding' ? 'safeguarding policy' : 'donation terms';
+  return (
+    <main id="main-content" className="inner-page">
+      <PageHero kicker={copy.label} crumb={copy.crumb} title={title} description={copy.description} />
+      <section className="page-section">
+        <div className="page-container">
+          <div className="policy-status-card">
+            <span className="policy-status-icon"><ShieldCheck size={23} /></span>
+            <div><span className="proposal-label proposal-label-green">POLICY STATUS</span><h2>Our official {policyName} is not yet approved for publication.</h2><p>This page explains the information our {policyName} will cover. It is a status notice, not an approved policy or a substitute for legal advice.</p></div>
+          </div>
+          <div className="policy-current-disclosure" role="note"><span className="proposal-label proposal-label-green">WHAT THIS MEANS TODAY</span><p>{currentNotice}</p></div>
+          <div className="policy-requirements"><h3>Our published policy will explain:</h3>{requirements.map((item) => <div key={item}><Check size={15} /><span>{item}</span></div>)}</div>
+          <StatusNote>We will publish the final policy after it has been reviewed and approved. Until then, this notice does not replace a complete, approved policy.</StatusNote>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function DonationResultPage({ cancelled = false }: { cancelled?: boolean }) {
+  const reference = new URLSearchParams(window.location.search).get('reference') || '';
+  const [state, setState] = useState<'loading' | 'confirmed' | 'pending' | 'failed' | 'refunded' | 'cancelled' | 'unavailable'>('loading');
+  const [result, setResult] = useState<{ reference: string; status: string; currency: Currency; amountMinor: string; designation: string } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    if (cancelled) { setState('cancelled'); return () => { active = false; }; }
+    if (!reference) { setState('unavailable'); return () => { active = false; }; }
+    setState('loading');
+    fetch(`/api/donations/verify?reference=${encodeURIComponent(reference)}`, { cache: 'no-store' })
+      .then(async (response) => {
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.message || 'Verification is not available.');
+        return payload as { reference: string; status: string; currency: Currency; amountMinor: string; designation: string };
+      })
+      .then((payload) => {
+        if (!active) return;
+        setResult(payload);
+        setState(payload.status === 'SUCCEEDED' ? 'confirmed' : payload.status === 'REFUNDED' ? 'refunded' : payload.status === 'FAILED' || payload.status === 'CANCELLED' ? 'failed' : 'pending');
+      })
+      .catch(() => { if (active) setState('unavailable'); });
+    return () => { active = false; };
+  }, [attempt, cancelled, reference]);
+
+  const title = state === 'confirmed' ? <>Your gift is <em>confirmed.</em></> : state === 'refunded' ? <>Your gift was <em>refunded.</em></> : state === 'cancelled' ? <>You can return <em>whenever you’re ready.</em></> : state === 'failed' ? <>Payment was not <em>confirmed.</em></> : state === 'pending' || state === 'loading' ? <>Checking your <em>gift status.</em></> : <>We couldn’t verify <em>that payment.</em></>;
+  const description = state === 'confirmed' ? 'The payment provider has confirmed this transaction. Thank you for your generosity.' : state === 'refunded' ? 'Our payment records show this gift as refunded. For help, use the current public contact details in the site footer.' : state === 'cancelled' ? 'No payment confirmation was received. You can return to the giving page if you would like to try again.' : state === 'failed' ? 'The payment provider did not confirm this transaction. If you believe this is an error, check with your payment provider before retrying.' : state === 'pending' || state === 'loading' ? 'We are checking the payment directly with the provider. Please wait before trying again.' : 'This page cannot confirm a payment unless the server can verify it with the payment provider.';
+  const amountMajor = result ? Number(result.amountMinor) / 100 : 0;
+  return <main id="main-content" className="inner-page donation-result-page"><PageHero kicker="DONATION STATUS" crumb="Donation status" title={title} description={description} /><section className="page-section"><div className="page-container donation-result-wrap"><div className={`donation-result-card result-${state}`}><span className="result-icon">{state === 'confirmed' ? <Check size={24} /> : state === 'loading' || state === 'pending' ? <Wallet size={24} /> : <CircleHelp size={24} />}</span><p className="proposal-label proposal-label-green">{state === 'confirmed' ? 'PAYMENT CONFIRMED BY PROVIDER' : state === 'refunded' ? 'REFUND RECORDED' : state === 'loading' ? 'VERIFYING WITH PROVIDER' : state === 'pending' ? 'PAYMENT IS STILL PENDING' : state === 'cancelled' ? 'CHECKOUT NOT COMPLETED' : 'STATUS NOT CONFIRMED'}</p><h2>{state === 'confirmed' ? 'Thank you for your generosity.' : state === 'refunded' ? 'The refunded status is recorded.' : state === 'loading' ? 'Please wait while we verify.' : state === 'pending' ? 'Your payment is still processing.' : state === 'cancelled' ? 'No charge has been confirmed.' : 'No successful payment is recorded.'}</h2><p>{state === 'confirmed' ? 'Your payment is confirmed. Online receipts are not issued by this page; please keep the reference above for your records.' : state === 'refunded' ? 'This refund status was verified against the EVFC payment record.' : state === 'loading' ? 'This page will show success only after a server-side provider verification.' : state === 'pending' ? 'Do not submit another payment while the provider is still processing this one.' : state === 'cancelled' ? 'You may return to the donation page if you still want to give.' : 'No payment details or card information are shown on this page.'}</p>{result && <div className="result-summary"><div><span>Reference</span><strong>{result.reference}</strong></div><div><span>Status</span><strong>{result.status}</strong></div>{state === 'confirmed' && <div><span>Confirmed gift</span><strong>{formatCurrency(amountMajor, result.currency)}</strong></div>}</div>}{state === 'pending' && <button className="button button-dark" type="button" onClick={() => setAttempt((value) => value + 1)}>Check again <ArrowRight size={15} /></button>}{state === 'unavailable' && reference && <button className="button button-dark" type="button" onClick={() => setAttempt((value) => value + 1)}>Retry verification <ArrowRight size={15} /></button>}<div className="result-links"><a href="/donate">Return to giving <ArrowRight size={14} /></a><a href="/">EVFC home <ArrowUpRight size={14} /></a></div></div></div></section></main>;
+}
+
+function PreviewInterestForm({ mode }: { mode: 'volunteer' | 'partner' | 'contact' }) {
+  const content = {
+    volunteer: {
+      label: 'VOLUNTEER WITH EVFC',
+      title: 'Volunteer opportunities',
+      description: 'We will publish current roles, expectations and safeguarding requirements before applications open.',
+      status: 'Recruitment is not currently open through this website. No personal information is collected here.',
+    },
+    partner: {
+      label: 'WORK WITH EVFC',
+      title: 'Partnership enquiries',
+      description: 'We will share confirmed opportunities for collaboration and explain how to express interest.',
+      status: 'No partnership call is listed on this page. No personal information is collected here.',
+    },
+    contact: {
+      label: 'CONTACT EVFC',
+      title: 'Contact information',
+      description: 'Please check the site footer for our current public email address.',
+      status: 'Our contact form is not currently available. No personal information is collected here.',
+    },
+  }[mode];
+  return (
+    <section className="interest-form-card" aria-label={content.title}>
+      <div className="interest-form-heading">
+        <span className="proposal-label proposal-label-green">{content.label}</span>
+        <h2>{content.title}</h2>
+        <p>{content.description}</p>
+      </div>
+      <div className="interest-form-notice" role="status"><LockKeyhole size={15} />{content.status}</div>
+    </section>
+  );
+}
+function EmptyPage() {
+  return <main id="main-content" className="inner-page"><PageHero kicker="PAGE NOT FOUND" crumb="Not found" title={<>Let’s find <em>the right page.</em></>} description="That address does not match a page in this EVFC website." /><section className="page-section"><div className="page-container empty-state-panel"><span className="empty-state-icon"><CircleHelp size={25} /></span><h2>This page isn’t here.</h2><p>Try one of the pages below to continue exploring.</p><div className="page-cta-row"><a className="button button-dark" href="/">Go to homepage <ArrowRight size={15} /></a><a className="text-link" href="/what-we-do">See what we do <ArrowUpRight size={15} /></a></div></div></section></main>;
+}
+
+function App() {
+  const pathname = useMemo(() => decodeURIComponent(window.location.pathname).replace(/\/+$/, '') || '/', []);
+  const pageTitles: Record<string, string> = {
+    '/': 'EVFC — Hope. Dignity. A Better Tomorrow.',
+    '/about': 'About EVFC — Elegant Vision Foundation & Charity',
+    '/mission': 'Mission & Vision — EVFC',
+    '/what-we-do': 'What We Do — EVFC',
+    '/causes': 'What We Do — EVFC',
+    '/donate': 'Donate — EVFC',
+    '/impact': 'Impact & Accountability — EVFC',
+    '/standing-for-justice': 'Standing for Justice — EVFC',
+    '/projects': 'Projects — EVFC',
+    '/campaigns': 'Campaigns — EVFC',
+    '/stories': 'Stories of Hope — EVFC',
+    '/a-call-for-courage': 'A Call for Courage, Unity & Love Before It’s Too Late — EVFC',
+    '/volunteer': 'Volunteer — EVFC',
+    '/partners': 'Partners — EVFC',
+    '/leadership': 'Leadership & Our Team — EVFC',
+    '/fundraise': 'Fundraise for EVFC',
+    '/events': 'Events — EVFC',
+    '/news': 'News & Articles — EVFC',
+    '/gallery': 'Gallery — EVFC',
+    '/contact': 'Contact — EVFC',
+    '/donor': 'Donor Portal — EVFC',
+    '/admin': 'Staff Sign-in — EVFC',
+    '/donation/thank-you': 'Donation status — EVFC',
+    '/donation/cancelled': 'Donation status — EVFC',
+    '/privacy': 'Privacy notice status — EVFC',
+    '/safeguarding': 'Safeguarding policy status — EVFC',
+    '/donation-policy': 'Donation policy status — EVFC',
+  };
+  const pageDescriptions: Record<string, string> = {
+    '/': 'Elegant Vision Foundation & Charity (EVFC) focuses on dignity, wellbeing and opportunity for children, families and communities in Nigeria.',
+    '/about': 'Learn about EVFC’s purpose, values and priorities: education, health, women and youth empowerment, and social support.',
+    '/mission': 'Our mission and vision centre on dignity, wellbeing and meaningful opportunity for children, families and communities.',
+    '/what-we-do': 'Explore EVFC’s priorities and learn how programme scope, availability and results will be published when confirmed.',
+    '/causes': 'Explore EVFC’s priorities and learn how programme scope, availability and results will be published when confirmed.',
+    '/donate': 'Check current online-giving availability. One-time Paystack checkout is offered only when the required payment configuration is ready.',
+    '/impact': 'See EVFC’s reporting commitments and the current publication status of verified impact figures and reports.',
+    '/standing-for-justice': 'Read EVFC’s advocacy position on human dignity, fairness and due process. This page is not legal advice or casework.',
+    '/projects': 'Review EVFC’s project directory and publication status. Confirmed project profiles will be added when approved for publication.',
+    '/campaigns': 'Review campaign listings published by EVFC, with confirmed targets or closing dates where available.',
+    '/stories': 'Read EVFC’s story-sharing standards and community stories when they are published with informed consent.',
+    '/a-call-for-courage': 'Read EVFC’s message on courage, unity, compassion and shared responsibility.',
+    '/volunteer': 'Volunteer recruitment is not currently open through this website. Confirmed roles and safeguarding requirements will be published here.',
+    '/partners': 'See EVFC’s partnership principles and any confirmed opportunities. No affiliation or agreement is implied.',
+    '/leadership': 'Meet the appointed leaders and team members of Elegant Vision Foundation & Charity. Only approved, published profiles appear here.',
+    '/fundraise': 'Fundraising through this website is not currently open. Read EVFC’s guidance on authorisation and accountability.',
+    '/events': 'Find confirmed EVFC event dates and access information when they are published.',
+    '/news': 'Read EVFC announcements and verified updates when articles are published.',
+    '/gallery': 'View illustrative stock photography and EVFC’s standards for consent, captions and context.',
+    '/contact': 'Check the site footer for current public contact details. The website contact form is not currently available.',
+    '/privacy': 'Read the current website data disclosures and publication status of EVFC’s full privacy notice.',
+    '/safeguarding': 'Read the current safeguarding disclosures and publication status of EVFC’s full policy and reporting contact.',
+    '/donation-policy': 'Review current online-giving limitations and the publication status of EVFC’s full donation terms.',
+    '/donor': 'Donor account sign-in and giving history are available only when the required database and email settings are ready.',
+    '/admin': 'Staff sign-in is enabled only after the required database, site origin and email delivery settings are ready.',
+    '/donation/thank-you': 'Donation status is shown only after server-side verification with the payment provider.',
+    '/donation/cancelled': 'Checkout cancellation status. A successful payment is shown only after provider verification.',
+  };
+  const causeSlug = pathname.startsWith('/causes/') ? pathname.slice('/causes/'.length) : '';
+  const causePage = causeAreas.find((cause) => cause.slug === causeSlug);
+  useEffect(() => {
+    const title = pageTitles[pathname] || (causePage ? `${causePage.title} — EVFC` : 'Page not found — EVFC');
+    const descriptionText = pageDescriptions[pathname] || causePage?.short || 'This address does not match a page in the EVFC website.';
+    document.title = title;
+    const description = document.querySelector<HTMLMetaElement>('meta[name="description"]');
+    if (description) description.content = descriptionText;
+    const openGraphTitle = document.querySelector<HTMLMetaElement>('meta[property="og:title"]');
+    if (openGraphTitle) openGraphTitle.content = title;
+    const openGraphDescription = document.querySelector<HTMLMetaElement>('meta[property="og:description"]');
+    if (openGraphDescription) openGraphDescription.content = descriptionText;
+  }, [pathname]);
+
+  if (pathname === '/admin') return <AdminDashboard />;
+  if (pathname === '/donor') return <DonorPortal />;
+  if (pathname === '/') return <SiteShell><HomePage /></SiteShell>;
+  if (pathname === '/about') return <SiteShell><AboutPage /></SiteShell>;
+  if (pathname === '/mission') return <SiteShell><MissionPage /></SiteShell>;
+  if (pathname === '/what-we-do' || pathname === '/causes') return <SiteShell><CausesPage /></SiteShell>;
+  if (pathname.startsWith('/causes/')) return <SiteShell><CauseDetailPage slug={pathname.split('/').filter(Boolean).at(-1) || ''} /></SiteShell>;
+  if (pathname === '/donate') return <SiteShell><DonatePage /></SiteShell>;
+  if (pathname === '/donation/thank-you') return <SiteShell><DonationResultPage /></SiteShell>;
+  if (pathname === '/donation/cancelled') return <SiteShell><DonationResultPage cancelled /></SiteShell>;
+  if (pathname === '/impact') return <SiteShell><ImpactPage /></SiteShell>;
+  if (pathname === '/standing-for-justice') return <SiteShell><JusticePage /></SiteShell>;
+  if (pathname === '/projects') return <SiteShell><ProjectsPage /></SiteShell>;
+  if (pathname === '/campaigns') return <SiteShell><CampaignsPage /></SiteShell>;
+  if (pathname === '/stories') return <SiteShell><StoriesPage /></SiteShell>;
+  if (pathname === '/a-call-for-courage') return <SiteShell><CouragePage /></SiteShell>;
+  if (pathname === '/volunteer') return <SiteShell><VolunteerPage /></SiteShell>;
+  if (pathname === '/partners') return <SiteShell><PartnersPage /></SiteShell>;
+  if (pathname === '/leadership') return <SiteShell><LeadershipDirectoryPage data={null} /></SiteShell>;
+  if (pathname.startsWith('/leadership/')) return <SiteShell><LeadershipProfileLoading /></SiteShell>;
+  if (pathname === '/fundraise') return <SiteShell><FundraisePage /></SiteShell>;
+  if (pathname === '/events') return <SiteShell><EventsPage /></SiteShell>;
+  if (pathname === '/news') return <SiteShell><NewsPage /></SiteShell>;
+  if (pathname === '/gallery') return <SiteShell><GalleryPage /></SiteShell>;
+  if (pathname === '/contact') return <SiteShell><ContactPage /></SiteShell>;
+  if (pathname === '/privacy') return <SiteShell><PolicyPage policy="privacy" /></SiteShell>;
+  if (pathname === '/safeguarding') return <SiteShell><PolicyPage policy="safeguarding" /></SiteShell>;
+  if (pathname === '/donation-policy') return <SiteShell><PolicyPage policy="donation-policy" /></SiteShell>;
+  return <SiteShell><EmptyPage /></SiteShell>;
+}
+
+export default App;
