@@ -187,7 +187,7 @@ function SiteFooter({ contactEmail, footerGroups = defaultFooterNavigation, tagl
       <section className="footer-newsletter">
         <div className="newsletter-inner page-container">
           <div><span className="newsletter-kicker">STAY CONNECTED WITH EVFC</span><h2>Updates with purpose.</h2><p>Our news, programme updates and ways to take part will be shared here.</p></div>
-          <div className="newsletter-form newsletter-status" role="status"><span>EMAIL UPDATES ARE NOT OPEN YET</span><small>We will publish our official sign-up when it is ready.</small></div>
+          <NewsletterForm />
         </div>
       </section>
       <footer className="site-footer">
@@ -1194,9 +1194,9 @@ function VolunteerPage() {
               <div><Check size={15} /> Named supervision and ongoing support</div>
               <div><Check size={15} /> Secure and respectful handling of applicant information</div>
             </div>
-            <StatusNote>Volunteer recruitment is not currently open through this website. We will publish confirmed opportunities and the official application route before inviting applications.</StatusNote>
+            <StatusNote>Formal recruitment is not open yet — registering your interest is not an application. Our team reviews every submission before confirmed roles are published.</StatusNote>
           </div>
-          <PreviewInterestForm mode="volunteer" />
+          <InterestForm mode="volunteer" />
         </div>
       </section>
     </main>
@@ -1216,9 +1216,9 @@ function PartnersPage() {
             <div className="partner-types">
               <span>Community collaboration</span><span>Institutional partnership</span><span>Corporate social impact</span><span>Campaign sponsorship</span>
             </div>
-            <StatusNote>EVFC has no open partnership call on this page at present. No affiliation, endorsement or agreement is implied by this list of possible collaboration areas.</StatusNote>
+            <StatusNote>EVFC has no open partnership call on this page at present. No affiliation, endorsement or agreement is implied by this list of possible collaboration areas. Enquiries are reviewed by our team and do not create any partnership.</StatusNote>
           </div>
-          <PreviewInterestForm mode="partner" />
+          <InterestForm mode="partner" />
         </div>
       </section>
     </main>
@@ -1319,7 +1319,7 @@ function GalleryPage() {
 function ContactPage() {
   return (
     <main id="main-content" className="inner-page">
-      <PageHero kicker="CONTACT EVFC" crumb="Contact" title={<>A conversation begins <em>with listening.</em></>} description="We publish contact details in the site footer once they are confirmed. The contact form on this page is not currently available." />
+      <PageHero kicker="CONTACT EVFC" crumb="Contact" title={<>A conversation begins <em>with listening.</em></>} description="Send the team a message below. Official contact details are published here once they are confirmed." />
       <section className="page-section">
         <div className="page-container contact-page-grid">
           <div className="contact-info-panel">
@@ -1331,7 +1331,7 @@ function ContactPage() {
             <div className="contact-detail-pending"><span><MapPin size={18} /></span><div><strong>Office</strong><p>Location details to be published when confirmed</p></div></div>
             <StatusNote>We publish official contact details only after they have been confirmed.</StatusNote>
           </div>
-          <PreviewInterestForm mode="contact" />
+          <InterestForm mode="contact" />
         </div>
       </section>
     </main>
@@ -1406,27 +1406,68 @@ function DonationResultPage({ cancelled = false }: { cancelled?: boolean }) {
   return <main id="main-content" className="inner-page donation-result-page"><PageHero kicker="DONATION STATUS" crumb="Donation status" title={title} description={description} /><section className="page-section"><div className="page-container donation-result-wrap"><div className={`donation-result-card result-${state}`}><span className="result-icon">{state === 'confirmed' ? <Check size={24} /> : state === 'loading' || state === 'pending' ? <Wallet size={24} /> : <CircleHelp size={24} />}</span><p className="proposal-label proposal-label-green">{state === 'confirmed' ? 'PAYMENT CONFIRMED BY PROVIDER' : state === 'refunded' ? 'REFUND RECORDED' : state === 'loading' ? 'VERIFYING WITH PROVIDER' : state === 'pending' ? 'PAYMENT IS STILL PENDING' : state === 'cancelled' ? 'CHECKOUT NOT COMPLETED' : 'STATUS NOT CONFIRMED'}</p><h2>{state === 'confirmed' ? 'Thank you for your generosity.' : state === 'refunded' ? 'The refunded status is recorded.' : state === 'loading' ? 'Please wait while we verify.' : state === 'pending' ? 'Your payment is still processing.' : state === 'cancelled' ? 'No charge has been confirmed.' : 'No successful payment is recorded.'}</h2><p>{state === 'confirmed' ? 'Your payment is confirmed. Online receipts are not issued by this page; please keep the reference above for your records.' : state === 'refunded' ? 'This refund status was verified against the EVFC payment record.' : state === 'loading' ? 'This page will show success only after a server-side provider verification.' : state === 'pending' ? 'Do not submit another payment while the provider is still processing this one.' : state === 'cancelled' ? 'You may return to the donation page if you still want to give.' : 'No payment details or card information are shown on this page.'}</p>{result && <div className="result-summary"><div><span>Reference</span><strong>{result.reference}</strong></div><div><span>Status</span><strong>{result.status}</strong></div>{state === 'confirmed' && <div><span>Confirmed gift</span><strong>{formatCurrency(amountMajor, result.currency)}</strong></div>}</div>}{state === 'pending' && <button className="button button-dark" type="button" onClick={() => setAttempt((value) => value + 1)}>Check again <ArrowRight size={15} /></button>}{state === 'unavailable' && reference && <button className="button button-dark" type="button" onClick={() => setAttempt((value) => value + 1)}>Retry verification <ArrowRight size={15} /></button>}<div className="result-links"><a href="/donate">Return to giving <ArrowRight size={14} /></a><a href="/">EVFC home <ArrowUpRight size={14} /></a></div></div></div></section></main>;
 }
 
-function PreviewInterestForm({ mode }: { mode: 'volunteer' | 'partner' | 'contact' }) {
+type InterestMode = 'volunteer' | 'partner' | 'contact';
+
+const interestEndpoints: Record<InterestMode, string> = { volunteer: '/api/volunteers', partner: '/api/partnerships', contact: '/api/contact' };
+
+function InterestForm({ mode }: { mode: InterestMode }) {
+  const [phase, setPhase] = useState<'idle' | 'sending' | 'done'>('idle');
+  const [error, setError] = useState('');
   const content = {
     volunteer: {
       label: 'VOLUNTEER WITH EVFC',
-      title: 'Volunteer opportunities',
-      description: 'We will publish current roles, expectations and safeguarding requirements before applications open.',
-      status: 'Recruitment is not currently open through this website. No personal information is collected here.',
+      title: 'Register your interest',
+      description: 'Formal recruitment opens in stages. Share your details and our team will review them before confirmed roles are published.',
+      submit: 'Send my interest',
+      consent: 'I agree that EVFC may store these details to review my interest in volunteering.',
+      privacy: 'Registering interest is not an application. Details are reviewed by the EVFC team and are never published or sold.',
+      success: 'Thank you — your interest has been recorded. Our team will review it before recruitment opens.',
     },
     partner: {
       label: 'WORK WITH EVFC',
-      title: 'Partnership enquiries',
-      description: 'We will share confirmed opportunities for collaboration and explain how to express interest.',
-      status: 'No partnership call is listed on this page. No personal information is collected here.',
+      title: 'Partnership enquiry',
+      description: 'Tell us about your organisation and the kind of collaboration you have in mind. Every enquiry is reviewed by our team.',
+      submit: 'Send enquiry',
+      consent: 'I agree that EVFC may store these details to review my partnership enquiry.',
+      privacy: 'Sending an enquiry creates no affiliation, endorsement or agreement. Nothing from this form is published.',
+      success: 'Thank you — your enquiry has been received and will be reviewed by the EVFC team.',
     },
     contact: {
       label: 'CONTACT EVFC',
-      title: 'Contact information',
-      description: 'Please check the site footer for our current public email address.',
-      status: 'Our contact form is not currently available. No personal information is collected here.',
+      title: 'Send a message',
+      description: 'Write to the EVFC team below. Published contact details appear on this page once they are confirmed.',
+      submit: 'Send message',
+      consent: 'I agree that EVFC may store these details to respond to my message.',
+      privacy: 'Messages are stored securely and read only by the EVFC team.',
+      success: 'Thank you — your message has been received. The EVFC team will review it.',
     },
   }[mode];
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (phase === 'sending') return;
+    const form = event.currentTarget;
+    setPhase('sending');
+    setError('');
+    const entries = Object.fromEntries(new FormData(form).entries());
+    try {
+      const response = await fetch(interestEndpoints[mode], {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...entries,
+          consent: entries.consent === 'on',
+          website: typeof entries.website === 'string' ? entries.website : '',
+        }),
+      });
+      if (!response.ok) throw new Error('submission failed');
+      setPhase('done');
+    } catch {
+      setPhase('idle');
+      setError('We could not send that just now. Please check your connection and try again.');
+    }
+  };
+
   return (
     <section className="interest-form-card" aria-label={content.title}>
       <div className="interest-form-heading">
@@ -1434,8 +1475,106 @@ function PreviewInterestForm({ mode }: { mode: 'volunteer' | 'partner' | 'contac
         <h2>{content.title}</h2>
         <p>{content.description}</p>
       </div>
-      <div className="interest-form-notice" role="status"><LockKeyhole size={15} />{content.status}</div>
+      {phase === 'done'
+        ? <div className="interest-form-notice interest-form-success" role="status"><Check size={15} />{content.success}</div>
+        : <>
+          <form onSubmit={submit}>
+            <div className="interest-form-grid">
+              {mode === 'contact' && <>
+                <label>Full name<input name="fullName" required minLength={2} maxLength={160} autoComplete="name" /></label>
+                <label>Email address<input name="email" type="email" required maxLength={254} autoComplete="email" /></label>
+                <label className="interest-form-wide">Topic<select name="topic" required defaultValue="">
+                  <option value="" disabled>Select a topic</option>
+                  <option>General enquiry</option>
+                  <option>Donations &amp; giving</option>
+                  <option>Volunteering</option>
+                  <option>Partnerships</option>
+                  <option>Media &amp; stories</option>
+                  <option>Other</option>
+                </select></label>
+                <label className="interest-form-wide">Message<textarea name="message" required minLength={10} maxLength={5000} rows={4} placeholder="How can we help?" /></label>
+              </>}
+              {mode === 'volunteer' && <>
+                <label>Full name<input name="fullName" required minLength={2} maxLength={160} autoComplete="name" /></label>
+                <label>Email address<input name="email" type="email" required maxLength={254} autoComplete="email" /></label>
+                <label>Phone (optional)<input name="phone" type="tel" maxLength={32} autoComplete="tel" placeholder="+234…" /></label>
+                <label>Location (optional)<input name="location" maxLength={160} autoComplete="address-level2" placeholder="City or region" /></label>
+                <label>Area of interest<select name="interestArea" required defaultValue="">
+                  <option value="" disabled>Choose an area</option>
+                  <option>Education &amp; child development</option>
+                  <option>Health awareness</option>
+                  <option>Women &amp; youth empowerment</option>
+                  <option>Social support</option>
+                  <option>Events &amp; logistics</option>
+                  <option>Skills &amp; professional support</option>
+                </select></label>
+                <label>Availability (optional)<input name="availability" maxLength={160} placeholder="Weekdays, weekends, project-based…" /></label>
+                <label className="interest-form-wide">Skills or experience (optional)<textarea name="skills" maxLength={4000} rows={3} placeholder="Tell us what you can bring." /></label>
+              </>}
+              {mode === 'partner' && <>
+                <label>Organisation<input name="organization" required minLength={2} maxLength={180} autoComplete="organization" /></label>
+                <label>Contact name<input name="contactName" required minLength={2} maxLength={160} autoComplete="name" /></label>
+                <label>Email address<input name="email" type="email" required maxLength={254} autoComplete="email" /></label>
+                <label>Partnership type<select name="partnershipType" required defaultValue="">
+                  <option value="" disabled>Choose a type</option>
+                  <option>Community collaboration</option>
+                  <option>Institutional partnership</option>
+                  <option>Corporate social impact</option>
+                  <option>Campaign sponsorship</option>
+                  <option>Other</option>
+                </select></label>
+                <label className="interest-form-wide">Message<textarea name="message" required minLength={10} maxLength={5000} rows={4} placeholder="Describe your organisation and the collaboration you have in mind." /></label>
+              </>}
+              <label className="interest-consent interest-form-wide"><input type="checkbox" name="consent" required /><span>{content.consent}</span></label>
+              <input type="text" name="website" className="interest-honeypot" tabIndex={-1} autoComplete="off" aria-hidden="true" />
+            </div>
+            {error && <p className="interest-form-error" role="alert">{error}</p>}
+            <button className="button button-dark" type="submit" disabled={phase === 'sending'}>{phase === 'sending' ? 'Sending…' : content.submit} <ArrowRight size={15} /></button>
+          </form>
+          <div className="interest-form-notice"><LockKeyhole size={15} />{content.privacy}</div>
+        </>}
     </section>
+  );
+}
+
+function NewsletterForm() {
+  const [phase, setPhase] = useState<'idle' | 'sending' | 'done'>('idle');
+  const [error, setError] = useState('');
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (phase === 'sending') return;
+    const form = event.currentTarget;
+    setPhase('sending');
+    setError('');
+    const entries = Object.fromEntries(new FormData(form).entries());
+    try {
+      const response = await fetch('/api/newsletter', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: entries.email,
+          consent: entries.consent === 'on',
+          website: typeof entries.website === 'string' ? entries.website : '',
+        }),
+      });
+      if (!response.ok) throw new Error('subscription failed');
+      setPhase('done');
+    } catch {
+      setPhase('idle');
+      setError('We could not complete that just now. Please try again.');
+    }
+  };
+  if (phase === 'done') return <div className="newsletter-form newsletter-status" role="status"><span>YOU’RE ON THE LIST</span><small>Thank you — EVFC updates will arrive in your inbox.</small></div>;
+  return (
+    <div className="newsletter-form">
+      <form onSubmit={submit}>
+        <input type="email" name="email" required maxLength={254} placeholder="Your email address" aria-label="Email address" autoComplete="email" />
+        <button className="button button-dark" type="submit" disabled={phase === 'sending'}>{phase === 'sending' ? 'Joining…' : 'Subscribe'} <ArrowRight size={14} /></button>
+        <label className="newsletter-consent"><input type="checkbox" name="consent" required /> I agree to receive email updates from EVFC. Unsubscribe anytime.</label>
+        <input type="text" name="website" className="interest-honeypot" tabIndex={-1} autoComplete="off" aria-hidden="true" />
+        {error && <p className="interest-form-error" role="alert">{error}</p>}
+      </form>
+    </div>
   );
 }
 function EmptyPage() {

@@ -11,6 +11,7 @@ import { PaystackError, initializePaystackTransaction, verifyPaystackTransaction
 import { sha256Hex, toMinorUnits, verifyPaystackSignature } from './payment-helpers.js';
 import { donationRequestSchema } from './validation.js';
 import { authRouter } from './auth-routes.js';
+import { inquiryRouter } from './inquiry-routes.js';
 import { adminRouter } from './admin-routes.js';
 import { donorRouter } from './donor-routes.js';
 import { adminContentRouter, publicContentRouter } from './content-routes.js';
@@ -155,6 +156,7 @@ app.post('/api/payments/paystack/webhook', webhookLimiter, express.raw({ type: '
 app.use(express.json({ limit: '128kb', strict: true }));
 
 app.use('/api/auth', (_request, response, next) => { response.setHeader('Cache-Control', 'no-store'); next(); }, authRouter);
+app.use('/api', inquiryRouter);
 app.use('/api/admin/content/studio', (_request, response, next) => { response.setHeader('Cache-Control', 'no-store'); next(); }, adminStudioRouter);
 app.use('/api/admin/content', (_request, response, next) => { response.setHeader('Cache-Control', 'no-store'); next(); }, adminContentRouter);
 app.use('/api/admin', (_request, response, next) => { response.setHeader('Cache-Control', 'no-store'); next(); }, adminRouter);

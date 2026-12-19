@@ -416,6 +416,19 @@ adminRouter.patch('/volunteers/:id/status', requireTrustedMutation, requirePermi
   }
 });
 
+adminRouter.get('/inquiries', requirePermission('content:manage'), async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const [contact, partnerships, newsletter] = await Promise.all([
+      database.contactInquiry.findMany({ orderBy: { createdAt: 'desc' }, take: 100 }),
+      database.partnershipInquiry.findMany({ orderBy: { createdAt: 'desc' }, take: 100 }),
+      database.newsletterSubscriber.findMany({ orderBy: { createdAt: 'desc' }, take: 100, select: { email: true, consentAt: true, createdAt: true, unsubscribedAt: true } }),
+    ]);
+    response.json({ contact, partnerships, newsletter });
+  } catch { response.status(503).json({ error: 'INQUIRY_DATA_UNAVAILABLE' }); }
+});
+
 adminRouter.get('/audit', requirePermission('audit:read'), async (request, response) => {
   const database = getPrisma();
   if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }

@@ -184,6 +184,17 @@
 .form-preview-foot { display: flex; justify-content: center; align-items: center; gap: 6px; margin: 10px 0 0; color: #999d93; font-size: 7px; }
 .interest-form-notice { display: flex; align-items: flex-start; gap: 8px; margin-top: 15px; padding: 11px; color: #586b52; border: 1px solid #d8e0d1; background: #f1f5ed; font-size: 8px; line-height: 1.6; }
 .interest-form-notice svg { flex: 0 0 auto; }
+.interest-form-wide { grid-column: 1 / -1; }
+.interest-form-grid label.interest-consent { flex-direction: row; align-items: flex-start; gap: 8px; font-weight: 600; line-height: 1.55; }
+.interest-consent input, .newsletter-consent input { width: auto; min-height: auto; margin-top: 2px; accent-color: #183f33; }
+.interest-honeypot { position: absolute; left: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden; }
+.interest-form-error { margin: 10px 0 0; color: #9c4a3c; font-size: 9px; line-height: 1.55; }
+.interest-form-success { color: #2c6b4f; border-color: #cfe3d6; background: #eef7f0; }
+.newsletter-form form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.newsletter-form input[type="email"] { flex: 1 1 210px; min-height: 44px; padding: 10px 14px; border: 1px solid #d5d2c4; background: #fffefa; color: #39473c; font-size: 11px; outline: 0; }
+.newsletter-form input[type="email"]:focus { border-color: #a58b5d; }
+.newsletter-form .button { min-height: 44px; }
+.newsletter-consent { display: flex; align-items: flex-start; gap: 7px; flex: 1 1 100%; color: #6d7469; font-size: 9px; line-height: 1.5; }
 
 .fundraise-steps { display: grid; grid-template-columns: repeat(3, 1fr); margin: 38px 0 27px; border-top: 1px solid #dedcd2; border-bottom: 1px solid #dedcd2; }
 .fundraise-steps article { min-height: 180px; padding: 22px 24px 22px 0; }
