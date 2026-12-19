@@ -1,0 +1,16 @@
+.brand-logo { width: 190px; min-width: 0; line-height: 0; }
+.brand-logo svg { display: block; width: 100%; height: auto; max-height: 70px; overflow: visible; }
+.site-header.is-scrolled .brand-logo svg { max-height: 66px; }
+.brand-logo.brand-inverse { width: 218px; padding: 5px; background: var(--ivory); }
+.footer-brand-col .brand-logo.brand-inverse { margin-bottom: 2px; }
+.admin-sidebar .brand-logo.brand-inverse { width: min(210px, calc(100% - 16px)); }
+
+@media (max-width: 700px) {
+  .site-header .brand-logo { width: 144px; }
+  .site-header .brand-logo svg,
+  .site-header.is-scrolled .brand-logo svg { max-height: 53px; }
+  .footer-brand-col .brand-logo.brand-inverse { width: min(218px, 100%); }
+}
+@media (max-width: 420px) {
+  .site-header .brand-logo { width: 140px; }
+}

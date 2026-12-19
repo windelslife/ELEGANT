@@ -1,0 +1,84 @@
+/* Styles for EVFC’s About page. */
+.about-page .page-intro-copy,
+.what-we-do-page .page-intro-copy,
+.mission-page .page-intro-copy { color: #646e64; font-size: 12px; line-height: 1.85; }
+.about-profile-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 43px 0 49px; border: 1px solid #dedbd0; background: #efede4; }
+.about-profile-grid article { min-height: 174px; padding: 22px 23px 20px; }
+.about-profile-grid article + article { border-left: 1px solid #dedbd0; }
+.about-profile-label { display: block; margin-bottom: 12px; color: #8a744b; font-size: 8px; font-weight: 700; letter-spacing: .1em; }
+.about-profile-grid strong { display: block; margin-bottom: 8px; color: #314137; font-family: var(--serif); font-size: 22px; font-weight: 400; line-height: 1.15; }
+.about-profile-grid p { max-width: 330px; margin: 0; color: #5d685f; font-size: 11px; line-height: 1.7; }
+.about-section-kicker { margin: 0 0 14px; color: #8a744b; font-size: 8px; font-weight: 700; letter-spacing: .13em; }
+.about-values-grid article { min-height: 220px; }
+.about-values-grid article > svg { color: #7e7654; }
+.about-values-grid h3 { font-size: 25px; }
+.about-values-grid p { color: #5d685f; font-size: 11px; line-height: 1.75; }
+.about-page .status-note p,
+.what-we-do-page .status-note p,
+.mission-page .status-note p { font-size: 11px; line-height: 1.75; }
+
+.what-we-do-page .cause-directory-card { min-height: 345px; }
+.what-we-do-page .cause-directory-head { font-size: 8px; }
+.what-we-do-page .cause-directory-body p { min-height: 52px; color: #5d685f; font-size: 11px; line-height: 1.7; }
+.what-we-do-page .has-image .cause-directory-body p { color: rgba(255,255,255,.83); }
+.what-we-do-page .proposal-label { font-size: 8px; }
+.what-we-do-page .directory-text-link { font-size: 9px; }
+.what-we-do-page .has-image .directory-text-link { color: #f0dcad; }
+.what-we-do-audience { display: grid; grid-template-columns: minmax(0, .9fr) minmax(320px, 1.1fr); gap: clamp(32px, 6vw, 74px); align-items: center; margin-top: 57px; padding: 34px 37px; border: 1px solid #dedbd0; background: #ebe9df; }
+.what-we-do-audience h2 { max-width: 450px; margin: 15px 0 11px; color: #2c3d32; font-family: var(--serif); font-size: clamp(33px, 4vw, 45px); font-weight: 400; line-height: 1.03; }
+.what-we-do-audience h2 em { color: #8b744a; }
+.what-we-do-audience > div:first-child > p:last-child { max-width: 470px; margin: 0; color: #5d685f; font-size: 11px; line-height: 1.75; }
+.what-we-do-audience-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.what-we-do-audience-list span { min-height: 56px; display: flex; align-items: center; padding: 12px 14px; border: 1px solid #d8d5ca; background: rgba(255,255,255,.35); color: #39493e; font-size: 11px; font-weight: 600; line-height: 1.45; }
+.what-we-do-approach { margin-top: 56px; }
+.what-we-do-approach-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 18px; border-top: 1px solid #dedbd0; border-bottom: 1px solid #dedbd0; }
+.what-we-do-approach-grid article { min-height: 174px; padding: 20px 24px 20px 0; }
+.what-we-do-approach-grid article + article { padding-left: 23px; border-left: 1px solid #dedbd0; }
+.what-we-do-approach-grid article > span { color: #a38756; font-family: var(--serif); font-size: 20px; }
+.what-we-do-approach-grid h3 { margin: 12px 0 8px; color: #36463b; font-family: var(--serif); font-size: 22px; font-weight: 400; line-height: 1.13; }
+.what-we-do-approach-grid p { max-width: 300px; margin: 0; color: #5d685f; font-size: 11px; line-height: 1.7; }
+.what-we-do-visual-note { display: flex; align-items: flex-start; gap: 9px; margin-top: 22px; color: #87744d; }
+.what-we-do-visual-note svg { flex: 0 0 auto; margin-top: 1px; }
+.what-we-do-visual-note p { margin: 0; color: #626c62; font-size: 10px; line-height: 1.7; }
+
+.mission-page .mission-columns article > p:last-child { color: #5d685f; font-size: 12px; line-height: 1.75; }
+.mission-page .principle-list strong { font-size: 12px; }
+.mission-page .principle-list p { color: #5d685f; font-size: 11px; line-height: 1.65; }
+.cause-detail-page .cause-detail-intro h2 { font-size: 33px; }
+.cause-detail-page .cause-detail-intro p { color: #5d685f; font-size: 12px; line-height: 1.75; }
+.cause-detail-page .cause-detail-grid h3 { font-size: 21px; }
+.cause-detail-page .cause-detail-grid p { color: #5d685f; font-size: 11px; line-height: 1.7; }
+.cause-detail-page .cause-detail-grid article { min-height: 196px; }
+.cause-detail-page .cause-detail-grid article > span { font-size: 8px; }
+
+@media (max-width: 800px) {
+  .about-profile-grid { grid-template-columns: 1fr; }
+  .about-profile-grid article { min-height: 0; padding: 19px 21px; }
+  .about-profile-grid article + article { border-top: 1px solid #dedbd0; border-left: 0; }
+  .what-we-do-audience { grid-template-columns: 1fr; gap: 23px; padding: 27px; }
+  .what-we-do-approach-grid { grid-template-columns: 1fr; }
+  .what-we-do-approach-grid article { min-height: 0; padding: 17px 0; }
+  .what-we-do-approach-grid article + article { padding-left: 0; border-top: 1px solid #dedbd0; border-left: 0; }
+  .cause-detail-page .cause-detail-grid article { min-height: 0; }
+}
+@media (max-width: 600px) {
+  .about-page .page-intro-copy,
+  .what-we-do-page .page-intro-copy,
+  .mission-page .page-intro-copy { font-size: 12px; }
+  .about-profile-grid strong { font-size: 21px; }
+  .about-values-grid article { min-height: 0; }
+  .about-values-grid article + article { padding-left: 0; border-top: 1px solid #dedcd2; border-left: 0; }
+  .about-values-grid p { font-size: 12px; }
+  .what-we-do-page .cause-directory-card { min-height: 320px; }
+  .what-we-do-page .cause-directory-body p { min-height: 0; font-size: 12px; }
+  .what-we-do-audience { margin-top: 38px; padding: 22px 19px; }
+  .what-we-do-audience-list { grid-template-columns: 1fr; }
+  .what-we-do-audience-list span { min-height: 48px; }
+  .what-we-do-approach { margin-top: 42px; }
+  .what-we-do-approach-grid p { font-size: 12px; }
+  .what-we-do-visual-note p { font-size: 11px; }
+  .cause-detail-page .cause-detail-intro { grid-template-columns: 44px 1fr; gap: 14px; }
+  .cause-detail-page .cause-detail-intro h2 { font-size: 28px; }
+  .cause-detail-page .cause-detail-intro p,
+  .cause-detail-page .cause-detail-grid p { font-size: 12px; }
+}

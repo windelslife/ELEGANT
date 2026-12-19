@@ -1,0 +1,53 @@
+.courage-section { padding-top: 55px; }
+.courage-opening { max-width: 1030px; display: grid; grid-template-columns: 90px 1fr; gap: 28px; align-items: center; margin: 0 auto 60px; padding: 27px 0 30px; border-top: 1px solid #dedbd0; border-bottom: 1px solid #dedbd0; }
+.courage-opening-mark { width: 70px; height: 70px; display: grid; place-items: center; border: 1px solid #c4ad78; border-radius: 50%; color: #8b754b; text-align: center; font-size: 7px; font-weight: 700; line-height: 1.7; letter-spacing: .14em; }
+.courage-opening p { max-width: 760px; margin: 0; color: #586459; font-family: var(--serif); font-size: clamp(22px, 2.7vw, 32px); line-height: 1.27; }
+.courage-opening strong { color: #8a7248; font-weight: 400; }
+.courage-reading-layout { display: grid; grid-template-columns: minmax(210px, .63fr) minmax(0, 1.37fr); gap: clamp(50px, 9vw, 128px); align-items: start; }
+.courage-rail { position: sticky; top: 120px; padding: 20px 0; }
+.courage-rail-kicker, .courage-rail-note { color: #9b8253; font-size: 7px; font-weight: 700; letter-spacing: .15em; }
+.courage-rail blockquote { margin: 17px 0 22px; color: #34443a; font-family: var(--serif); font-size: 28px; line-height: 1.14; }
+.courage-rail-rule { width: 38px; height: 1px; display: block; margin-bottom: 16px; background: #b29a66; }
+.courage-rail-note { color: #888f83; font-size: 7px; line-height: 1.8; }
+.courage-article { max-width: 760px; color: #556157; font-size: 13px; line-height: 2.02; }
+.courage-article-kicker { margin: 0 0 27px !important; color: #9b8050; font-size: 7px !important; font-weight: 700; letter-spacing: .15em; line-height: 1.4 !important; }
+.courage-article p { margin: 0 0 23px; }
+.courage-article h2 { margin: 45px 0 21px; color: #2c3d32; font-family: var(--serif); font-size: clamp(31px, 4vw, 43px); line-height: 1.05; font-weight: 400; letter-spacing: -.02em; }
+.courage-article h2 em { color: #8b744a; }
+.courage-pullquote { margin: 36px 0 40px; padding: 26px 29px; border-left: 2px solid #c1a56b; background: #eae7dc; color: #34443a; font-family: var(--serif); font-size: clamp(23px, 3vw, 33px); line-height: 1.2; }
+.courage-pullquote em { color: #8a7148; }
+.courage-editor-note { margin-top: 35px !important; padding-top: 13px; border-top: 1px solid #dedbd0; color: #989b90; font-size: 8px; font-style: italic; line-height: 1.7; }
+.courage-endnote { margin: 75px auto 0; padding: 39px 42px 35px; background: #173c30; color: #fff; }
+.courage-endnote h2 { margin: 16px 0 8px; color: #fffdf5; font-family: var(--serif); font-size: clamp(36px, 4.8vw, 54px); font-weight: 400; line-height: 1.02; }
+.courage-endnote h2 em { color: var(--gold-light); }
+.courage-endnote > p { margin: 0; color: rgba(255,255,255,.68); font-size: 10px; line-height: 1.7; }
+.courage-end-actions { display: flex; align-items: center; gap: 11px; flex-wrap: wrap; margin-top: 22px; }
+.courage-end-actions .button { min-height: 43px; font-size: 9px; }
+.courage-text-link { margin-left: 7px; color: #e2cc99; font-size: 8px; font-weight: 700; }
+.courage-text-link:hover { color: white; }
+.story-no-case-studies { max-width: 320px; margin: 17px 0 0 !important; padding-top: 12px; border-top: 1px solid #dedcd2; color: #92988e !important; font-size: 7px !important; line-height: 1.6 !important; }
+.story-empty-panel .button { margin-top: 4px; }
+
+@media (max-width: 900px) {
+  .courage-reading-layout { grid-template-columns: minmax(180px, .6fr) minmax(0, 1.4fr); gap: 42px; }
+  .courage-rail blockquote { font-size: 24px; }
+}
+@media (max-width: 700px) {
+  .courage-section { padding-top: 40px; }
+  .courage-opening { grid-template-columns: 52px 1fr; gap: 14px; margin-bottom: 38px; padding: 18px 0; }
+  .courage-opening-mark { width: 48px; height: 48px; font-size: 6px; }
+  .courage-opening p { font-size: 21px; }
+  .courage-reading-layout { grid-template-columns: 1fr; gap: 21px; }
+  .courage-rail { position: static; display: grid; grid-template-columns: 1fr; padding: 17px; border: 1px solid #e0ddd2; background: #f0eee5; }
+  .courage-rail blockquote { max-width: 400px; margin: 9px 0 12px; font-size: 24px; }
+  .courage-rail-rule { margin-bottom: 8px; }
+  .courage-article { font-size: 11px; line-height: 1.92; }
+  .courage-article p { margin-bottom: 19px; }
+  .courage-article h2 { margin: 34px 0 17px; font-size: 34px; }
+  .courage-pullquote { margin: 26px 0; padding: 20px; font-size: 25px; }
+  .courage-endnote { margin-top: 43px; padding: 28px 22px 24px; }
+  .courage-endnote h2 { font-size: 39px; }
+  .courage-end-actions { align-items: stretch; flex-direction: column; }
+  .courage-end-actions .button { justify-content: space-between; }
+  .courage-text-link { margin: 5px 0 0; }
+}

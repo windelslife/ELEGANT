@@ -1,0 +1,613 @@
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, ChevronRight, CircleHelp,
+  FileText, HandHeart, Heart, LayoutDashboard, LockKeyhole, LogOut, Mail,
+  RefreshCw, ShieldCheck, UsersRound, Wallet, X,
+} from 'lucide-react';
+import EvfcLogo from './EvfcLogo';
+import { WebsiteStudioPanel } from './WebsiteStudio';
+
+type AdminRole = 'SUPER_ADMIN' | 'ADMINISTRATOR' | 'FINANCE_OFFICER' | 'CAMPAIGN_MANAGER' | 'CONTENT_EDITOR' | 'VOLUNTEER_COORDINATOR' | 'AUDITOR';
+type CmsArea = 'PAGES' | 'MEDIA' | 'POSTS' | 'BRAND' | 'NAVIGATION' | 'SETTINGS' | 'CAMPAIGNS' | 'PARTNERS' | 'LEADERSHIP';
+type CmsGrant = { area: CmsArea; canEdit: boolean; canPublish: boolean };
+type AdminUser = { id: string; email: string; fullName: string; role: AdminRole; mustChangePassword: boolean; cmsPermissions?: CmsGrant[] };
+type AuthStatus = { staffLoginEnabled: boolean; donorLoginEnabled: boolean; reason?: string | null };
+type Capability = { canViewDonations: boolean; canManageCampaigns: boolean; canManageContent: boolean; canManageVolunteers: boolean; canManageTeam: boolean; canReadAudit: boolean };
+type Overview = { user: AdminUser; capabilities: Capability; counts: { donors: number | null; campaigns: number | null; activeCampaigns: number | null; volunteers: number | null; pendingVolunteers: number | null }; donationsByCurrency: { currency: string; status: string; amountMinor: string; count: number }[] | null };
+type Donation = { id: string; reference: string; status: string; frequency: string; currency: string; amountMinor: string; designation: string; anonymous: boolean; createdAt: string; confirmedAt: string | null; refundedAt: string | null; donor: { fullName: string | null; email: string } | null };
+type Campaign = { id: string; slug: string; title: string; summary: string; description: string; status: string; targetAmountMinor: string | null; targetCurrency: string | null; startsAt: string | null; endsAt: string | null; donationCount: number; updateCount: number; updatedAt: string };
+type Volunteer = { id: string; fullName: string; email: string; phone: string | null; location: string | null; interestArea: string; availability: string | null; status: string; createdAt: string };
+type Story = { id: string; slug: string; title: string; excerpt: string; body: string; imageUrl: string | null; imageAlt: string | null; status: string; factsVerifiedAt: string | null; consentVerifiedAt: string | null; publishedAt: string | null; updatedAt: string };
+type StaffUser = { id: string; email: string; fullName: string; role: AdminRole; disabledAt: string | null; lastLoginAt: string | null; mustChangePassword: boolean; mfaEnabled: boolean; createdAt: string };
+type AuditEvent = { id: string; action: string; entityType: string; entityId: string | null; createdAt: string; actor: { email: string; fullName: string; role: AdminRole } | null };
+type Donor = { id: string; email: string; fullName: string | null; emailConsent: boolean };
+type DonorDonation = { id: string; reference: string; status: string; frequency: string; currency: string; amountMinor: string; designation: string; anonymous: boolean; createdAt: string; confirmedAt: string | null; refundedAt: string | null };
+type DonorSummary = { donationCount: number; confirmedCount: number; totalsByCurrency: { currency: string; status: string; amountMinor: string }[] };
+type AdminView = 'Overview' | 'Campaigns' | 'Donations' | 'Volunteers' | 'Website Studio' | 'Staff & roles' | 'Audit log';
+type DonorView = 'Overview' | 'Giving history';
+type ApiErrorShape = { error?: string; message?: string };
+
+const roleLabels: Record<AdminRole, string> = {
+  SUPER_ADMIN: 'Super Admin', ADMINISTRATOR: 'Administrator', FINANCE_OFFICER: 'Finance Officer',
+  CAMPAIGN_MANAGER: 'Campaign Manager', CONTENT_EDITOR: 'Content Editor', VOLUNTEER_COORDINATOR: 'Volunteer Coordinator', AUDITOR: 'Auditor',
+};
+const allRoles = Object.keys(roleLabels) as AdminRole[];
+const inquiryStatuses = ['RECEIVED', 'IN_REVIEW', 'APPROVED', 'DECLINED', 'CLOSED'];
+const campaignStatuses = ['DRAFT', 'IN_REVIEW', 'ACTIVE', 'PAUSED', 'COMPLETED', 'ARCHIVED'];
+function canViewStudioArea(user: AdminUser, area: CmsArea) { return user.role === 'SUPER_ADMIN' || Boolean(user.cmsPermissions?.some((grant) => grant.area === area && (grant.canEdit || grant.canPublish))); }
+
+class DashboardApiError extends Error {
+  code: string;
+  status: number;
+  constructor(status: number, payload: ApiErrorShape) {
+    super(payload.message || payload.error || `Request failed (${status})`);
+    this.status = status;
+    this.code = payload.error || 'REQUEST_FAILED';
+  }
+}
+
+async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers);
+  if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  const response = await fetch(path, { ...options, headers, credentials: 'same-origin', cache: 'no-store' });
+  if (response.status === 204) return undefined as T;
+  let payload: T & ApiErrorShape;
+  try { payload = await response.json() as T & ApiErrorShape; }
+  catch { throw new DashboardApiError(response.status, { error: 'INVALID_SERVER_RESPONSE' }); }
+  if (!response.ok) throw new DashboardApiError(response.status, payload);
+  return payload;
+}
+
+function jsonBody(value: unknown): string { return JSON.stringify(value); }
+function formatDate(value: string | null | undefined) {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '—' : new Intl.DateTimeFormat('en-NG', { dateStyle: 'medium' }).format(date);
+}
+function formatMinor(value: string | null | undefined, currency: string | null | undefined) {
+  const amount = Number(value ?? '0') / 100;
+  if (!Number.isFinite(amount)) return '—';
+  try { return new Intl.NumberFormat(currency === 'NGN' ? 'en-NG' : 'en', { style: 'currency', currency: currency || 'NGN', maximumFractionDigits: 2 }).format(amount); }
+  catch { return `${currency || ''} ${amount.toFixed(2)}`; }
+}
+function initials(name: string) { return name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join('') || 'EV'; }
+function displayStatus(status: string) { return status.replaceAll('_', ' ').toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase()); }
+function errorCopy(error: unknown) {
+  if (!(error instanceof DashboardApiError)) return error instanceof Error ? error.message : 'The request could not be completed.';
+  const messages: Record<string, string> = {
+    ADMIN_AUTH_NOT_CONFIGURED: 'Staff sign-in requires the database, authentication migrations, APP_BASE_URL and a valid TLS email provider configuration.',
+    DONOR_SIGN_IN_NOT_CONFIGURED: 'Donor access is disabled until the database, APP_BASE_URL and email provider are configured.',
+    DATABASE_SCHEMA_NOT_READY: 'The database or required authentication migrations are not ready yet.',
+    EMAIL_DELIVERY_UNAVAILABLE: 'The email provider could not send this link. Please try again later.',
+    SUPER_ADMIN_PUBLISH_APPROVAL_REQUIRED: 'Only a Super Admin can publish or archive this item.',
+    STORY_REQUIRES_FACT_AND_CONSENT_REVIEW: 'Before publication, a Super Admin must confirm that facts and consent were checked.',
+    CURRENT_PASSWORD_INCORRECT: 'The current password does not match.',
+    LAST_SUPER_ADMIN_REQUIRED: 'At least one active Super Admin must remain.',
+    CANNOT_REMOVE_OWN_SUPER_ADMIN_ACCESS: 'You cannot disable your own Super Admin access.',
+    INSUFFICIENT_PERMISSION: 'Your assigned role does not permit this action.',
+    INSUFFICIENT_CMS_PERMISSION: 'Your Website Studio permissions do not allow this action. Ask a Super Admin to review your area assignment.',
+    CMS_SCHEDULE_TIME_MUST_BE_FUTURE: 'Choose a publication time in the future.',
+    CMS_MEDIA_IN_USE: 'This media file is referenced by website content and cannot be deleted yet.',
+    CMS_MEDIA_NOT_FOUND: 'One of the selected media assets no longer exists. Refresh the library and try again.',
+    CMS_VIDEO_PROVIDER_NOT_ALLOWED: 'Embeds are limited to supported YouTube and Vimeo links.',
+    CMS_ASSET_URL_NOT_ALLOWED: 'Images must use HTTPS or an EVFC Media Library URL.',
+    INVALID_OR_EXPIRED_LINK: 'This sign-in link is invalid, expired, or already used. Request a new link.',
+    INVALID_CREDENTIALS: 'Email or password is incorrect.',
+    MFA_REQUIRED: 'This account has multi-factor authentication enabled, but MFA sign-in is not configured in this deployment.',
+    UNTRUSTED_ORIGIN: 'This request did not come from the configured website origin. Refresh the page and try again.',
+    CAMPAIGN_SLUG_ALREADY_EXISTS: 'That campaign address is already in use.',
+    CAMPAIGN_TARGET_CURRENCY_REQUIRED: 'A campaign target must include an explicit currency.',
+    CAMPAIGN_DATE_RANGE_INVALID: 'The campaign end date must be on or after its start date.',
+    CONCURRENT_ROLE_CHANGE_RETRY: 'Another role change happened at the same time. Refresh the team list and retry.',
+    EMAIL_ALREADY_IN_USE: 'A staff account already uses that email address.',
+  };
+  return messages[error.code] || error.message;
+}
+
+function BrandMark({ inverse = false }: { inverse?: boolean }) {
+  return <a className={`brand brand-logo${inverse ? ' brand-inverse' : ''}`} href="/" aria-label="EVFC home"><EvfcLogo /></a>;
+}
+
+function SecurityPill({ children, good = false }: { children: string; good?: boolean }) {
+  return <span className={`dashboard-security-pill${good ? ' is-good' : ''}`}><ShieldCheck size={13} />{children}</span>;
+}
+
+function AdminDashboard() {
+  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
+  const [user, setUser] = useState<AdminUser | null>(null);
+  const [checking, setChecking] = useState(true);
+  const [checkError, setCheckError] = useState('');
+  const [loginError, setLoginError] = useState('');
+  const [loggingIn, setLoggingIn] = useState(false);
+
+  const checkSession = useCallback(async () => {
+    setChecking(true);
+    setCheckError('');
+    try {
+      const status = await apiRequest<AuthStatus>('/api/auth/status');
+      setAuthStatus(status);
+      if (!status.staffLoginEnabled) { setUser(null); return; }
+      try {
+        const session = await apiRequest<{ user: AdminUser }>('/api/auth/admin/session');
+        setUser(session.user);
+      } catch (error) {
+        if (error instanceof DashboardApiError && error.status === 401) setUser(null);
+        else throw error;
+      }
+    } catch {
+      setCheckError('Secure authentication service is not reachable.');
+      setUser(null);
+    } finally { setChecking(false); }
+  }, []);
+
+  useEffect(() => { void checkSession(); }, [checkSession]);
+
+  const handleLogin = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setLoginError('');
+    setLoggingIn(true);
+    const form = new FormData(event.currentTarget);
+    try {
+      const result = await apiRequest<{ user: AdminUser }>('/api/auth/admin/login', {
+        method: 'POST', body: jsonBody({ email: String(form.get('email') || ''), password: String(form.get('password') || '') }),
+      });
+      setUser(result.user);
+    } catch (error) { setLoginError(errorCopy(error)); }
+    finally { setLoggingIn(false); }
+  };
+
+  const logout = useCallback(async () => {
+    try {
+      await apiRequest<void>('/api/auth/admin/logout', { method: 'POST' });
+      setUser(null); setLoginError('');
+      return true;
+    } catch (error) {
+      setLoginError(errorCopy(error));
+      return false;
+    }
+  }, []);
+
+  return (
+    <div className="secure-dashboard-shell">
+      {checking ? <div className="dashboard-loading"><div className="dashboard-spinner" /><p>Checking secure staff access…</p></div> : checkError ? <AccessUnavailable message={checkError} onRetry={() => void checkSession()} /> : user ? <AdminWorkspace user={user} onLogout={logout} onUserChange={setUser} /> : <AdminLogin status={authStatus} error={loginError} busy={loggingIn} onSubmit={handleLogin} onRefresh={() => void checkSession()} />}
+    </div>
+  );
+}
+
+function AccessUnavailable({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return <main className="dashboard-access-screen"><BrandMark /><div className="dashboard-access-card"><span className="dashboard-access-icon"><CircleHelp size={24} /></span><p className="dashboard-kicker">EVFC SECURE WORKSPACE</p><h1>Access is <em>not available.</em></h1><p>{message}</p><div className="dashboard-info-note"><LockKeyhole size={17} /><span>No credentials or private data are stored in this browser while the service is unavailable.</span></div><button type="button" className="dashboard-button dashboard-button-primary" onClick={onRetry}>Check again <RefreshCw size={15} /></button><a className="dashboard-back-link" href="/">Return to the public website <ArrowRight size={14} /></a></div></main>;
+}
+
+function AdminLogin({ status, error, busy, onSubmit, onRefresh }: { status: AuthStatus | null; error: string; busy: boolean; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onRefresh: () => void }) {
+  const enabled = status?.staffLoginEnabled === true;
+  const disabledMessage = status?.reason === 'EMAIL_PROVIDER_NOT_CONFIGURED'
+    ? 'A valid TLS email provider, SMTP credentials and sender address are required before staff or donor sign-in is enabled.'
+    : status?.reason === 'DATABASE_SCHEMA_NOT_READY'
+      ? 'The database connection and required authentication tables must be ready before sign-in is enabled.'
+      : 'The database, authentication tables and public app origin must be configured first.';
+  return <main className="dashboard-access-screen">
+    <BrandMark />
+    <div className="dashboard-access-card">
+      <span className="dashboard-access-icon"><ShieldCheck size={24} /></span>
+      <p className="dashboard-kicker">EVFC · STAFF ACCESS</p>
+      <h1>Welcome <em>back.</em></h1>
+      <p>Sign in with your individual EVFC staff account. Access and every sensitive change are checked and recorded by the server.</p>
+      <div className={`dashboard-setup-notice${enabled ? ' ready' : ''}`} role="status">
+        <LockKeyhole size={17} />
+        <span><strong>{enabled ? 'Secure staff sign-in is available.' : 'Secure sign-in is currently disabled.'}</strong><br />{enabled ? 'Use your private account credentials.' : disabledMessage}</span>
+      </div>
+      <form className="dashboard-form dashboard-login-form" onSubmit={onSubmit}>
+        <label>Email address<input type="email" name="email" autoComplete="username" inputMode="email" required maxLength={254} disabled={!enabled || busy} /></label>
+        <label>Password<input type="password" name="password" autoComplete="current-password" required maxLength={256} disabled={!enabled || busy} /></label>
+        {error && <p className="dashboard-form-error" role="alert">{error}</p>}
+        <button className="dashboard-button dashboard-button-primary" type="submit" disabled={!enabled || busy}>{busy ? 'Signing in…' : 'Sign in securely'} <ArrowRight size={16} /></button>
+      </form>
+      {!enabled && <button className="dashboard-quiet-button" type="button" onClick={onRefresh}><RefreshCw size={14} /> Recheck configuration</button>}
+      <div className="dashboard-access-foot"><ShieldCheck size={14} /> Staff accounts are created by an authorized Super Admin.</div>
+    </div>
+    <a className="dashboard-back-link" href="/">Return to the public website <ArrowLeft size={14} /></a>
+  </main>;
+}
+
+function AdminWorkspace({ user, onLogout, onUserChange }: { user: AdminUser; onLogout: () => Promise<boolean>; onUserChange: (user: AdminUser) => void }) {
+  const [active, setActive] = useState<AdminView>('Overview');
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [flash, setFlash] = useState('');
+  const [globalError, setGlobalError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [data, setData] = useState<Record<string, unknown>>({});
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [logoutMessage, setLogoutMessage] = useState('');
+
+  const menu = useMemo(() => {
+    const items: { label: AdminView; icon: typeof LayoutDashboard; show: boolean }[] = [
+      { label: 'Overview', icon: LayoutDashboard, show: true },
+      { label: 'Campaigns', icon: Heart, show: ['SUPER_ADMIN', 'ADMINISTRATOR', 'CAMPAIGN_MANAGER'].includes(user.role) || user.cmsPermissions?.some((grant) => grant.area === 'CAMPAIGNS' && (grant.canEdit || grant.canPublish)) === true },
+      { label: 'Website Studio', icon: FileText, show: user.role === 'SUPER_ADMIN' || user.cmsPermissions?.some((grant) => grant.area !== 'CAMPAIGNS' && (grant.canEdit || grant.canPublish)) === true },
+      { label: 'Donations', icon: Wallet, show: ['SUPER_ADMIN', 'FINANCE_OFFICER', 'AUDITOR'].includes(user.role) },
+      { label: 'Volunteers', icon: HandHeart, show: ['SUPER_ADMIN', 'ADMINISTRATOR', 'VOLUNTEER_COORDINATOR'].includes(user.role) },
+      { label: 'Staff & roles', icon: UsersRound, show: user.role === 'SUPER_ADMIN' },
+      { label: 'Audit log', icon: ShieldCheck, show: ['SUPER_ADMIN', 'AUDITOR'].includes(user.role) },
+    ];
+    return items.filter((item) => item.show);
+  }, [user.role, user.cmsPermissions]);
+
+  const loadWorkspace = useCallback(async () => {
+    setLoading(true);
+    setGlobalError('');
+    try {
+      let result: Record<string, unknown> = {};
+      if (active === 'Overview') {
+        const payload = await apiRequest<Overview>('/api/admin/overview');
+        setOverview(payload);
+        result = { overview: payload };
+      } else if (active === 'Donations') {
+        result = await apiRequest<{ donations: Donation[] }>('/api/admin/donations?limit=100');
+      } else if (active === 'Campaigns') {
+        result = await apiRequest<{ campaigns: Campaign[] }>('/api/admin/campaigns');
+      } else if (active === 'Volunteers') {
+        result = await apiRequest<{ applications: Volunteer[] }>('/api/admin/volunteers');
+      } else if (active === 'Website Studio') {
+        const studio: Record<string, unknown> = {};
+        const tasks: Promise<void>[] = [];
+        if (canViewStudioArea(user, 'PAGES')) tasks.push(apiRequest<{ pages: unknown[] }>('/api/admin/content/studio/pages').then((payload) => { studio.pages = payload.pages; }));
+        if (canViewStudioArea(user, 'MEDIA')) tasks.push(apiRequest<{ media: unknown[] }>('/api/admin/content/studio/media').then((payload) => { studio.media = payload.media; }));
+        if (canViewStudioArea(user, 'POSTS')) tasks.push(Promise.all([
+          apiRequest<{ posts: unknown[] }>('/api/admin/content/studio/posts'),
+          apiRequest<{ categories: unknown[] }>('/api/admin/content/studio/categories'),
+          apiRequest<{ stories: Story[] }>('/api/admin/content/stories'),
+        ]).then(([posts, categories, stories]) => { studio.posts = posts.posts; studio.categories = categories.categories; studio.stories = stories.stories; }));
+        if (canViewStudioArea(user, 'PARTNERS')) tasks.push(Promise.all([
+          apiRequest<{ partners: unknown[] }>('/api/admin/content/studio/partners'),
+          apiRequest<{ showcase: unknown }>('/api/admin/content/studio/partners/showcase'),
+        ]).then(([partners, showcase]) => { studio.partners = partners.partners; studio.partnerShowcase = showcase.showcase; }));
+        if (canViewStudioArea(user, 'LEADERSHIP')) tasks.push(Promise.all([
+          apiRequest<{ members: unknown[] }>('/api/admin/content/studio/leadership/members'),
+          apiRequest<{ categories: unknown[] }>('/api/admin/content/studio/leadership/categories'),
+          apiRequest<{ showcase: unknown }>('/api/admin/content/studio/leadership/showcase'),
+        ]).then(([members, categories, showcase]) => { studio.teamMembers = members.members; studio.teamCategories = categories.categories; studio.leadershipShowcase = showcase.showcase; }));
+        if (canViewStudioArea(user, 'BRAND')) tasks.push(apiRequest<{ brand: unknown }>('/api/admin/content/studio/brand').then((payload) => { studio.brand = payload.brand; }));
+        if (canViewStudioArea(user, 'NAVIGATION')) tasks.push(apiRequest<{ navigation: unknown }>('/api/admin/content/studio/navigation').then((payload) => { studio.navigation = payload.navigation; }));
+        if (canViewStudioArea(user, 'SETTINGS')) tasks.push(apiRequest<{ settings: unknown }>('/api/admin/content/studio/settings').then((payload) => { studio.studioSettings = payload.settings; }));
+        if (user.role === 'SUPER_ADMIN') tasks.push(apiRequest<{ users: unknown[] }>('/api/admin/content/studio/permissions').then((payload) => { studio.cmsUsers = payload.users; }));
+        await Promise.all(tasks);
+        result = studio;
+      } else if (active === 'Staff & roles') {
+        const [users, settings] = await Promise.all([
+          apiRequest<{ users: StaffUser[] }>('/api/admin/users'),
+          apiRequest<{ settings: Record<string, string>; definitions: Record<string, { description: string }> }>('/api/admin/settings'),
+        ]);
+        result = { users: users.users, settings: settings.settings, settingDefinitions: settings.definitions };
+      } else if (active === 'Audit log') {
+        result = await apiRequest<{ events: AuditEvent[] }>('/api/admin/audit?limit=100');
+      }
+      setData(result);
+    } catch (error) {
+      if (error instanceof DashboardApiError && error.status === 401) {
+        if (!await onLogout()) setGlobalError('This session has expired and could not be revoked from the server. Refresh and retry sign-out.');
+        return;
+      }
+      setGlobalError(errorCopy(error));
+      setData({});
+    } finally { setLoading(false); }
+  }, [active, onLogout, refreshKey, user]);
+
+  useEffect(() => { void loadWorkspace(); }, [loadWorkspace]);
+  useEffect(() => { if (!flash) return; const timer = window.setTimeout(() => setFlash(''), 4500); return () => window.clearTimeout(timer); }, [flash]);
+
+  const mutate = async (path: string, body: unknown, method = 'POST'): Promise<boolean> => {
+    setGlobalError('');
+    try {
+      await apiRequest<unknown>(path, { method, body: jsonBody(body) });
+      setFlash('Your change was saved and added to the audit log.');
+      setRefreshKey((value) => value + 1);
+      return true;
+    } catch (error) { setGlobalError(errorCopy(error)); return false; }
+  };
+
+  const handleLogout = async () => {
+    setLogoutMessage('');
+    if (!await onLogout()) setLogoutMessage('Could not revoke this session. You are still signed in; try again when the connection is available.');
+  };
+
+  const titles: Record<AdminView, string> = {
+    Overview: `Good day, ${user.fullName.split(/\s+/)[0] || 'team'}`,
+    Campaigns: 'Campaign management', Donations: 'Verified giving records', Volunteers: 'Volunteer applications',
+    'Website Studio': 'Website Studio', 'Staff & roles': 'Staff, roles & settings', 'Audit log': 'Security & activity log',
+  };
+  const descriptions: Record<AdminView, string> = {
+    Overview: 'A live view of the records your staff role is allowed to access.',
+    Campaigns: 'Create and update campaign records. Public publication requires Super Admin approval.',
+    Donations: 'Payment records are shown from the server-side ledger; no payment or refund actions are simulated.',
+    Volunteers: 'Review volunteer enquiries and update their workflow status.',
+    'Website Studio': 'Create pages, manage partners, media and news, and maintain EVFC’s approved brand, navigation and website settings.',
+    'Staff & roles': 'Manage individual staff access and selected public website settings.',
+    'Audit log': 'Review recorded sign-ins and sensitive administrative changes.',
+  };
+
+  return <div className="admin-app secure-admin-app">
+    <aside className="admin-sidebar secure-admin-sidebar">
+      <BrandMark inverse />
+      <div className="admin-workspace-label">EVFC WORKSPACE <span>SECURE</span></div>
+      <nav className="admin-nav" aria-label="Administration"><span className="admin-nav-label">WORKSPACE</span>{menu.map(({ label, icon: Icon }) => <button key={label} type="button" className={`admin-nav-item${active === label ? ' active' : ''}`} onClick={() => setActive(label)}><Icon size={17} strokeWidth={1.75} /><span>{label}</span>{active === label && <ChevronRight size={15} className="admin-nav-chevron" />}</button>)}</nav>
+      <div className="sidebar-bottom"><div className="sidebar-help"><ShieldCheck size={18} /><div><strong>Role-protected access</strong><span>{roleLabels[user.role]}</span></div></div><a className="sidebar-back-link" href="/"><ArrowLeft size={15} /> View public website</a><div className="sidebar-identity"><span className="identity-avatar">{initials(user.fullName)}</span><span><strong>{user.fullName}</strong><small>{roleLabels[user.role]}</small></span><button className="secure-logout-button" type="button" title="Sign out" aria-label="Sign out" onClick={() => void handleLogout()}><LogOut size={15} /></button></div></div>
+    </aside>
+    <main className="admin-main secure-admin-main">
+      <header className="admin-topbar secure-admin-topbar"><div className="admin-breadcrumb"><span>Administration</span><ChevronRight size={14} /><strong>{active}</strong></div><div className="secure-admin-top-actions"><SecurityPill good>Authenticated</SecurityPill><button className="dashboard-quiet-button" type="button" onClick={() => setRefreshKey((value) => value + 1)} disabled={loading}><RefreshCw size={14} /> Refresh</button><span className="admin-top-avatar">{initials(user.fullName)}</span></div></header>
+      <div className="admin-content secure-admin-content">
+        <div className="admin-heading-row"><div><p className="admin-overline">EVFC SECURE ADMINISTRATION</p><h1>{titles[active]}</h1><p className="admin-subtitle">{descriptions[active]}</p></div><span className="dashboard-role-chip">{roleLabels[user.role]}</span></div>
+        {user.mustChangePassword && <ChangePasswordPanel onChanged={() => { onUserChange({ ...user, mustChangePassword: false }); setFlash('Your password was updated. Other sessions have been revoked.'); }} />}
+        {globalError && <div className="dashboard-alert dashboard-alert-error" role="alert"><CircleHelp size={17} /><span>{globalError}</span></div>}
+        {logoutMessage && <div className="dashboard-alert dashboard-alert-error" role="alert"><CircleHelp size={17} /><span>{logoutMessage}</span></div>}
+        {flash && <div className="dashboard-alert dashboard-alert-success" role="status"><Check size={17} /><span>{flash}</span><button type="button" onClick={() => setFlash('')} aria-label="Dismiss notification"><X size={15} /></button></div>}
+        {loading ? <div className="dashboard-panel dashboard-panel-loading"><div className="dashboard-spinner" /><p>Loading authorized records…</p></div> : <AdminActivePanel active={active} user={user} data={data} overview={overview} mutate={mutate} setFlash={setFlash} refresh={() => setRefreshKey((value) => value + 1)} />}
+        <div className="admin-footer-note"><span>EVFC · SECURE WORKSPACE</span><span>Access is role-checked on every API request.</span></div>
+      </div>
+    </main>
+  </div>;
+}
+
+function ChangePasswordPanel({ onChanged }: { onChanged: () => void }) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); setError(''); setBusy(true);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    try {
+      await apiRequest('/api/auth/admin/change-password', { method: 'POST', body: jsonBody({ currentPassword: form.get('currentPassword'), newPassword: form.get('newPassword') }) });
+      formElement.reset(); onChanged();
+    } catch (reason) { setError(errorCopy(reason)); }
+    finally { setBusy(false); }
+  };
+  return <section className="dashboard-panel password-change-panel"><div><p className="dashboard-section-kicker">REQUIRED ACCOUNT SECURITY</p><h2>Set a new private password</h2><p>This account must change its temporary password before continuing. Use at least 14 characters.</p></div><form className="dashboard-form dashboard-password-form" onSubmit={submit}><label>Current password<input name="currentPassword" type="password" autoComplete="current-password" required maxLength={256} /></label><label>New password<input name="newPassword" type="password" autoComplete="new-password" minLength={14} required maxLength={256} /></label>{error && <p className="dashboard-form-error" role="alert">{error}</p>}<button type="submit" className="dashboard-button dashboard-button-primary" disabled={busy}>{busy ? 'Saving…' : 'Change password'} <ArrowRight size={15} /></button></form></section>;
+}
+
+function AdminActivePanel({ active, user, data, overview, mutate, setFlash, refresh }: {
+  active: AdminView; user: AdminUser; data: Record<string, unknown>; overview: Overview | null;
+  mutate: (path: string, body: unknown, method?: string) => Promise<boolean>;
+  setFlash: (message: string) => void;
+  refresh: () => void;
+}) {
+  if (active === 'Overview') return <OverviewPanel overview={overview} />;
+  if (active === 'Donations') return <DonationsPanel donations={(data.donations as Donation[] | undefined) || []} role={user.role} />;
+  if (active === 'Campaigns') return <CampaignsPanel campaigns={(data.campaigns as Campaign[] | undefined) || []} user={user} mutate={mutate} />;
+  if (active === 'Volunteers') return <VolunteersPanel applications={(data.applications as Volunteer[] | undefined) || []} mutate={mutate} />;
+  if (active === 'Website Studio') return <WebsiteStudioPanel user={user} data={data} mutate={mutate} refresh={refresh} setFlash={setFlash} />;
+  if (active === 'Staff & roles') return <TeamPanel users={(data.users as StaffUser[] | undefined) || []} settings={(data.settings as Record<string, string> | undefined) || {}} definitions={(data.settingDefinitions as Record<string, { description: string }> | undefined) || {}} currentUser={user} mutate={mutate} setFlash={setFlash} />;
+  return <AuditPanel events={(data.events as AuditEvent[] | undefined) || []} />;
+}
+
+function OverviewPanel({ overview }: { overview: Overview | null }) {
+  if (!overview) return <DashboardEmpty title="Overview is unavailable" text="The dashboard could not load permitted summary data." />;
+  const counts = overview.counts;
+  const cards: { label: string; value: number | null; icon: typeof Wallet; tone: string; detail: string }[] = [];
+  if (overview.capabilities.canViewDonations) cards.push({ label: 'Donor profiles', value: counts.donors, icon: UsersRound, tone: 'metric-icon-gold', detail: 'Existing donor records' });
+  if (overview.capabilities.canManageCampaigns) cards.push({ label: 'Active campaigns', value: counts.activeCampaigns, icon: Heart, tone: 'metric-icon-clay', detail: `${counts.campaigns ?? '—'} campaign records` });
+  if (overview.capabilities.canManageVolunteers) cards.push({ label: 'Applications received', value: counts.pendingVolunteers, icon: HandHeart, tone: 'metric-icon-blue', detail: `${counts.volunteers ?? '—'} volunteer enquiries` });
+  if (overview.capabilities.canViewDonations && overview.donationsByCurrency) {
+    const confirmed = overview.donationsByCurrency.filter((item) => item.status === 'SUCCEEDED').reduce((sum, item) => sum + item.count, 0);
+    cards.push({ label: 'Confirmed gifts', value: confirmed, icon: Wallet, tone: 'metric-icon-green', detail: 'Provider-verified records' });
+  }
+  return <>
+    <div className="dashboard-security-banner"><ShieldCheck size={17} /><span><strong>Authenticated as {overview.user.fullName}.</strong> Summary information is limited to your {roleLabels[overview.user.role]} permissions.</span></div>
+    {cards.length ? <div className="admin-metric-grid secure-metric-grid">{cards.map(({ label, value, icon: Icon, tone, detail }) => <article className="admin-metric-card secure-metric-card" key={label}><span className={`metric-icon ${tone}`}><Icon size={19} /></span><span className="metric-label">{label}</span><strong>{value ?? '—'}</strong><span className="metric-foot">{detail}</span></article>)}</div> : <DashboardEmpty title="Your workspace is ready" text="No summary modules are assigned to this role. Use the navigation to view records you are permitted to access." />}
+    {overview.capabilities.canViewDonations && overview.donationsByCurrency && <section className="dashboard-panel dashboard-summary-panel"><PanelHeading title="Gift totals by currency and status" subtitle="Amounts come from recorded payment values; only SUCCEEDED rows represent confirmed gifts." /><div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Currency</th><th>Status</th><th>Recorded amount</th><th>Records</th></tr></thead><tbody>{overview.donationsByCurrency.length ? overview.donationsByCurrency.map((row) => <tr key={`${row.currency}-${row.status}`}><td>{row.currency}</td><td><StatusBadge status={row.status} /></td><td>{formatMinor(row.amountMinor, row.currency)}</td><td>{row.count}</td></tr>) : <tr><td colSpan={4} className="dashboard-table-empty">No donation records yet.</td></tr>}</tbody></table></div></section>}
+  </>;
+}
+
+function DonationsPanel({ donations, role }: { donations: Donation[]; role: AdminRole }) {
+  return <section className="dashboard-panel"><PanelHeading title="Donation ledger" subtitle="Amounts are stored as minor currency units. Refund or payment changes must be performed through the configured provider and verified ledger." /><div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Reference</th><th>Date</th><th>Donor</th><th>Designation</th><th>Amount</th><th>Status</th></tr></thead><tbody>{donations.length ? donations.map((donation) => <tr key={donation.id}><td><code>{donation.reference}</code></td><td>{formatDate(donation.createdAt)}</td><td>{donation.anonymous || role === 'AUDITOR' ? 'Private' : donation.donor?.fullName || donation.donor?.email || '—'}</td><td>{displayStatus(donation.designation)}</td><td>{formatMinor(donation.amountMinor, donation.currency)}</td><td><StatusBadge status={donation.status} /></td></tr>) : <tr><td colSpan={6} className="dashboard-table-empty">No donation records are available.</td></tr>}</tbody></table></div><p className="dashboard-footnote">No card details are stored or shown. Payment success is determined by server-side provider verification.</p></section>;
+}
+
+function CampaignsPanel({ campaigns, user, mutate }: { campaigns: Campaign[]; user: AdminUser; mutate: (path: string, body: unknown, method?: string) => Promise<boolean> }) {
+  const [showForm, setShowForm] = useState(false);
+  const [selectedCampaign, setSelectedCampaign] = useState<Campaign | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [formError, setFormError] = useState('');
+  const canEditCampaigns = user.role === 'SUPER_ADMIN' || ['ADMINISTRATOR', 'CAMPAIGN_MANAGER'].includes(user.role) || user.cmsPermissions?.some((grant) => grant.area === 'CAMPAIGNS' && (grant.canEdit || grant.canPublish)) === true;
+  const canPublishCampaigns = user.role === 'SUPER_ADMIN' || user.cmsPermissions?.some((grant) => grant.area === 'CAMPAIGNS' && grant.canPublish) === true;
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); setFormError(''); setBusy(true);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    const target = String(form.get('targetAmountMinor') || '').trim();
+    const body = { slug: String(form.get('slug') || '').trim(), title: String(form.get('title') || '').trim(), summary: String(form.get('summary') || '').trim(), description: String(form.get('description') || '').trim(), ...(target ? { targetAmountMinor: target } : {}), ...(form.get('targetCurrency') ? { targetCurrency: String(form.get('targetCurrency')) } : {}) };
+    const ok = await mutate('/api/admin/campaigns', body);
+    if (ok) { formElement.reset(); setShowForm(false); }
+    else setFormError('The campaign could not be saved. Review the data and permissions, then try again.');
+    setBusy(false);
+  };
+  const changeStatus = async (campaign: Campaign, status: string) => { await mutate(`/api/admin/campaigns/${campaign.id}`, { status }, 'PATCH'); };
+  return <div className="dashboard-stack">
+    <section className="dashboard-panel"><div className="dashboard-panel-heading-row"><PanelHeading title="Campaigns" subtitle="Public campaign status changes require a publish grant or Super Admin approval." />{canEditCampaigns && <button className="dashboard-button dashboard-button-secondary" type="button" onClick={() => setShowForm((value) => !value)}>{showForm ? 'Close form' : 'New campaign'} <ChevronDown size={15} /></button>}</div>
+      {showForm && <form className="dashboard-form dashboard-record-form" onSubmit={submit}><div className="dashboard-form-grid"><label>Campaign title<input name="title" required maxLength={180} /></label><label>URL slug<input name="slug" required pattern="[a-z0-9]+(-[a-z0-9]+)*" maxLength={140} placeholder="community-learning" /></label><label className="dashboard-form-wide">Summary<input name="summary" required maxLength={320} /></label><label className="dashboard-form-wide">Description<textarea name="description" rows={5} required maxLength={20000} /></label><label>Target amount (minor units)<input name="targetAmountMinor" inputMode="numeric" pattern="[0-9]{1,18}" placeholder="Optional" /></label><label>Currency<select name="targetCurrency" defaultValue=""><option value="">Not set</option>{['NGN', 'USD', 'GBP', 'EUR', 'CAD'].map((currency) => <option key={currency}>{currency}</option>)}</select></label></div>{formError && <p className="dashboard-form-error" role="alert">{formError}</p>}<button className="dashboard-button dashboard-button-primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save draft'} <ArrowRight size={15} /></button></form>}
+      <div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Campaign</th><th>Target</th><th>Donations</th><th>Status</th><th>Updated</th><th>Workflow</th></tr></thead><tbody>{campaigns.length ? campaigns.map((campaign) => <tr key={campaign.id}><td><strong>{campaign.title}</strong><small className="dashboard-cell-sub">/{campaign.slug}</small></td><td>{campaign.targetAmountMinor ? campaign.targetCurrency ? formatMinor(campaign.targetAmountMinor, campaign.targetCurrency) : 'Currency not set' : 'Not set'}</td><td>{campaign.donationCount}</td><td><StatusBadge status={campaign.status} /></td><td>{formatDate(campaign.updatedAt)}</td><td><button className="dashboard-text-control" type="button" onClick={() => setSelectedCampaign(campaign)}>Edit campaign</button><select aria-label={`Change ${campaign.title} status`} value={campaign.status} disabled={!canPublishCampaigns && !['DRAFT', 'IN_REVIEW'].includes(campaign.status)} onChange={(event) => void changeStatus(campaign, event.target.value)}>{campaignStatuses.filter((status) => canPublishCampaigns || ['DRAFT', 'IN_REVIEW'].includes(status) || status === campaign.status).map((status) => <option value={status} key={status}>{displayStatus(status)}</option>)}</select></td></tr>) : <tr><td colSpan={6} className="dashboard-table-empty">No campaigns have been created.</td></tr>}</tbody></table></div>
+      {selectedCampaign && <CampaignEditor campaign={selectedCampaign} onCancel={() => setSelectedCampaign(null)} mutate={mutate} />}
+    </section>
+  </div>;
+}
+
+function CampaignEditor({ campaign, onCancel, mutate }: { campaign: Campaign; onCancel: () => void; mutate: (path: string, body: unknown, method?: string) => Promise<boolean> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); setBusy(true); setError('');
+    const form = new FormData(event.currentTarget);
+    const target = String(form.get('targetAmountMinor') || '').trim();
+    const currency = String(form.get('targetCurrency') || '').trim();
+    const startsAt = String(form.get('startsAt') || '').trim();
+    const endsAt = String(form.get('endsAt') || '').trim();
+    const body = {
+      slug: String(form.get('slug') || '').trim(), title: String(form.get('title') || '').trim(),
+      summary: String(form.get('summary') || '').trim(), description: String(form.get('description') || '').trim(),
+      targetAmountMinor: target || null, targetCurrency: currency || null,
+      startsAt: startsAt ? new Date(startsAt).toISOString() : null,
+      endsAt: endsAt ? new Date(endsAt).toISOString() : null,
+    };
+    const ok = await mutate(`/api/admin/campaigns/${campaign.id}`, body, 'PATCH');
+    setBusy(false); if (ok) onCancel(); else setError('Campaign changes could not be saved. Check the target, dates and URL slug.');
+  };
+  return <form className="dashboard-form dashboard-record-form" onSubmit={submit}><p className="dashboard-section-kicker">EDIT CAMPAIGN · {campaign.title}</p>{campaign.status === 'ACTIVE' && <div className="dashboard-info-note"><ShieldCheck size={16} /><span>Editing live campaign details as a non-Super Admin moves the campaign to review and removes it from public listings until a Super Admin republishes it.</span></div>}<div className="dashboard-form-grid"><label>Title<input name="title" defaultValue={campaign.title} maxLength={180} required /></label><label>URL slug<input name="slug" defaultValue={campaign.slug} pattern="[a-z0-9]+(-[a-z0-9]+)*" maxLength={140} required /></label><label className="dashboard-form-wide">Summary<input name="summary" defaultValue={campaign.summary} maxLength={320} required /></label><label className="dashboard-form-wide">Description<textarea name="description" defaultValue={campaign.description} rows={5} maxLength={20000} required /></label><label>Target amount (minor units)<input name="targetAmountMinor" defaultValue={campaign.targetAmountMinor || ''} inputMode="numeric" pattern="[0-9]{1,18}" /></label><label>Currency<select name="targetCurrency" defaultValue={campaign.targetCurrency || ''}><option value="">Not set</option>{['NGN', 'USD', 'GBP', 'EUR', 'CAD'].map((currency) => <option key={currency}>{currency}</option>)}</select></label><label>Start date<input name="startsAt" type="datetime-local" defaultValue={toDateTimeLocal(campaign.startsAt)} /></label><label>End date<input name="endsAt" type="datetime-local" defaultValue={toDateTimeLocal(campaign.endsAt)} /></label></div>{error && <p className="dashboard-form-error" role="alert">{error}</p>}<div className="dashboard-inline-actions"><button className="dashboard-button dashboard-button-primary" disabled={busy}>{busy ? 'Saving…' : 'Save campaign'} <Check size={15} /></button><button type="button" className="dashboard-button dashboard-button-secondary" onClick={onCancel}>Cancel</button></div></form>;
+}
+
+function toDateTimeLocal(value: string | null) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
+function VolunteersPanel({ applications, mutate }: { applications: Volunteer[]; mutate: (path: string, body: unknown, method?: string) => Promise<boolean> }) {
+  const update = async (application: Volunteer, status: string) => { await mutate(`/api/admin/volunteers/${application.id}/status`, { status }, 'PATCH'); };
+  return <section className="dashboard-panel"><PanelHeading title="Volunteer applications" subtitle="Personal details are visible only to roles assigned volunteer review access." /><div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Applicant</th><th>Interest</th><th>Location</th><th>Received</th><th>Status</th><th>Update</th></tr></thead><tbody>{applications.length ? applications.map((application) => <tr key={application.id}><td><strong>{application.fullName}</strong><small className="dashboard-cell-sub">{application.email}{application.phone ? ` · ${application.phone}` : ''}</small></td><td>{application.interestArea}</td><td>{application.location || '—'}</td><td>{formatDate(application.createdAt)}</td><td><StatusBadge status={application.status} /></td><td><select aria-label={`Update ${application.fullName} application`} value={application.status} onChange={(event) => void update(application, event.target.value)}>{inquiryStatuses.map((status) => <option key={status}>{status}</option>)}</select></td></tr>) : <tr><td colSpan={6} className="dashboard-table-empty">No volunteer applications are stored.</td></tr>}</tbody></table></div></section>;
+}
+
+function TeamPanel({ users, settings, definitions, currentUser, mutate, setFlash }: { users: StaffUser[]; settings: Record<string, string>; definitions: Record<string, { description: string }>; currentUser: AdminUser; mutate: (path: string, body: unknown, method?: string) => Promise<boolean>; setFlash: (message: string) => void }) {
+  const [createOpen, setCreateOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [passwordTarget, setPasswordTarget] = useState<StaffUser | null>(null);
+  const [resetError, setResetError] = useState('');
+  const [localSettings, setLocalSettings] = useState({ announcement: settings['site.announcement'] || '', contactEmail: settings['site.contactEmail'] || '' });
+  useEffect(() => setLocalSettings({ announcement: settings['site.announcement'] || '', contactEmail: settings['site.contactEmail'] || '' }), [settings]);
+  const createStaff = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); setBusy(true); setFormError('');
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    const ok = await mutate('/api/admin/users', { email: form.get('email'), fullName: form.get('fullName'), role: form.get('role'), temporaryPassword: form.get('temporaryPassword') });
+    if (ok) { formElement.reset(); setCreateOpen(false); }
+    else setFormError('The staff account could not be created. Email addresses must be unique and passwords need 14 or more characters.');
+    setBusy(false);
+  };
+  const resetPassword = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); setBusy(true); setResetError('');
+    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const ok = await mutate(`/api/admin/users/${passwordTarget?.id}/reset-password`, { temporaryPassword: form.get('temporaryPassword') }, 'POST');
+    if (ok) { formElement.reset(); setPasswordTarget(null); }
+    else setResetError('The temporary password could not be applied. It must contain at least 14 characters.');
+    setBusy(false);
+  };
+  const saveSetting = async (key: string, value: string) => {
+    const ok = await mutate(`/api/admin/settings/${encodeURIComponent(key)}`, { value }, 'PATCH');
+    if (ok) setFlash('Public website setting saved.');
+  };
+  const updateUser = async (staff: StaffUser, patch: { role?: string; disabled?: boolean }) => { await mutate(`/api/admin/users/${staff.id}`, patch, 'PATCH'); };
+  return <div className="dashboard-stack">
+    <section className="dashboard-panel"><div className="dashboard-panel-heading-row"><PanelHeading title="Staff accounts" subtitle="Staff sign in with individual accounts. Temporary passwords must be shared privately and changed on first sign-in." /><button className="dashboard-button dashboard-button-secondary" type="button" onClick={() => setCreateOpen((value) => !value)}>{createOpen ? 'Close form' : 'Add staff member'} <ChevronDown size={15} /></button></div>
+      {createOpen && <form className="dashboard-form dashboard-record-form" onSubmit={createStaff}><div className="dashboard-form-grid"><label>Full name<input name="fullName" maxLength={160} required /></label><label>Email<input name="email" type="email" maxLength={254} required /></label><label>Role<select name="role" defaultValue="ADMINISTRATOR">{allRoles.filter((role) => role !== 'SUPER_ADMIN' || currentUser.role === 'SUPER_ADMIN').map((role) => <option key={role} value={role}>{roleLabels[role]}</option>)}</select></label><label>Temporary password<input name="temporaryPassword" type="password" minLength={14} maxLength={256} autoComplete="new-password" required /><small>At least 14 characters. The user must change it on sign-in.</small></label></div>{formError && <p className="dashboard-form-error" role="alert">{formError}</p>}<button className="dashboard-button dashboard-button-primary" disabled={busy}>{busy ? 'Creating…' : 'Create staff account'} <ArrowRight size={15} /></button></form>}
+      <div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Staff member</th><th>Role</th><th>Last sign-in</th><th>Account</th><th>Account controls</th></tr></thead><tbody>{users.map((staff) => <tr key={staff.id}><td><strong>{staff.fullName}</strong><small className="dashboard-cell-sub">{staff.email}</small></td><td>{roleLabels[staff.role]}</td><td>{formatDate(staff.lastLoginAt)}</td><td><StatusBadge status={staff.disabledAt ? 'DISABLED' : staff.mfaEnabled ? 'MFA REQUIRED (FLOW NOT CONFIGURED)' : staff.mustChangePassword ? 'PASSWORD CHANGE REQUIRED' : 'ACTIVE'} /></td><td><select aria-label={`Change role for ${staff.fullName}`} value={staff.role} disabled={staff.id === currentUser.id} onChange={(event) => void updateUser(staff, { role: event.target.value })}>{allRoles.filter((role) => role !== 'SUPER_ADMIN' || currentUser.role === 'SUPER_ADMIN').map((role) => <option value={role} key={role}>{roleLabels[role]}</option>)}</select><button className="dashboard-text-control" type="button" disabled={staff.id === currentUser.id} onClick={() => void updateUser(staff, { disabled: !staff.disabledAt })}>{staff.disabledAt ? 'Re-enable' : 'Disable'}</button><button className="dashboard-text-control" type="button" disabled={staff.id === currentUser.id} onClick={() => { setPasswordTarget(staff); setResetError(''); }}>Reset password</button></td></tr>)}</tbody></table></div>
+      {passwordTarget && <form className="dashboard-form dashboard-record-form" onSubmit={resetPassword}><p className="dashboard-section-kicker">RESET STAFF PASSWORD · {passwordTarget.fullName}</p><label>Temporary password<input type="password" name="temporaryPassword" minLength={14} maxLength={256} autoComplete="new-password" required /><small>Share this separately through a private channel. Existing sessions are revoked, and the account must change this password at next sign-in.</small></label>{resetError && <p className="dashboard-form-error" role="alert">{resetError}</p>}<div className="dashboard-inline-actions"><button className="dashboard-button dashboard-button-primary" disabled={busy}>Set temporary password</button><button className="dashboard-button dashboard-button-secondary" type="button" onClick={() => { setPasswordTarget(null); setResetError(''); }}>Cancel</button></div></form>}
+      <p className="dashboard-footnote">Role changes and disabling an account revoke that account’s active sessions. At least one enabled Super Admin is always required.</p>
+    </section>
+    <section className="dashboard-panel"><PanelHeading title="Public website settings" subtitle="These settings are public display values only. Never enter passwords, API keys, payment details or confidential data." /><form className="dashboard-form dashboard-record-form" onSubmit={(event) => { event.preventDefault(); void saveSetting('site.announcement', localSettings.announcement); void saveSetting('site.contactEmail', localSettings.contactEmail); }}><div className="dashboard-form-grid"><label className="dashboard-form-wide">Announcement text<textarea rows={2} maxLength={180} value={localSettings.announcement} onChange={(event) => setLocalSettings((state) => ({ ...state, announcement: event.target.value }))} /><small>{definitions['site.announcement']?.description || 'Optional announcement shown to public visitors.'}</small></label><label className="dashboard-form-wide">Public contact email<input type="email" maxLength={254} value={localSettings.contactEmail} onChange={(event) => setLocalSettings((state) => ({ ...state, contactEmail: event.target.value }))} /><small>{definitions['site.contactEmail']?.description || 'Only publish an address that EVFC has verified.'}</small></label></div><button className="dashboard-button dashboard-button-primary" type="submit">Save public settings <Check size={15} /></button></form></section>
+  </div>;
+}
+
+function AuditPanel({ events }: { events: AuditEvent[] }) {
+  return <section className="dashboard-panel"><PanelHeading title="Administrative activity" subtitle="Recent sign-ins and sensitive changes are recorded with actor, action and time." /><div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Record</th><th>Role</th></tr></thead><tbody>{events.length ? events.map((event) => <tr key={event.id}><td>{formatDate(event.createdAt)}</td><td>{event.actor?.fullName || 'System / donor'}{event.actor?.email ? <small className="dashboard-cell-sub">{event.actor.email}</small> : null}</td><td><code>{event.action}</code></td><td>{event.entityType}{event.entityId ? ` · ${event.entityId}` : ''}</td><td>{event.actor ? roleLabels[event.actor.role] : '—'}</td></tr>) : <tr><td colSpan={5} className="dashboard-table-empty">No audit events have been recorded.</td></tr>}</tbody></table></div></section>;
+}
+
+function PanelHeading({ title, subtitle }: { title: string; subtitle: string }) { return <div className="dashboard-panel-heading"><h2>{title}</h2><p>{subtitle}</p></div>; }
+function DashboardEmpty({ title, text }: { title: string; text: string }) { return <div className="dashboard-empty-state"><span><BookOpen size={20} /></span><h3>{title}</h3><p>{text}</p></div>; }
+function StatusBadge({ status }: { status: string }) { return <span className={`dashboard-status-badge status-${status.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}>{displayStatus(status)}</span>; }
+
+function DonorPortal() {
+  const initialLinkToken = useRef(new URLSearchParams(window.location.hash.replace(/^#/, '')).get('token') || '');
+  const verificationPromise = useRef<Promise<{ donor: Donor }> | null>(null);
+  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
+  const [checking, setChecking] = useState(true);
+  const [donor, setDonor] = useState<Donor | null>(null);
+  const [summary, setSummary] = useState<DonorSummary | null>(null);
+  const [donations, setDonations] = useState<DonorDonation[]>([]);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [view, setView] = useState<DonorView>('Overview');
+  const [requestBusy, setRequestBusy] = useState(false);
+  const [linkRequested, setLinkRequested] = useState(false);
+  const [logoutBusy, setLogoutBusy] = useState(false);
+
+  useEffect(() => {
+    if (initialLinkToken.current) window.history.replaceState({}, document.title, window.location.pathname);
+    let active = true;
+    const loadDonorData = async () => {
+      const [me, history] = await Promise.all([
+        apiRequest<{ donor: Donor; summary: DonorSummary }>('/api/donor/me'),
+        apiRequest<{ donations: DonorDonation[] }>('/api/donor/donations'),
+      ]);
+      if (active) { setDonor(me.donor); setSummary(me.summary); setDonations(history.donations); }
+    };
+    const run = async () => {
+      try {
+        const status = await apiRequest<AuthStatus>('/api/auth/status');
+        if (active) setAuthStatus(status);
+        try { await loadDonorData(); return; }
+        catch (error) { if (!(error instanceof DashboardApiError) || error.status !== 401) throw error; }
+        if (initialLinkToken.current && status.donorLoginEnabled) {
+          verificationPromise.current ??= apiRequest<{ donor: Donor }>('/api/auth/donor/verify-link', { method: 'POST', body: jsonBody({ token: initialLinkToken.current }) });
+          await verificationPromise.current;
+          initialLinkToken.current = '';
+          await loadDonorData();
+          return;
+        }
+        if (active && initialLinkToken.current && !status.donorLoginEnabled) setError('This sign-in link cannot be used because the donor email service is not configured. Request a new link after setup is complete.');
+      } catch (reason) {
+        if (active) setError(errorCopy(reason));
+      } finally { if (active) setChecking(false); }
+    };
+    void run();
+    return () => { active = false; };
+  }, []);
+
+  const requestLink = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); setError(''); setNotice(''); setRequestBusy(true);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    try {
+      const result = await apiRequest<{ message: string }>('/api/auth/donor/request-link', { method: 'POST', body: jsonBody({ email: form.get('email') }) });
+      setNotice(result.message); setLinkRequested(true); formElement.reset();
+    } catch (reason) { setError(errorCopy(reason)); }
+    finally { setRequestBusy(false); }
+  };
+
+  const logout = async () => {
+    setLogoutBusy(true); setError('');
+    try { await apiRequest<void>('/api/auth/donor/logout', { method: 'POST' }); setDonor(null); setSummary(null); setDonations([]); setView('Overview'); setNotice('You have signed out securely.'); }
+    catch (reason) { setError(errorCopy(reason)); }
+    finally { setLogoutBusy(false); }
+  };
+
+  return <main className="donor-dashboard-page">
+    <header className="donor-dashboard-header"><BrandMark /><div><SecurityPill good>Private donor portal</SecurityPill>{donor && <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => void logout()} disabled={logoutBusy}>{logoutBusy ? 'Signing out…' : 'Sign out'} <LogOut size={15} /></button>}</div></header>
+    {checking ? <div className="dashboard-loading donor-loading"><div className="dashboard-spinner" /><p>Checking your private account…</p></div> : donor ? <div className="donor-dashboard-content">
+      <div className="donor-welcome-row"><div><p className="dashboard-kicker">YOUR EVFC DONOR ACCOUNT</p><h1>Welcome{donor.fullName ? `, ${donor.fullName.split(/\s+/)[0]}` : ''}.</h1><p>Your giving history is private and tied to your verified sign-in email.</p></div><div className="donor-identity-card"><span className="identity-avatar">{initials(donor.fullName || donor.email)}</span><div><strong>{donor.fullName || 'Donor account'}</strong><small>{donor.email}</small></div></div></div>
+      {error && <div className="dashboard-alert dashboard-alert-error" role="alert"><CircleHelp size={17} />{error}</div>}{notice && <div className="dashboard-alert dashboard-alert-success" role="status"><Check size={17} />{notice}</div>}
+      <nav className="donor-tabs" aria-label="Donor account"><button type="button" className={view === 'Overview' ? 'active' : ''} onClick={() => setView('Overview')}>Overview</button><button type="button" className={view === 'Giving history' ? 'active' : ''} onClick={() => setView('Giving history')}>Giving history</button></nav>
+      {view === 'Overview' ? <DonorOverview summary={summary} donations={donations.slice(0, 5)} onHistory={() => setView('Giving history')} /> : <DonorHistory donations={donations} />}
+      <p className="donor-privacy-note"><LockKeyhole size={14} /> You can see only donations attached to this authenticated donor account. Receipts and gift changes are not provided here yet.</p>
+    </div> : <DonorSignIn status={authStatus} error={error} notice={notice} busy={requestBusy} linkRequested={linkRequested} onSubmit={requestLink} onRefresh={() => window.location.reload()} />}
+  </main>;
+}
+
+function DonorSignIn({ status, error, notice, busy, linkRequested, onSubmit, onRefresh }: { status: AuthStatus | null; error: string; notice: string; busy: boolean; linkRequested: boolean; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onRefresh: () => void }) {
+  const enabled = status?.donorLoginEnabled === true;
+  return <div className="donor-signin-wrap"><div className="donor-signin-card"><span className="dashboard-access-icon"><Heart size={23} /></span><p className="dashboard-kicker">YOUR GENEROSITY, THOUGHTFULLY ORGANIZED</p><h1>A home for your <em>giving story.</em></h1><p>Sign in with a one-time email link. We’ll show donation records belonging only to the email address that received the link.</p>
+    <div className={`dashboard-setup-notice${enabled ? ' ready' : ''}`}><LockKeyhole size={17} /><span><strong>{enabled ? 'Private sign-in is available.' : 'Donor sign-in is not configured yet.'}</strong><br />{enabled ? 'The link expires after 15 minutes and can only be used once.' : 'Database, application origin and email delivery configuration are required.'}</span></div>
+    <form className="dashboard-form dashboard-login-form" onSubmit={onSubmit}><label>Email address<input type="email" name="email" autoComplete="email" inputMode="email" required maxLength={254} disabled={!enabled || busy} /></label>{error && <p className="dashboard-form-error" role="alert">{error}</p>}{notice && <p className="dashboard-form-success" role="status">{notice}</p>}<button className="dashboard-button dashboard-button-primary" type="submit" disabled={!enabled || busy}>{busy ? 'Sending…' : linkRequested ? 'Send another link' : 'Email me a sign-in link'} <Mail size={16} /></button></form>
+    {!enabled && <button type="button" className="dashboard-quiet-button" onClick={onRefresh}><RefreshCw size={14} /> Check setup again</button>}
+    <div className="dashboard-access-foot"><ShieldCheck size={14} /> If an account exists, we’ll send a link. No account lookup is disclosed.</div></div><a className="dashboard-back-link" href="/">Return to the public website <ArrowLeft size={14} /></a></div>;
+}
+
+function DonorOverview({ summary, donations, onHistory }: { summary: DonorSummary | null; donations: DonorDonation[]; onHistory: () => void }) {
+  return <div className="dashboard-stack"><div className="donor-metric-grid"><article className="dashboard-metric-tile"><span>GIFT RECORDS</span><strong>{summary?.donationCount ?? '—'}</strong><small>All recorded attempts</small></article><article className="dashboard-metric-tile"><span>CONFIRMED GIFTS</span><strong>{summary?.confirmedCount ?? '—'}</strong><small>Provider-verified successful payments</small></article></div>
+    <section className="dashboard-panel"><div className="dashboard-panel-heading-row"><PanelHeading title="Recent giving activity" subtitle="This information is private to your donor account." /><button className="dashboard-button dashboard-button-secondary" type="button" onClick={onHistory}>Full history <ArrowRight size={15} /></button></div><DonorDonationTable donations={donations} /></section>
+    <section className="dashboard-panel donor-total-panel"><PanelHeading title="Recorded confirmed amounts" subtitle="Refunded gifts are listed separately and are not presented as net totals." /><div className="donor-currency-totals">{summary?.totalsByCurrency.length ? summary.totalsByCurrency.map((total) => <div key={`${total.currency}-${total.status}`}><span>{total.currency} · {displayStatus(total.status)}</span><strong>{formatMinor(total.amountMinor, total.currency)}</strong></div>) : <p>No confirmed payment amount is recorded yet.</p>}</div></section>
+  </div>;
+}
+function DonorHistory({ donations }: { donations: DonorDonation[] }) { return <section className="dashboard-panel"><PanelHeading title="Your giving history" subtitle="Records are shown only for the donor account associated with your verified email sign-in." /><DonorDonationTable donations={donations} /></section>; }
+function DonorDonationTable({ donations }: { donations: DonorDonation[] }) {
+  return <div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Date</th><th>Reference</th><th>Designation</th><th>Amount</th><th>Status</th></tr></thead><tbody>{donations.length ? donations.map((donation) => <tr key={donation.id}><td>{formatDate(donation.createdAt)}</td><td><code>{donation.reference}</code></td><td>{displayStatus(donation.designation)}</td><td>{formatMinor(donation.amountMinor, donation.currency)}</td><td><StatusBadge status={donation.status} /></td></tr>) : <tr><td colSpan={5} className="dashboard-table-empty">No giving records are attached to this donor account.</td></tr>}</tbody></table></div>;
+}
+
+export { AdminDashboard, DonorPortal };

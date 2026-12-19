@@ -1,0 +1,561 @@
+generator client {
+  provider   = "prisma-client-js"
+  engineType = "client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum DonationStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+  CANCELLED
+}
+
+enum DonationFrequency {
+  ONCE
+  MONTHLY
+}
+
+enum PaymentProvider {
+  PAYSTACK
+  FLUTTERWAVE
+  STRIPE
+  PAYPAL
+}
+
+enum CampaignStatus {
+  DRAFT
+  IN_REVIEW
+  ACTIVE
+  PAUSED
+  COMPLETED
+  ARCHIVED
+}
+
+enum AdminRole {
+  SUPER_ADMIN
+  ADMINISTRATOR
+  FINANCE_OFFICER
+  CAMPAIGN_MANAGER
+  CONTENT_EDITOR
+  VOLUNTEER_COORDINATOR
+  AUDITOR
+}
+
+enum InquiryStatus {
+  RECEIVED
+  IN_REVIEW
+  APPROVED
+  DECLINED
+  CLOSED
+}
+
+enum ContentStatus {
+  DRAFT
+  IN_REVIEW
+  SCHEDULED
+  PUBLISHED
+  ARCHIVED
+}
+
+enum CmsArea {
+  PAGES
+  MEDIA
+  POSTS
+  BRAND
+  NAVIGATION
+  SETTINGS
+  CAMPAIGNS
+  PARTNERS
+  LEADERSHIP
+}
+
+model Donor {
+  id            String     @id @default(cuid())
+  email         String     @unique @db.VarChar(254)
+  fullName      String?    @db.VarChar(160)
+  phone         String?    @db.VarChar(32)
+  emailConsent  Boolean    @default(false)
+  privacyNotice String?    @db.VarChar(40)
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+  donations     Donation[]
+  sessions      DonorSession[]
+  loginTokens   DonorLoginToken[]
+
+  @@index([createdAt])
+}
+
+model Donation {
+  id                    String            @id @default(cuid())
+  reference             String            @unique @db.VarChar(80)
+  providerReference     String?           @unique @db.VarChar(100)
+  providerTransactionId String?           @db.VarChar(100)
+  donorId               String
+  campaignId            String?
+  provider              PaymentProvider
+  status                DonationStatus    @default(PENDING)
+  frequency             DonationFrequency @default(ONCE)
+  currency              String            @db.VarChar(3)
+  amountMinor           BigInt
+  designation           String            @default("general") @db.VarChar(80)
+  anonymous             Boolean           @default(false)
+  failureCode           String?           @db.VarChar(80)
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+  confirmedAt           DateTime?
+  refundedAt            DateTime?
+  donor                 Donor             @relation(fields: [donorId], references: [id], onDelete: Restrict)
+  campaign              Campaign?         @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([donorId, createdAt])
+  @@index([campaignId, status])
+  @@index([provider, createdAt])
+}
+
+model Campaign {
+  id                String           @id @default(cuid())
+  slug              String           @unique @db.VarChar(140)
+  title             String           @db.VarChar(180)
+  summary           String           @db.VarChar(320)
+  description       String           @db.Text
+  status            CampaignStatus   @default(DRAFT)
+  targetAmountMinor BigInt?
+  targetCurrency    String?          @db.VarChar(3)
+  startsAt          DateTime?
+  endsAt            DateTime?
+  publishedAt       DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  donations         Donation[]
+  updates           CampaignUpdate[]
+
+  @@index([status, publishedAt])
+  @@index([endsAt])
+}
+
+model CampaignUpdate {
+  id          String    @id @default(cuid())
+  campaignId  String
+  title       String    @db.VarChar(180)
+  body        String    @db.Text
+  publishedAt DateTime?
+  createdAt   DateTime  @default(now())
+  campaign    Campaign  @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@index([campaignId, publishedAt])
+}
+
+model VolunteerApplication {
+  id           String        @id @default(cuid())
+  fullName     String        @db.VarChar(160)
+  email        String        @db.VarChar(254)
+  phone        String?       @db.VarChar(32)
+  location     String?       @db.VarChar(160)
+  interestArea String        @db.VarChar(100)
+  skills       String?       @db.Text
+  availability String?       @db.VarChar(160)
+  consentAt    DateTime
+  status       InquiryStatus @default(RECEIVED)
+  reviewedById String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  @@index([status, createdAt])
+  @@index([email])
+}
+
+model PartnershipInquiry {
+  id              String        @id @default(cuid())
+  organization    String        @db.VarChar(180)
+  contactName     String        @db.VarChar(160)
+  email           String        @db.VarChar(254)
+  partnershipType String        @db.VarChar(100)
+  message         String        @db.Text
+  consentAt       DateTime
+  status          InquiryStatus @default(RECEIVED)
+  reviewedById    String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([status, createdAt])
+  @@index([email])
+}
+
+model ContactInquiry {
+  id        String        @id @default(cuid())
+  fullName  String        @db.VarChar(160)
+  email     String        @db.VarChar(254)
+  topic     String        @db.VarChar(100)
+  message   String        @db.Text
+  consentAt DateTime
+  status    InquiryStatus @default(RECEIVED)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  @@index([status, createdAt])
+}
+
+model NewsletterSubscriber {
+  id             String    @id @default(cuid())
+  email          String    @unique @db.VarChar(254)
+  consentAt      DateTime
+  confirmedAt    DateTime?
+  unsubscribedAt DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([unsubscribedAt])
+}
+
+model AdminUser {
+  id           String     @id @default(cuid())
+  email        String     @unique @db.VarChar(254)
+  fullName     String     @db.VarChar(160)
+  passwordHash       String         @db.VarChar(255)
+  mustChangePassword Boolean        @default(false)
+  role               AdminRole      @default(ADMINISTRATOR)
+  mfaEnabled   Boolean    @default(false)
+  disabledAt   DateTime?
+  lastLoginAt  DateTime?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime        @updatedAt
+  auditEvents   AuditLog[]
+  sessions         AdminSession[]
+  updatedSettings  SiteSetting[]
+  cmsPermissions   CmsPermissionGrant[]
+  contentRevisions ContentRevision[]
+  uploadedMedia    MediaAsset[]
+}
+
+model AuditLog {
+  id         String     @id @default(cuid())
+  actorId    String?
+  action     String     @db.VarChar(100)
+  entityType String     @db.VarChar(100)
+  entityId   String?    @db.VarChar(100)
+  requestId  String?    @db.VarChar(100)
+  details    Json?
+  createdAt  DateTime   @default(now())
+  actor      AdminUser? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId])
+  @@index([action, createdAt])
+}
+
+model SiteSetting {
+  key         String    @id @db.VarChar(100)
+  value       Json
+  description String?   @db.VarChar(320)
+  updatedAt   DateTime  @updatedAt
+  updatedById String?
+  updatedBy   AdminUser? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([updatedById, updatedAt])
+}
+
+model AdminSession {
+  id          String     @id @default(cuid())
+  tokenHash   String     @unique @db.VarChar(64)
+  adminUserId String
+  createdAt   DateTime   @default(now())
+  expiresAt   DateTime
+  lastUsedAt  DateTime?
+  revokedAt   DateTime?
+  adminUser   AdminUser @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+
+  @@index([adminUserId, expiresAt])
+  @@index([expiresAt])
+}
+
+model DonorLoginToken {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique @db.VarChar(64)
+  donorId   String
+  createdAt DateTime  @default(now())
+  expiresAt DateTime
+  usedAt    DateTime?
+  donor     Donor     @relation(fields: [donorId], references: [id], onDelete: Cascade)
+
+  @@index([donorId, expiresAt])
+  @@index([expiresAt])
+}
+
+model DonorSession {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique @db.VarChar(64)
+  donorId   String
+  createdAt DateTime  @default(now())
+  expiresAt DateTime
+  lastUsedAt DateTime?
+  revokedAt DateTime?
+  donor     Donor     @relation(fields: [donorId], references: [id], onDelete: Cascade)
+
+  @@index([donorId, expiresAt])
+  @@index([expiresAt])
+}
+
+model WebhookEvent {
+  id            String          @id @default(cuid())
+  provider      PaymentProvider
+  eventId       String          @db.VarChar(160)
+  eventType     String          @db.VarChar(100)
+  payloadSha256 String          @db.VarChar(64)
+  processedAt   DateTime        @default(now())
+
+  @@unique([provider, eventId])
+  @@index([processedAt])
+}
+
+model ContentPage {
+  id               String        @id @default(cuid())
+  slug             String        @unique @db.VarChar(180)
+  title            String        @db.VarChar(180)
+  content          Json
+  status           ContentStatus @default(DRAFT)
+  metaTitle        String?       @db.VarChar(180)
+  metaDescription  String?       @db.VarChar(320)
+  scheduledAt      DateTime?
+  publishedSlug    String?       @unique @db.VarChar(180)
+  publishedSnapshot Json?
+  publishedAt      DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  @@index([status, publishedAt])
+  @@index([status, scheduledAt])
+}
+
+model PostCategory {
+  id        String     @id @default(cuid())
+  slug      String     @unique @db.VarChar(120)
+  name      String     @unique @db.VarChar(120)
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  posts     CmsPost[]
+}
+
+model CmsPost {
+  id              String        @id @default(cuid())
+  slug            String        @unique @db.VarChar(180)
+  title           String        @db.VarChar(180)
+  excerpt         String        @db.VarChar(400)
+  body            String        @db.Text
+  imageUrl        String?       @db.VarChar(1000)
+  imageAlt        String?       @db.VarChar(300)
+  categoryId      String?
+  status          ContentStatus @default(DRAFT)
+  metaTitle       String?       @db.VarChar(180)
+  metaDescription  String?       @db.VarChar(320)
+  scheduledAt      DateTime?
+  publishedSlug    String?       @unique @db.VarChar(180)
+  publishedSnapshot Json?
+  publishedAt      DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  category         PostCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  @@index([status, publishedAt])
+  @@index([status, scheduledAt])
+  @@index([categoryId, status])
+}
+
+model CmsPartner {
+  id                String        @id @default(cuid())
+  name              String        @db.VarChar(160)
+  description       String?       @db.VarChar(1000)
+  websiteUrl        String?       @db.VarChar(1000)
+  logoUrl           String?       @db.VarChar(1000)
+  sortOrder         Int           @default(0)
+  isEnabled         Boolean       @default(true)
+  showOnHomepage    Boolean       @default(true)
+  status            ContentStatus @default(DRAFT)
+  publishedSnapshot Json?
+  publishedAt       DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([status, sortOrder])
+  @@index([status, showOnHomepage, isEnabled])
+}
+
+model CmsPartnerShowcase {
+  id                String        @id @default("homepage") @db.VarChar(40)
+  eyebrow           String        @db.VarChar(80)
+  headline          String        @db.VarChar(180)
+  description       String        @db.Text
+  direction         String        @default("LEFT") @db.VarChar(8)
+  speedSeconds      Int           @default(32)
+  layout            String        @default("CAROUSEL") @db.VarChar(12)
+  status            ContentStatus @default(DRAFT)
+  publishedSnapshot Json?
+  publishedAt       DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+}
+
+model CmsLeadershipCategory {
+  id          String          @id @default(cuid())
+  slug        String          @unique @db.VarChar(80)
+  name        String          @db.VarChar(120)
+  description String?         @db.VarChar(500)
+  sortOrder   Int             @default(0)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  teamMembers CmsTeamMember[]
+
+  @@index([sortOrder, name])
+}
+
+model CmsTeamMember {
+  id                 String                  @id @default(cuid())
+  slug               String                  @unique @db.VarChar(180)
+  fullName           String                  @db.VarChar(160)
+  title              String                  @db.VarChar(180)
+  category           String                  @db.VarChar(80)
+  categoryName       String                  @db.VarChar(120)
+  categoryOrder      Int                     @default(0)
+  department         String?                 @db.VarChar(120)
+  summary            String              @db.VarChar(500)
+  biography          String              @db.Text
+  portraitUrl        String?             @db.VarChar(1000)
+  qualifications     String?             @db.Text
+  experience         String?             @db.Text
+  responsibilities   String?             @db.Text
+  expertise          String?             @db.Text
+  achievements       String?             @db.Text
+  linkedinUrl        String?             @db.VarChar(1000)
+  publicEmail        String?             @db.VarChar(254)
+  socialLinks        Json?
+  sortOrder          Int                 @default(0)
+  isEnabled          Boolean             @default(true)
+  featuredOnHomepage Boolean             @default(false)
+  status             ContentStatus       @default(DRAFT)
+  publishedSnapshot  Json?
+  publishedAt        DateTime?
+  createdAt          DateTime                @default(now())
+  updatedAt          DateTime                @updatedAt
+  leadershipCategory CmsLeadershipCategory   @relation(fields: [category], references: [slug], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([status, categoryOrder, sortOrder])
+  @@index([status, featuredOnHomepage, isEnabled])
+}
+
+model CmsLeadershipShowcase {
+  id                String        @id @default("homepage") @db.VarChar(40)
+  eyebrow           String        @db.VarChar(80)
+  headline          String        @db.VarChar(180)
+  description       String        @db.Text
+  direction         String        @default("LEFT") @db.VarChar(8)
+  speedSeconds      Int           @default(32)
+  status            ContentStatus @default(DRAFT)
+  publishedSnapshot Json?
+  publishedAt       DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+}
+
+model ContentRevision {
+  id          String    @id @default(cuid())
+  entityType  String    @db.VarChar(40)
+  entityId    String    @db.VarChar(32)
+  version     Int
+  snapshot    Json
+  createdAt   DateTime  @default(now())
+  createdById String?
+  createdBy   AdminUser? @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([entityType, entityId, version])
+  @@index([entityType, entityId, createdAt])
+  @@index([createdById, createdAt])
+}
+
+model MediaAsset {
+  id           String    @id @default(cuid())
+  storageKey   String    @unique @db.VarChar(80)
+  originalName String    @db.VarChar(180)
+  mimeType     String    @db.VarChar(80)
+  sizeBytes    Int
+  altText      String?   @db.VarChar(300)
+  isPublic     Boolean   @default(false)
+  createdAt    DateTime  @default(now())
+  uploadedById String?
+  uploadedBy   AdminUser? @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([isPublic, createdAt])
+  @@index([uploadedById, createdAt])
+}
+
+model CmsPermissionGrant {
+  id          String   @id @default(cuid())
+  adminUserId String
+  area        CmsArea
+  canEdit     Boolean  @default(false)
+  canPublish  Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  adminUser   AdminUser @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+
+  @@unique([adminUserId, area])
+  @@index([area, canEdit, canPublish])
+}
+
+model Story {
+  id                String        @id @default(cuid())
+  slug              String        @unique @db.VarChar(180)
+  title             String        @db.VarChar(180)
+  excerpt           String        @db.VarChar(400)
+  body              String        @db.Text
+  imageUrl          String?       @db.VarChar(1000)
+  imageAlt          String?       @db.VarChar(300)
+  status            ContentStatus @default(DRAFT)
+  factsVerifiedAt   DateTime?
+  consentVerifiedAt DateTime?
+  metaTitle         String?       @db.VarChar(180)
+  metaDescription   String?       @db.VarChar(320)
+  scheduledAt       DateTime?
+  publishedAt       DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([status, publishedAt])
+  @@index([status, scheduledAt])
+}
+
+model ImpactMetric {
+  id              String        @id @default(cuid())
+  key             String        @unique @db.VarChar(100)
+  label           String        @db.VarChar(160)
+  value           Decimal       @db.Decimal(20, 4)
+  unit            String?       @db.VarChar(40)
+  periodStart     DateTime?
+  periodEnd       DateTime?
+  sourceReference String        @db.VarChar(500)
+  verifiedAt      DateTime?
+  status          ContentStatus @default(DRAFT)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([status, verifiedAt])
+}
+
+model FinancialReport {
+  id            String        @id @default(cuid())
+  title         String        @db.VarChar(180)
+  reportingYear Int
+  fileUrl       String        @db.VarChar(1000)
+  status        ContentStatus @default(DRAFT)
+  reviewedAt    DateTime?
+  publishedAt   DateTime?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@unique([title, reportingYear])
+  @@index([status, reportingYear])
+}

@@ -1,0 +1,448 @@
+import express, { type Request, type Response, type NextFunction } from 'express';
+import { AdminRole, CampaignStatus, CmsArea, InquiryStatus, PaymentProvider } from '@prisma/client';
+import { z } from 'zod';
+import { randomUUID } from 'node:crypto';
+import { getPrisma } from './db.js';
+import { requireAdmin, requirePasswordChangeComplete } from './auth-routes.js';
+import { hashPassword, hasTrustedOrigin, normalizeEmail } from './auth-security.js';
+import { roleCan, type AdminPermission } from './permissions.js';
+
+export const adminRouter = express.Router();
+
+const createUserSchema = z.object({
+  email: z.string().trim().email().max(254),
+  fullName: z.string().trim().min(2).max(160),
+  role: z.nativeEnum(AdminRole),
+  temporaryPassword: z.string().min(14).max(256),
+}).strict();
+const updateUserSchema = z.object({
+  role: z.nativeEnum(AdminRole).optional(),
+  disabled: z.boolean().optional(),
+}).strict().refine((value) => value.role !== undefined || value.disabled !== undefined, 'Provide a role or account status change.');
+const resetPasswordSchema = z.object({ temporaryPassword: z.string().min(14).max(256) }).strict();
+const campaignCreateSchema = z.object({
+  slug: z.string().trim().min(2).max(140).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  title: z.string().trim().min(3).max(180),
+  summary: z.string().trim().min(1).max(320),
+  description: z.string().trim().min(1).max(20_000),
+  targetAmountMinor: z.string().regex(/^\d{1,18}$/).refine((value) => /[1-9]/.test(value), 'Target amount must be positive.').optional(),
+  targetCurrency: z.string().length(3).regex(/^[A-Z]{3}$/).optional(),
+  startsAt: z.string().datetime().optional(),
+  endsAt: z.string().datetime().optional(),
+}).strict();
+const campaignUpdateSchema = campaignCreateSchema.partial().extend({
+  status: z.nativeEnum(CampaignStatus).optional(),
+  targetAmountMinor: z.string().regex(/^\d{1,18}$/).refine((value) => /[1-9]/.test(value), 'Target amount must be positive.').nullable().optional(),
+  targetCurrency: z.string().length(3).regex(/^[A-Z]{3}$/).nullable().optional(),
+  startsAt: z.string().datetime().nullable().optional(),
+  endsAt: z.string().datetime().nullable().optional(),
+}).strict().refine((value) => Object.keys(value).length > 0, 'Provide at least one campaign field.');
+const volunteerStatusSchema = z.object({ status: z.nativeEnum(InquiryStatus) }).strict();
+const settingValueSchema = z.object({ value: z.string().max(320) }).strict();
+const settingDefinitions = {
+  'site.announcement': { description: 'Optional public announcement text shown above the website navigation.', maxLength: 180 },
+  'site.contactEmail': { description: 'Public EVFC contact email address.', maxLength: 254 },
+} as const;
+
+function hasCampaignCmsAccess(admin: { role: AdminRole; cmsPermissions?: { area: CmsArea; canEdit: boolean; canPublish: boolean }[] }, access: 'edit' | 'publish' = 'edit') {
+  if (admin.role === AdminRole.SUPER_ADMIN) return true;
+  const grant = admin.cmsPermissions?.find((item) => item.area === CmsArea.CAMPAIGNS);
+  return access === 'publish' ? grant?.canPublish === true : grant?.canEdit === true || grant?.canPublish === true;
+}
+
+function requirePermission(permission: AdminPermission) {
+  return (_request: Request, response: Response, next: NextFunction) => {
+    const admin = response.locals.adminUser as { role: AdminRole; cmsPermissions?: { area: CmsArea; canEdit: boolean; canPublish: boolean }[] } | undefined;
+    if (!admin) { response.status(401).json({ error: 'AUTH_REQUIRED' }); return; }
+    const allowed = permission === 'campaigns:manage' ? roleCan(admin.role, permission) || hasCampaignCmsAccess(admin) : roleCan(admin.role, permission);
+    if (!allowed) { response.status(403).json({ error: 'INSUFFICIENT_PERMISSION' }); return; }
+    next();
+  };
+}
+
+function requireSuperAdmin(_request: Request, response: Response, next: NextFunction) {
+  const admin = response.locals.adminUser as { role: AdminRole } | undefined;
+  if (!admin) { response.status(401).json({ error: 'AUTH_REQUIRED' }); return; }
+  if (admin.role !== AdminRole.SUPER_ADMIN) { response.status(403).json({ error: 'SUPER_ADMIN_REQUIRED' }); return; }
+  next();
+}
+
+function requireTrustedMutation(request: Request, response: Response, next: NextFunction) {
+  if (!hasTrustedOrigin(request)) { response.status(403).json({ error: 'UNTRUSTED_ORIGIN' }); return; }
+  next();
+}
+
+adminRouter.use(requireAdmin, requirePasswordChangeComplete);
+
+adminRouter.get('/settings', requirePermission('team:manage'), async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const records = await database.siteSetting.findMany({ where: { key: { in: Object.keys(settingDefinitions) } }, orderBy: { key: 'asc' } });
+    response.json({ settings: Object.fromEntries(records.map((setting) => [setting.key, typeof setting.value === 'string' ? setting.value : ''])), definitions: settingDefinitions });
+  } catch {
+    response.status(503).json({ error: 'SETTINGS_UNAVAILABLE' });
+  }
+});
+
+adminRouter.patch('/settings/:key', requireTrustedMutation, requirePermission('team:manage'), async (request, response) => {
+  const parsed = settingValueSchema.safeParse(request.body);
+  const key = request.params.key as keyof typeof settingDefinitions;
+  if (!parsed.success || !Object.prototype.hasOwnProperty.call(settingDefinitions, key)) { response.status(400).json({ error: 'INVALID_SETTING' }); return; }
+  const definition = settingDefinitions[key];
+  const value = parsed.data.value.trim();
+  if (value.length > definition.maxLength || key === 'site.contactEmail' && value !== '' && !z.string().email().max(254).safeParse(value).success) {
+    response.status(400).json({ error: 'INVALID_SETTING_VALUE' });
+    return;
+  }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  const actor = response.locals.adminUser as { id: string };
+  try {
+    await database.$transaction(async (transaction) => {
+      if (value === '') {
+        await transaction.siteSetting.deleteMany({ where: { key } });
+      } else {
+        await transaction.siteSetting.upsert({
+          where: { key },
+          create: { key, value, description: settingDefinitions[key].description, updatedById: actor.id },
+          update: { value, description: settingDefinitions[key].description, updatedById: actor.id },
+        });
+      }
+      await transaction.auditLog.create({ data: { actorId: actor.id, action: 'settings.updated', entityType: 'SiteSetting', entityId: key, requestId: randomUUID(), details: { key, cleared: value === '' } } });
+    });
+    response.json({ key, value });
+  } catch {
+    response.status(503).json({ error: 'SETTING_UPDATE_FAILED' });
+  }
+});
+
+adminRouter.get('/overview', requirePermission('dashboard:view'), async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  const admin = response.locals.adminUser as { id: string; email: string; fullName: string; role: AdminRole; mustChangePassword: boolean };
+  try {
+    const [donors, campaigns, activeCampaigns, volunteers, pendingVolunteers, donationsByCurrency] = await Promise.all([
+      roleCan(admin.role, 'donations:summary') ? database.donor.count() : Promise.resolve(null),
+      roleCan(admin.role, 'campaigns:manage') ? database.campaign.count() : Promise.resolve(null),
+      roleCan(admin.role, 'campaigns:manage') ? database.campaign.count({ where: { status: CampaignStatus.ACTIVE } }) : Promise.resolve(null),
+      roleCan(admin.role, 'volunteers:manage') ? database.volunteerApplication.count() : Promise.resolve(null),
+      roleCan(admin.role, 'volunteers:manage') ? database.volunteerApplication.count({ where: { status: InquiryStatus.RECEIVED } }) : Promise.resolve(null),
+      roleCan(admin.role, 'donations:summary')
+        ? database.donation.groupBy({ by: ['currency', 'status'], _sum: { amountMinor: true }, _count: { _all: true } })
+        : Promise.resolve(null),
+    ]);
+    response.json({
+      user: { id: admin.id, email: admin.email, fullName: admin.fullName, role: admin.role, mustChangePassword: admin.mustChangePassword },
+      capabilities: {
+        canViewDonations: roleCan(admin.role, 'donations:read'),
+        canManageCampaigns: roleCan(admin.role, 'campaigns:manage'),
+        canManageContent: roleCan(admin.role, 'content:manage'),
+        canManageVolunteers: roleCan(admin.role, 'volunteers:manage'),
+        canManageTeam: roleCan(admin.role, 'team:manage'),
+        canReadAudit: roleCan(admin.role, 'audit:read'),
+      },
+      counts: { donors, campaigns, activeCampaigns, volunteers, pendingVolunteers },
+      donationsByCurrency: donationsByCurrency?.map((item) => ({
+        currency: item.currency,
+        status: item.status,
+        amountMinor: item._sum.amountMinor?.toString() ?? '0',
+        count: item._count._all,
+      })) ?? null,
+    });
+  } catch {
+    response.status(503).json({ error: 'ADMIN_OVERVIEW_UNAVAILABLE' });
+  }
+});
+
+adminRouter.get('/users', requirePermission('team:manage'), async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const users = await database.adminUser.findMany({
+      orderBy: [{ disabledAt: 'asc' }, { createdAt: 'desc' }],
+      select: { id: true, email: true, fullName: true, role: true, disabledAt: true, lastLoginAt: true, mustChangePassword: true, mfaEnabled: true, createdAt: true },
+    });
+    response.json({ users });
+  } catch {
+    response.status(503).json({ error: 'TEAM_DATA_UNAVAILABLE' });
+  }
+});
+
+adminRouter.post('/users', requireTrustedMutation, requirePermission('team:manage'), async (request, response) => {
+  const parsed = createUserSchema.safeParse(request.body);
+  if (!parsed.success) { response.status(400).json({ error: 'INVALID_USER', message: 'Use a valid name, email, role, and temporary password of at least 14 characters.' }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  const actor = response.locals.adminUser as { id: string };
+  const passwordHash = await hashPassword(parsed.data.temporaryPassword);
+  try {
+    const user = await database.$transaction(async (transaction) => {
+      const created = await transaction.adminUser.create({
+        data: { email: normalizeEmail(parsed.data.email), fullName: parsed.data.fullName.trim(), role: parsed.data.role, passwordHash, mustChangePassword: true },
+        select: { id: true, email: true, fullName: true, role: true, disabledAt: true, lastLoginAt: true, mustChangePassword: true, mfaEnabled: true, createdAt: true },
+      });
+      await transaction.auditLog.create({ data: { actorId: actor.id, action: 'admin.user.created', entityType: 'AdminUser', entityId: created.id, requestId: randomUUID(), details: { role: created.role } } });
+      return created;
+    });
+    response.status(201).json({ user });
+  } catch (error) {
+    if (isUniqueConstraintError(error)) { response.status(409).json({ error: 'EMAIL_ALREADY_IN_USE' }); return; }
+    response.status(503).json({ error: 'USER_CREATE_FAILED' });
+  }
+});
+
+adminRouter.post('/users/:id/reset-password', requireTrustedMutation, requirePermission('team:manage'), async (request, response) => {
+  const parsed = resetPasswordSchema.safeParse(request.body);
+  const userId = singleRouteParam(request.params.id);
+  if (!parsed.success || !/^[a-z0-9]{20,32}$/i.test(userId)) { response.status(400).json({ error: 'INVALID_PASSWORD_RESET' }); return; }
+  const actor = response.locals.adminUser as { id: string };
+  if (actor.id === userId) { response.status(409).json({ error: 'USE_SELF_SERVICE_PASSWORD_CHANGE' }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  const passwordHash = await hashPassword(parsed.data.temporaryPassword);
+  try {
+    const updated = await database.$transaction(async (transaction) => {
+      const user = await transaction.adminUser.update({ where: { id: userId }, data: { passwordHash, mustChangePassword: true }, select: { id: true, email: true, fullName: true } });
+      await transaction.adminSession.updateMany({ where: { adminUserId: user.id, revokedAt: null }, data: { revokedAt: new Date() } });
+      await transaction.auditLog.create({ data: { actorId: actor.id, action: 'admin.user.password_reset', entityType: 'AdminUser', entityId: user.id, requestId: randomUUID(), details: { mustChangePassword: true } } });
+      return user;
+    });
+    response.json({ user: updated, mustChangePassword: true });
+  } catch {
+    response.status(404).json({ error: 'USER_NOT_FOUND' });
+  }
+});
+
+adminRouter.patch('/users/:id', requireTrustedMutation, requirePermission('team:manage'), async (request, response) => {
+  const parsed = updateUserSchema.safeParse(request.body);
+  const userId = singleRouteParam(request.params.id);
+  if (!parsed.success || !/^[a-z0-9]{20,32}$/i.test(userId)) { response.status(400).json({ error: 'INVALID_USER_UPDATE' }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  const actor = response.locals.adminUser as { id: string };
+  if (actor.id === userId && (parsed.data.disabled || parsed.data.role !== undefined && parsed.data.role !== AdminRole.SUPER_ADMIN)) {
+    response.status(409).json({ error: 'CANNOT_REMOVE_OWN_SUPER_ADMIN_ACCESS' });
+    return;
+  }
+  try {
+    const user = await database.$transaction(async (transaction) => {
+      const current = await transaction.adminUser.findUnique({ where: { id: userId }, select: { id: true, role: true, disabledAt: true } });
+      if (!current) return null;
+      const nextRole = parsed.data.role ?? current.role;
+      const willBeDisabled = parsed.data.disabled ?? Boolean(current.disabledAt);
+      if (current.role === AdminRole.SUPER_ADMIN && (nextRole !== AdminRole.SUPER_ADMIN || willBeDisabled)) {
+        const activeSuperAdmins = await transaction.adminUser.count({ where: { role: AdminRole.SUPER_ADMIN, disabledAt: null } });
+        if (activeSuperAdmins <= 1) throw new LastSuperAdminError();
+      }
+      const updated = await transaction.adminUser.update({
+        where: { id: current.id },
+        data: {
+          ...(parsed.data.role ? { role: parsed.data.role } : {}),
+          ...(parsed.data.disabled !== undefined ? { disabledAt: parsed.data.disabled ? new Date() : null } : {}),
+        },
+        select: { id: true, email: true, fullName: true, role: true, disabledAt: true, lastLoginAt: true, mustChangePassword: true, mfaEnabled: true, createdAt: true },
+      });
+      await transaction.auditLog.create({
+        data: {
+          actorId: actor.id,
+          action: parsed.data.disabled === undefined ? 'admin.user.role_changed' : parsed.data.disabled ? 'admin.user.disabled' : 'admin.user.enabled',
+          entityType: 'AdminUser',
+          entityId: updated.id,
+          requestId: randomUUID(),
+          details: { role: updated.role, disabled: Boolean(updated.disabledAt) },
+        },
+      });
+      if (updated.disabledAt || updated.role !== current.role) {
+        await transaction.adminSession.updateMany({ where: { adminUserId: updated.id, revokedAt: null }, data: { revokedAt: new Date() } });
+      }
+      return updated;
+    }, { isolationLevel: 'Serializable' });
+    if (!user) { response.status(404).json({ error: 'USER_NOT_FOUND' }); return; }
+    response.json({ user });
+  } catch (error) {
+    if (error instanceof LastSuperAdminError) { response.status(409).json({ error: 'LAST_SUPER_ADMIN_REQUIRED' }); return; }
+    if (isSerializationConflict(error)) { response.status(409).json({ error: 'CONCURRENT_ROLE_CHANGE_RETRY' }); return; }
+    response.status(503).json({ error: 'USER_UPDATE_FAILED' });
+  }
+});
+
+adminRouter.get('/donations', requirePermission('donations:read'), async (request, response) => {
+  const admin = response.locals.adminUser as { role: AdminRole };
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  const limit = Math.min(100, Math.max(1, Number.parseInt(String(request.query.limit ?? '50'), 10) || 50));
+  try {
+    const donations = await database.donation.findMany({
+      take: limit,
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true, reference: true, status: true, frequency: true, currency: true, amountMinor: true,
+        designation: true, anonymous: true, createdAt: true, confirmedAt: true, refundedAt: true,
+        donor: { select: { fullName: true, email: true } },
+      },
+    });
+    response.json({ donations: donations.map((donation) => ({ ...donation, amountMinor: donation.amountMinor.toString(), donor: donation.anonymous || admin.role === AdminRole.AUDITOR ? null : donation.donor })) });
+  } catch {
+    response.status(503).json({ error: 'DONATION_DATA_UNAVAILABLE' });
+  }
+});
+
+adminRouter.get('/campaigns', requirePermission('campaigns:manage'), async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const campaigns = await database.campaign.findMany({ orderBy: [{ updatedAt: 'desc' }], include: { _count: { select: { donations: true, updates: true } } } });
+    response.json({ campaigns: campaigns.map((campaign) => ({ ...campaign, targetAmountMinor: campaign.targetAmountMinor?.toString() ?? null, donationCount: campaign._count.donations, updateCount: campaign._count.updates, _count: undefined })) });
+  } catch {
+    response.status(503).json({ error: 'CAMPAIGN_DATA_UNAVAILABLE' });
+  }
+});
+
+adminRouter.post('/campaigns', requireTrustedMutation, requirePermission('campaigns:manage'), async (request, response) => {
+  const parsed = campaignCreateSchema.safeParse(request.body);
+  if (!parsed.success) { response.status(400).json({ error: 'INVALID_CAMPAIGN' }); return; }
+  if (parsed.data.targetAmountMinor && !parsed.data.targetCurrency) { response.status(422).json({ error: 'CAMPAIGN_TARGET_CURRENCY_REQUIRED' }); return; }
+  if (parsed.data.startsAt && parsed.data.endsAt && new Date(parsed.data.endsAt) < new Date(parsed.data.startsAt)) { response.status(422).json({ error: 'CAMPAIGN_DATE_RANGE_INVALID' }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  const actor = response.locals.adminUser as { id: string };
+  try {
+    const campaign = await database.$transaction(async (transaction) => {
+      const created = await transaction.campaign.create({
+        data: {
+          slug: parsed.data.slug,
+          title: parsed.data.title,
+          summary: parsed.data.summary,
+          description: parsed.data.description,
+          status: CampaignStatus.DRAFT,
+          targetAmountMinor: parsed.data.targetAmountMinor ? BigInt(parsed.data.targetAmountMinor) : null,
+          targetCurrency: parsed.data.targetCurrency ?? null,
+          startsAt: parsed.data.startsAt ? new Date(parsed.data.startsAt) : null,
+          endsAt: parsed.data.endsAt ? new Date(parsed.data.endsAt) : null,
+        },
+      });
+      await transaction.auditLog.create({ data: { actorId: actor.id, action: 'campaign.created', entityType: 'Campaign', entityId: created.id, requestId: randomUUID(), details: { status: created.status } } });
+      return created;
+    });
+    response.status(201).json({ campaign: { ...campaign, targetAmountMinor: campaign.targetAmountMinor?.toString() ?? null } });
+  } catch (error) {
+    if (isUniqueConstraintError(error)) { response.status(409).json({ error: 'CAMPAIGN_SLUG_ALREADY_EXISTS' }); return; }
+    response.status(503).json({ error: 'CAMPAIGN_CREATE_FAILED' });
+  }
+});
+
+adminRouter.patch('/campaigns/:id', requireTrustedMutation, requirePermission('campaigns:manage'), async (request, response) => {
+  const parsed = campaignUpdateSchema.safeParse(request.body);
+  const campaignId = singleRouteParam(request.params.id);
+  if (!parsed.success || !/^[a-z0-9]{20,32}$/i.test(campaignId)) { response.status(400).json({ error: 'INVALID_CAMPAIGN_UPDATE' }); return; }
+  const admin = response.locals.adminUser as { id: string; role: AdminRole; cmsPermissions?: { area: CmsArea; canEdit: boolean; canPublish: boolean }[] };
+  if (parsed.data.status && parsed.data.status !== CampaignStatus.DRAFT && parsed.data.status !== CampaignStatus.IN_REVIEW && !hasCampaignCmsAccess(admin, 'publish')) {
+    response.status(403).json({ error: 'INSUFFICIENT_CMS_PERMISSION', area: CmsArea.CAMPAIGNS, access: 'publish' });
+    return;
+  }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const campaign = await database.$transaction(async (transaction) => {
+      const current = await transaction.campaign.findUnique({ where: { id: campaignId } });
+      if (!current) return null;
+      const data = parsed.data;
+      const nextTargetAmount = data.targetAmountMinor !== undefined ? data.targetAmountMinor : current.targetAmountMinor?.toString() ?? null;
+      const nextTargetCurrency = data.targetCurrency !== undefined ? data.targetCurrency : current.targetCurrency;
+      const nextStartsAt = data.startsAt !== undefined ? data.startsAt === null ? null : new Date(data.startsAt) : current.startsAt;
+      const nextEndsAt = data.endsAt !== undefined ? data.endsAt === null ? null : new Date(data.endsAt) : current.endsAt;
+      if (nextTargetAmount !== null && !nextTargetCurrency) throw new CampaignConfigurationError('CAMPAIGN_TARGET_CURRENCY_REQUIRED');
+      if (nextStartsAt && nextEndsAt && nextEndsAt < nextStartsAt) throw new CampaignConfigurationError('CAMPAIGN_DATE_RANGE_INVALID');
+      const contentChanged = data.slug !== undefined || data.title !== undefined || data.summary !== undefined || data.description !== undefined || data.targetAmountMinor !== undefined || data.targetCurrency !== undefined || data.startsAt !== undefined || data.endsAt !== undefined;
+      const nextStatus = data.status ?? (current.status === CampaignStatus.ACTIVE && contentChanged && !hasCampaignCmsAccess(admin, 'publish') ? CampaignStatus.IN_REVIEW : undefined);
+      const updated = await transaction.campaign.update({
+        where: { id: current.id },
+        data: {
+          ...(data.slug !== undefined ? { slug: data.slug } : {}),
+          ...(data.title !== undefined ? { title: data.title } : {}),
+          ...(data.summary !== undefined ? { summary: data.summary } : {}),
+          ...(data.description !== undefined ? { description: data.description } : {}),
+          ...(data.targetAmountMinor !== undefined ? { targetAmountMinor: data.targetAmountMinor === null ? null : BigInt(data.targetAmountMinor) } : {}),
+          ...(data.targetCurrency !== undefined ? { targetCurrency: data.targetCurrency } : {}),
+          ...(data.startsAt !== undefined ? { startsAt: data.startsAt === null ? null : new Date(data.startsAt) } : {}),
+          ...(data.endsAt !== undefined ? { endsAt: data.endsAt === null ? null : new Date(data.endsAt) } : {}),
+          ...(nextStatus !== undefined ? {
+            status: nextStatus,
+            ...(nextStatus === CampaignStatus.ACTIVE ? { publishedAt: current.publishedAt ?? new Date() } : {}),
+            ...(nextStatus !== CampaignStatus.ACTIVE ? { publishedAt: null } : {}),
+          } : {}),
+        },
+      });
+      await transaction.auditLog.create({ data: { actorId: admin.id, action: 'campaign.updated', entityType: 'Campaign', entityId: updated.id, requestId: randomUUID(), details: { status: updated.status } } });
+      return updated;
+    });
+    if (!campaign) { response.status(404).json({ error: 'CAMPAIGN_NOT_FOUND' }); return; }
+    response.json({ campaign: { ...campaign, targetAmountMinor: campaign.targetAmountMinor?.toString() ?? null } });
+  } catch (error) {
+    if (error instanceof CampaignConfigurationError) { response.status(422).json({ error: error.message }); return; }
+    if (isUniqueConstraintError(error)) { response.status(409).json({ error: 'CAMPAIGN_SLUG_ALREADY_EXISTS' }); return; }
+    response.status(503).json({ error: 'CAMPAIGN_UPDATE_FAILED' });
+  }
+});
+
+adminRouter.get('/volunteers', requirePermission('volunteers:manage'), async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const applications = await database.volunteerApplication.findMany({ orderBy: { createdAt: 'desc' }, take: 100, select: { id: true, fullName: true, email: true, phone: true, location: true, interestArea: true, availability: true, status: true, createdAt: true } });
+    response.json({ applications });
+  } catch {
+    response.status(503).json({ error: 'VOLUNTEER_DATA_UNAVAILABLE' });
+  }
+});
+
+adminRouter.patch('/volunteers/:id/status', requireTrustedMutation, requirePermission('volunteers:manage'), async (request, response) => {
+  const parsed = volunteerStatusSchema.safeParse(request.body);
+  const applicationId = singleRouteParam(request.params.id);
+  if (!parsed.success || !/^[a-z0-9]{20,32}$/i.test(applicationId)) { response.status(400).json({ error: 'INVALID_VOLUNTEER_UPDATE' }); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  const actor = response.locals.adminUser as { id: string };
+  try {
+    const updated = await database.$transaction(async (transaction) => {
+      const application = await transaction.volunteerApplication.update({ where: { id: applicationId }, data: { status: parsed.data.status, reviewedById: actor.id }, select: { id: true, status: true, updatedAt: true } });
+      await transaction.auditLog.create({ data: { actorId: actor.id, action: 'volunteer.status_changed', entityType: 'VolunteerApplication', entityId: application.id, requestId: randomUUID(), details: { status: application.status } } });
+      return application;
+    });
+    response.json({ application: updated });
+  } catch {
+    response.status(404).json({ error: 'VOLUNTEER_APPLICATION_NOT_FOUND' });
+  }
+});
+
+adminRouter.get('/audit', requirePermission('audit:read'), async (request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
+  const limit = Math.min(200, Math.max(1, Number.parseInt(String(request.query.limit ?? '100'), 10) || 100));
+  try {
+    const events = await database.auditLog.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+      select: { id: true, action: true, entityType: true, entityId: true, createdAt: true, actor: { select: { email: true, fullName: true, role: true } } },
+    });
+    response.json({ events });
+  } catch {
+    response.status(503).json({ error: 'AUDIT_DATA_UNAVAILABLE' });
+  }
+});
+
+function singleRouteParam(value: string | string[]) {
+  return Array.isArray(value) ? value[0] ?? '' : value;
+}
+
+class LastSuperAdminError extends Error {}
+class CampaignConfigurationError extends Error {}
+
+function isSerializationConflict(error: unknown) {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2034';
+}
+
+function isUniqueConstraintError(error: unknown) {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2002';
+}

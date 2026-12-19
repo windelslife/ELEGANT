@@ -1,0 +1,90 @@
+.justice-section { padding-top: 48px; }
+.justice-related-link { display: flex; justify-content: space-between; align-items: center; gap: 25px; margin: 45px 0 30px; padding: 25px 27px; border: 1px solid #deddd2; background: #f1efe7; }
+.justice-related-kicker { color: #806b42; font-size: 8px; font-weight: 700; letter-spacing: .12em; }
+.justice-related-link h2 { margin: 9px 0 5px; color: #33443a; font-family: var(--serif); font-size: 28px; font-weight: 400; line-height: 1.1; }
+.justice-related-link p { max-width: 650px; margin: 0; color: #596359; font-size: 10px; line-height: 1.75; }
+.justice-related-link .button { flex: 0 0 auto; min-height: 42px; font-size: 8px; }
+.justice-disclosure { max-width: 1000px; display: grid; grid-template-columns: 36px 1fr; gap: 14px; align-items: start; margin: 0 auto 48px; padding: 19px 21px; border: 1px solid #d8d7c9; background: #eeede4; }
+.justice-disclosure-icon { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; background: #dfe5d9; color: #345442; }
+.justice-disclosure strong { display: block; margin: 1px 0 5px; color: #304238; font-size: 10px; letter-spacing: .025em; }
+.justice-disclosure p { max-width: 840px; margin: 0; color: #566257; font-size: 11px; line-height: 1.75; }
+.justice-opening { max-width: 1000px; margin: 0 auto 57px; padding: 27px 0 25px; border-top: 1px solid #d9d7cd; border-bottom: 1px solid #d9d7cd; }
+.justice-opening-index, .justice-rail-kicker, .justice-rail-note, .justice-article-kicker { color: #9b8050; font-size: 7px; font-weight: 700; letter-spacing: .16em; }
+.justice-opening p { max-width: 800px; margin: 13px 0 0; color: #33463a; font-family: var(--serif); font-size: clamp(37px, 5vw, 59px); font-weight: 400; line-height: 1.02; letter-spacing: -.03em; }
+.justice-opening p em { color: #8b744a; }
+.justice-opening-rule { width: 48px; height: 1px; display: block; margin-top: 22px; background: #b59b64; }
+.justice-reading-layout { display: grid; grid-template-columns: minmax(205px, .62fr) minmax(0, 1.38fr); gap: clamp(46px, 8.5vw, 118px); align-items: start; }
+.justice-rail { position: sticky; top: 120px; padding: 18px 0; }
+.justice-rail blockquote { max-width: 250px; margin: 17px 0 23px; color: #34443a; font-family: var(--serif); font-size: 28px; line-height: 1.16; }
+.justice-rail-rule { width: 37px; height: 1px; display: block; margin-bottom: 15px; background: #b29a66; }
+.justice-rail-note { color: #858d81; font-size: 7px; line-height: 1.9; }
+.justice-article { max-width: 780px; color: #4f5b52; font-size: 15px; line-height: 1.86; }
+.justice-article-kicker { margin: 0 0 25px !important; font-size: 7px !important; line-height: 1.4 !important; }
+.justice-article p { margin: 0 0 21px; }
+.justice-article h2 { margin: 43px 0 19px; color: #2c3d32; font-family: var(--serif); font-size: clamp(31px, 4.1vw, 43px); font-weight: 400; line-height: 1.05; letter-spacing: -.025em; }
+.justice-article h2 em { color: #8b744a; }
+.justice-case-note { margin: 25px 0 27px; padding: 24px 25px 20px; border-left: 2px solid #b49a64; background: #eeece2; }
+.justice-case-label { display: inline-block; margin-bottom: 13px; color: #806b42; font-size: 8px; font-weight: 700; letter-spacing: .12em; }
+.justice-case-note p { margin-bottom: 15px; color: #455449; font-family: var(--serif); font-size: 17px; line-height: 1.66; }
+.justice-case-note .justice-case-disclaimer { margin: 0; padding-top: 12px; border-top: 1px solid #dbd6c8; color: #60685e; font-family: inherit; font-size: 10px; line-height: 1.75; }
+.justice-impact-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 24px 0 29px; }
+.justice-impact-grid article { min-height: 160px; padding: 17px 15px 16px; border: 1px solid #dfddd3; background: #f2f0e8; }
+.justice-impact-grid article > span { color: #806b42; font-size: 8px; font-weight: 700; letter-spacing: .09em; }
+.justice-impact-grid h3 { margin: 17px 0 8px; color: #33443a; font-family: var(--serif); font-size: 19px; font-weight: 400; line-height: 1.13; }
+.justice-impact-grid p { margin: 0; color: #626b61; font-size: 11px; line-height: 1.65; }
+.justice-pullquote { margin: 35px 0 39px; padding: 24px 27px; border-left: 2px solid #c1a56b; background: #eae7dc; color: #34443a; font-family: var(--serif); font-size: clamp(22px, 3vw, 31px); line-height: 1.22; }
+.justice-pullquote em { color: #8a7148; }
+.justice-framework-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; margin: 23px 0 30px; }
+.justice-framework-grid article { position: relative; min-height: 185px; padding: 20px; border: 1px solid #deddd2; background: #f6f5ef; }
+.justice-framework-index { position: absolute; top: 16px; right: 17px; color: #c4b68e; font-family: var(--serif); font-size: 22px; }
+.justice-framework-label { display: block; margin: 0 0 17px; color: #806b42; font-size: 8px; font-weight: 700; letter-spacing: .13em; }
+.justice-framework-grid h3 { max-width: 220px; margin: 0 0 8px; color: #33443a; font-family: var(--serif); font-size: 21px; font-weight: 400; line-height: 1.1; }
+.justice-framework-grid p { max-width: 300px; margin: 0; color: #626b61; font-size: 11px; line-height: 1.7; }
+.justice-editor-note { margin-top: 30px !important; padding-top: 13px; border-top: 1px solid #dedbd0; color: #626b61; font-size: 10px; font-style: italic; line-height: 1.75; }
+.justice-endnote { margin: 72px auto 0; padding: 37px 41px 35px; background: #173c30; color: #fff; }
+.justice-endnote h2 { max-width: 740px; margin: 15px 0 9px; color: #fffdf5; font-family: var(--serif); font-size: clamp(35px, 4.7vw, 53px); font-weight: 400; line-height: 1.02; }
+.justice-endnote h2 em { color: var(--gold-light); }
+.justice-endnote > p { max-width: 620px; margin: 0; color: rgba(255,255,255,.78); font-size: 11px; line-height: 1.75; }
+.justice-end-actions { display: flex; align-items: center; gap: 11px; flex-wrap: wrap; margin-top: 22px; }
+.justice-end-actions .button { min-height: 43px; font-size: 10px; }
+
+@media (max-width: 900px) {
+  .justice-reading-layout { grid-template-columns: minmax(175px, .58fr) minmax(0, 1.42fr); gap: 39px; }
+  .justice-rail blockquote { font-size: 24px; }
+  .justice-impact-grid { grid-template-columns: 1fr; }
+  .justice-impact-grid article { min-height: 0; }
+  .justice-impact-grid h3 { margin-top: 12px; }
+}
+@media (max-width: 700px) {
+  .justice-related-link { align-items: stretch; flex-direction: column; gap: 14px; margin: 31px 0 23px; padding: 19px; }
+  .justice-related-link h2 { font-size: 26px; }
+  .justice-related-link .button { justify-content: space-between; }
+  .justice-section { padding-top: 36px; }
+  .justice-disclosure { grid-template-columns: 31px 1fr; gap: 10px; margin-bottom: 35px; padding: 15px; }
+  .justice-disclosure-icon { width: 30px; height: 30px; }
+  .justice-disclosure p { font-size: 10px; }
+  .justice-opening { margin-bottom: 36px; padding: 20px 0; }
+  .justice-opening p { font-size: clamp(34px, 10vw, 46px); }
+  .justice-reading-layout { grid-template-columns: 1fr; gap: 19px; }
+  .justice-rail { position: static; display: block; padding: 16px 18px; border: 1px solid #e0ddd2; background: #f0eee5; }
+  .justice-rail blockquote { max-width: 400px; margin: 8px 0 12px; font-size: 24px; }
+  .justice-rail-rule { margin-bottom: 8px; }
+  .justice-article { font-size: 14px; line-height: 1.8; }
+  .justice-article p { margin-bottom: 18px; }
+  .justice-article h2 { margin: 34px 0 16px; font-size: 34px; }
+  .justice-case-note { margin: 20px 0; padding: 18px 18px 16px; }
+  .justice-case-note p { font-size: 15px; }
+  .justice-impact-grid { gap: 8px; margin: 19px 0 24px; }
+  .justice-impact-grid article { padding: 15px; }
+  .justice-impact-grid h3 { font-size: 20px; }
+  .justice-impact-grid p, .justice-framework-grid p { font-size: 11px; }
+  .justice-pullquote { margin: 25px 0; padding: 19px 20px; font-size: 25px; }
+  .justice-framework-grid { grid-template-columns: 1fr; gap: 8px; }
+  .justice-framework-grid article { min-height: 0; padding: 17px; }
+  .justice-framework-label { margin-bottom: 12px; }
+  .justice-framework-grid h3 { font-size: 20px; }
+  .justice-endnote { margin-top: 42px; padding: 27px 21px 23px; }
+  .justice-endnote h2 { font-size: 38px; }
+  .justice-end-actions { align-items: stretch; flex-direction: column; }
+  .justice-end-actions .button { justify-content: space-between; }
+}
