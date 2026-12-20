@@ -1,22 +1,32 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AdminRole, MessageSource, MessageWorkflow } from '@prisma/client';
+import { AdminRole, EmailCategory, MessageSource, MessageWorkflow } from '@prisma/client';
 import {
   DEFAULT_TEMPLATES,
+  bulkActionSchema,
+  categoryRulesSchema,
+  classifyThreadCategory,
   emailAccountSchema,
   folderMoveSchema,
   generateMessageIdHeader,
   htmlToText,
+  labelRulesSchema,
+  labelSchema,
+  matchingLabelRuleIds,
   messageFlagSchema,
   normalizeAttachment,
   normalizeSubjectForMatch,
   noteSchema,
   notificationSettingsSchema,
+  parseSearchQuery,
   renderTemplate,
+  retentionSchema,
   sanitizeEmailHtml,
   sanitizeFilename,
+  searchFiltersActive,
   sendEmailSchema,
   signatureSchema,
+  snoozeUntilFrom,
   sourceScopeForRole,
   templateSchema,
   threadUpdateSchema,
@@ -234,4 +244,134 @@ test('message IDs are RFC-safe and domain-scoped', () => {
 test('subject normalization strips reply prefixes for matching', () => {
   assert.equal(normalizeSubjectForMatch('Re: RE: Fwd: Donation question'), 'donation question');
   assert.equal(normalizeSubjectForMatch('  Partnership   call  '), 'partnership call');
+});
+
+// ---------------------------------------------------------------------------
+// Gmail-style search DSL
+// ---------------------------------------------------------------------------
+
+test('search parser extracts operators and free text', () => {
+  const filters = parseSearchQuery('from:donor@example.org subject:"monthly report" has:attachment is:unread after:2026-01-01 before:2026-06-01 receipt');
+  assert.equal(filters.from, 'donor@example.org');
+  assert.equal(filters.subject, 'monthly report');
+  assert.equal(filters.hasAttachment, true);
+  assert.equal(filters.unread, true);
+  assert.ok(filters.after instanceof Date && filters.after.getFullYear() === 2026);
+  assert.ok(filters.before instanceof Date && filters.before.getMonth() === 5);
+  assert.deepEqual(filters.terms, ['receipt']);
+  assert.equal(searchFiltersActive(filters), true);
+});
+
+test('search parser handles star, important, label, category, to and status', () => {
+  const filters = parseSearchQuery('is:starred is:important label:Urgent category:donations status:open to:team@evfc.test "grant partnership"');
+  assert.equal(filters.starred, true);
+  assert.equal(filters.important, true);
+  assert.equal(filters.label, 'Urgent');
+  assert.equal(filters.category, EmailCategory.DONATION);
+  assert.equal(filters.status, 'open');
+  assert.equal(filters.to, 'team@evfc.test');
+  assert.deepEqual(filters.terms, ['grant partnership']);
+});
+
+test('search parser degrades unknown operators into plain text', () => {
+  const filters = parseSearchQuery('is:mystery before:notadate nonsense');
+  assert.equal(filters.unread, undefined);
+  assert.ok(filters.before === undefined);
+  assert.ok(filters.terms.some((term) => term.includes('nonsense')));
+  assert.equal(searchFiltersActive(parseSearchQuery('   ')), false);
+});
+
+// ---------------------------------------------------------------------------
+// Category & label classification assistance
+// ---------------------------------------------------------------------------
+
+test('configured classification rules win over heuristics', () => {
+  const rules = [
+    { category: EmailCategory.PROMOTIONS, field: 'FROM' as const, contains: 'news@partner.org', enabled: true },
+    { category: EmailCategory.UPDATES, field: 'SUBJECT' as const, contains: 'receipt', enabled: false },
+  ];
+  const category = classifyThreadCategory(rules, {
+    from: 'News <news@partner.org>',
+    subject: 'Hello',
+    body: '',
+    source: MessageSource.IMAP,
+  });
+  assert.equal(category, EmailCategory.PROMOTIONS);
+  // Disabled rules never apply — an ordinary sender falls through to Primary.
+  const fallback = classifyThreadCategory(rules, {
+    from: 'person@example.org',
+    subject: 'Your receipt is ready',
+    body: '',
+    source: MessageSource.IMAP,
+  });
+  assert.equal(fallback, EmailCategory.PRIMARY);
+});
+
+test('source-based EVFC categories and sender heuristics classify unmatched mail', () => {
+  assert.equal(classifyThreadCategory([], { from: 'a@b.org', subject: '', body: '', source: MessageSource.DONATION }), EmailCategory.DONATION);
+  assert.equal(classifyThreadCategory([], { from: 'a@b.org', subject: '', body: '', source: MessageSource.PARTNERSHIP }), EmailCategory.PARTNERSHIP);
+  assert.equal(classifyThreadCategory([], { from: 'a@b.org', subject: '', body: '', source: MessageSource.VOLUNTEER }), EmailCategory.VOLUNTEER);
+  assert.equal(classifyThreadCategory([], { from: 'a@b.org', subject: '', body: '', source: MessageSource.NEWSLETTER }), EmailCategory.PROMOTIONS);
+  assert.equal(classifyThreadCategory([], { from: 'no-reply@mail.evfc.org', subject: '', body: '', source: MessageSource.IMAP }), EmailCategory.UPDATES);
+  assert.equal(classifyThreadCategory([], { from: 'friend@example.org', subject: '', body: '', source: MessageSource.CONTACT }), EmailCategory.PRIMARY);
+});
+
+test('label rules match by field and deduplicate', () => {
+  const rules = [
+    { labelId: 'lbl-urgent', field: 'SUBJECT' as const, contains: 'URGENT', enabled: true },
+    { labelId: 'lbl-urgent', field: 'BODY' as const, contains: 'asap', enabled: true },
+    { labelId: 'lbl-finance', field: 'FROM' as const, contains: 'accounts@', enabled: false },
+  ];
+  const matched = matchingLabelRuleIds(rules, { from: 'x@y.org', subject: 'URGENT: need help', body: 'please respond asap', source: MessageSource.IMAP });
+  assert.deepEqual(matched, ['lbl-urgent']);
+  assert.deepEqual(matchingLabelRuleIds(rules, { from: 'accounts@bank.org', subject: '', body: '', source: MessageSource.IMAP }), []);
+});
+
+// ---------------------------------------------------------------------------
+// Bulk actions, snooze, labels, retention & scheduled send validation
+// ---------------------------------------------------------------------------
+
+test('bulk action schema validates per-action payloads', () => {
+  const ids = ['thread-a', 'thread-b'];
+  assert.equal(bulkActionSchema.safeParse({ action: 'archive', threadIds: ids }).success, true);
+  assert.equal(bulkActionSchema.safeParse({ action: 'move', threadIds: ids, folder: 'ARCHIVED' }).success, true);
+  assert.equal(bulkActionSchema.safeParse({ action: 'move', threadIds: ids, folder: 'SENT' }).success, false);
+  assert.equal(bulkActionSchema.safeParse({ action: 'snooze', threadIds: ids, until: '2026-12-30T08:00:00.000Z' }).success, true);
+  assert.equal(bulkActionSchema.safeParse({ action: 'addLabel', threadIds: ids, labelId: 'lbl-1' }).success, true);
+  assert.equal(bulkActionSchema.safeParse({ action: 'addLabel', threadIds: [] }).success, false);
+  assert.equal(bulkActionSchema.safeParse({ action: 'setCategory', threadIds: ids, category: 'BANANA' }).success, false);
+  assert.equal(bulkActionSchema.safeParse({ action: 'deleteForever', threadIds: ids, folder: 'TRASH' }).success, false);
+});
+
+test('snooze times must be future and within the worker horizon', () => {
+  const now = new Date('2026-12-20T12:00:00.000Z');
+  assert.equal(snoozeUntilFrom('2026-12-20T11:00:00.000Z', now), null);
+  assert.equal(snoozeUntilFrom('not-a-date', now), null);
+  assert.equal(snoozeUntilFrom(new Date(now.getTime() + 700 * 24 * 60 * 60 * 1000).toISOString(), now), null);
+  const ok = snoozeUntilFrom('2026-12-21T08:00:00.000Z', now);
+  assert.ok(ok instanceof Date && ok.toISOString() === '2026-12-21T08:00:00.000Z');
+});
+
+test('label and rule schemas bound names, colors and rule counts', () => {
+  assert.equal(labelSchema.safeParse({ name: 'Urgent', color: '#A63A2B' }).success, true);
+  assert.equal(labelSchema.safeParse({ name: 'Urgent', color: 'red' }).success, false);
+  assert.equal(labelSchema.safeParse({ name: '<script>', color: '#123C2E' }).success, false);
+  assert.equal(labelSchema.safeParse({ name: '', color: '#123C2E' }).success, false);
+  const rule = { category: EmailCategory.SOCIAL, field: 'FROM', contains: 'linkedin.com', enabled: true };
+  assert.equal(categoryRulesSchema.safeParse({ rules: [rule] }).success, true);
+  assert.equal(categoryRulesSchema.safeParse({ rules: [{ ...rule, field: 'URL' }] }).success, false);
+  assert.equal(labelRulesSchema.safeParse({ rules: [{ labelId: 'lbl-1', field: 'FROM', contains: 'x@y.org', enabled: true }] }).success, true);
+  assert.equal(retentionSchema.safeParse({ trashDays: 30 }).success, true);
+  assert.equal(retentionSchema.safeParse({ trashDays: 0 }).success, false);
+  assert.equal(retentionSchema.safeParse({ trashDays: 9999 }).success, false);
+});
+
+test('scheduled send requires a future window and is ignored for drafts', () => {
+  const soon = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  const past = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  assert.equal(sendEmailSchema.safeParse({ ...validSend, scheduledFor: soon }).success, true);
+  assert.equal(sendEmailSchema.safeParse({ ...validSend, scheduledFor: past }).success, false);
+  // Drafts may carry a scheduledFor value without validation failing? No — refine
+  // only skips the window check when saveAsDraft, but the value must still parse.
+  assert.equal(sendEmailSchema.safeParse({ ...validSend, saveAsDraft: true, scheduledFor: past }).success, true);
 });

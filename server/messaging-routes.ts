@@ -2,6 +2,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import { rateLimit } from 'express-rate-limit';
 import { randomUUID } from 'node:crypto';
 import {
+  EmailCategory,
   EmailDirection,
   EmailFolder,
   EmailSendState,
@@ -16,22 +17,32 @@ import { requireAdmin, requirePasswordChangeComplete } from './auth-routes.js';
 import { hasTrustedOrigin } from './auth-security.js';
 import { roleCan, type AdminPermission } from './permissions.js';
 import {
+  bulkActionSchema,
+  categoryRulesSchema,
   emailAccountSchema,
   folderMoveSchema,
+  labelRulesSchema,
+  labelSchema,
   messageFlagSchema,
   normalizeAttachment,
+  normalizeCategoryKey,
   noteSchema,
   notificationSettingsSchema,
+  parseSearchQuery,
   renderTemplate,
+  retentionSchema,
   sanitizeEmailHtml,
+  searchFiltersActive,
   sendEmailSchema,
   signatureSchema,
+  snoozeUntilFrom,
   sourceScopeForRole,
   templateSchema,
   threadUpdateSchema,
   totalAttachmentBytes,
   htmlToText,
   type NormalizedAttachment,
+  type SearchFilters,
 } from './messaging-rules.js';
 import { encryptMailSecret } from './messaging-secrets.js';
 import {
@@ -41,12 +52,18 @@ import {
 } from './messaging-transport.js';
 import {
   deleteAttachmentFile,
+  loadCategoryRules,
+  loadLabelRules,
   loadNotificationSettings,
+  loadRetention,
   loadSignature,
   notifyStaff,
   persistAttachment,
   resolveAttachmentFile,
+  saveCategoryRules,
+  saveLabelRules,
   saveNotificationSettings,
+  saveRetention,
   saveSignature,
   scopeWhere,
   snippet,
@@ -62,7 +79,10 @@ const sendLimiter = rateLimit({ windowMs: 60 * 1000, limit: 60, standardHeaders:
 const testLimiter = rateLimit({ windowMs: 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false });
 const syncLimiter = rateLimit({ windowMs: 60 * 1000, limit: 12, standardHeaders: true, legacyHeaders: false });
 
-const FOLDERS = ['inbox', 'unread', 'starred', 'sent', 'drafts', 'archived', 'spam', 'trash', 'all', 'assigned'] as const;
+const FOLDERS = [
+  'inbox', 'unread', 'starred', 'snoozed', 'important', 'scheduled',
+  'sent', 'drafts', 'archived', 'spam', 'trash', 'all', 'assigned',
+] as const;
 type FolderKey = (typeof FOLDERS)[number];
 
 messagesRouter.use(requireAdmin, requirePasswordChangeComplete);
@@ -119,30 +139,49 @@ function routeParam(request: Request, name: string) {
 // Bootstrap: capabilities, folder counters, mailbox list, signature, alerts.
 // ---------------------------------------------------------------------------
 
-const folderWhere: Record<FolderKey, Prisma.EmailThreadWhereInput> = {
-  inbox: { messages: { some: { folder: EmailFolder.INBOX } } },
-  unread: { messages: { some: { folder: EmailFolder.INBOX, readAt: null, direction: EmailDirection.INBOUND } } },
-  starred: { messages: { some: { starred: true } } },
-  sent: { messages: { some: { folder: EmailFolder.SENT } } },
-  drafts: { messages: { some: { folder: EmailFolder.DRAFTS } } },
-  archived: { messages: { some: { folder: EmailFolder.ARCHIVED } } },
-  spam: { messages: { some: { folder: EmailFolder.SPAM } } },
-  trash: { messages: { some: { folder: EmailFolder.TRASH } } },
-  all: {},
-  assigned: { NOT: { assignedToId: null } },
+// Folder filters are built per request so the snooze boundary always compares
+// against the current clock (a module-load timestamp would go stale).
+function folderWhereFor(folder: FolderKey): Prisma.EmailThreadWhereInput {
+  const snoozeInactive: Prisma.EmailThreadWhereInput = { OR: [{ snoozedUntil: null }, { snoozedUntil: { lte: new Date() } }] };
+  switch (folder) {
+    case 'inbox': return { AND: [{ messages: { some: { folder: EmailFolder.INBOX } } }, snoozeInactive] };
+    case 'unread': return { AND: [{ messages: { some: { folder: EmailFolder.INBOX, readAt: null, direction: EmailDirection.INBOUND } } }, snoozeInactive] };
+    case 'starred': return { messages: { some: { starred: true } } };
+    case 'snoozed': return { snoozedUntil: { gt: new Date() } };
+    case 'important': return { AND: [{ important: true }, { NOT: { messages: { some: { folder: { in: [EmailFolder.SPAM, EmailFolder.TRASH] } } } } }] };
+    case 'scheduled': return { messages: { some: { folder: EmailFolder.SCHEDULED } } };
+    case 'sent': return { messages: { some: { folder: EmailFolder.SENT } } };
+    case 'drafts': return { messages: { some: { folder: EmailFolder.DRAFTS } } };
+    case 'archived': return { messages: { some: { folder: EmailFolder.ARCHIVED } } };
+    case 'spam': return { messages: { some: { folder: EmailFolder.SPAM } } };
+    case 'trash': return { messages: { some: { folder: EmailFolder.TRASH } } };
+    case 'all': return {};
+    case 'assigned': return { NOT: { assignedToId: null } };
+  }
+}
+
+const unreadThreadWhere: Prisma.EmailThreadWhereInput = {
+  messages: { some: { folder: EmailFolder.INBOX, readAt: null, direction: EmailDirection.INBOUND } },
 };
 
-async function folderCounts(admin: { id: string; role: AdminRole }) {
+type FolderCounts = Record<FolderKey, { total: number; unread: number }>;
+
+async function folderCounts(admin: { id: string; role: AdminRole }): Promise<FolderCounts> {
   const database = getPrisma();
-  if (!database) return Object.fromEntries(FOLDERS.map((folder) => [folder, 0])) as Record<FolderKey, number>;
+  if (!database) return Object.fromEntries(FOLDERS.map((folder) => [folder, { total: 0, unread: 0 }])) as FolderCounts;
   const base = scopeWhere(scopeOf(admin));
-  const counts = await Promise.all(
-    FOLDERS.map((folder) => {
-      const where: Prisma.EmailThreadWhereInput = { AND: [base, folder === 'assigned' ? { assignedToId: admin.id } : folderWhere[folder]].filter(Boolean) as Prisma.EmailThreadWhereInput[] };
-      return database.emailThread.count({ where });
+  const entries = await Promise.all(
+    FOLDERS.map(async (folder) => {
+      const clause: Prisma.EmailThreadWhereInput = folder === 'assigned' ? { assignedToId: admin.id } : folderWhereFor(folder);
+      const withExtra = (extra: Prisma.EmailThreadWhereInput): Prisma.EmailThreadWhereInput =>
+        ({ AND: [base, clause, extra].filter(Boolean) as Prisma.EmailThreadWhereInput[] });
+      const total = await database.emailThread.count({ where: withExtra({}) });
+      if (folder === 'unread') return [folder, { total, unread: total }] as const;
+      const unread = await database.emailThread.count({ where: withExtra(unreadThreadWhere) });
+      return [folder, { total, unread }] as const;
     }),
   );
-  return Object.fromEntries(FOLDERS.map((folder, index) => [folder, counts[index]!])) as Record<FolderKey, number>;
+  return Object.fromEntries(entries) as FolderCounts;
 }
 
 type AccountRow = Prisma.EmailAccountGetPayload<Record<string, never>>;
@@ -208,18 +247,32 @@ messagesRouter.get('/bootstrap', requireMsgPermission('messages:read'), async (r
     }
     const notifications = canManage ? await loadNotificationSettings() : null;
     const enabledAccounts = accounts.filter((account) => account.enabled);
+    const labels = await database.emailLabel.findMany({
+      orderBy: { name: 'asc' },
+      select: { id: true, name: true, color: true },
+    });
+    const [categoryRules, labelRules, retention] = await Promise.all([
+      canSettings ? loadCategoryRules() : Promise.resolve(null),
+      canSettings ? loadLabelRules() : Promise.resolve(null),
+      canSettings ? loadRetention() : Promise.resolve(null),
+    ]);
     response.json({
       capabilities: {
         canSend,
         canManage,
         canSettings,
         canTemplates,
+        canManageSubscriptions: roleCan(admin.role, 'newsletter:manage'),
         scope: sourceScopeForRole(admin.role),
         staff,
       },
       accounts: accounts.map((account) => serializeAccount(account, canSettings)),
       defaultAccountId: enabledAccounts.find((account) => account.isDefault)?.id ?? enabledAccounts[0]?.id ?? null,
       folders,
+      labels,
+      categoryRules,
+      labelRules,
+      retention,
       signature,
       notifications,
     });
@@ -234,16 +287,75 @@ messagesRouter.get('/bootstrap', requireMsgPermission('messages:read'), async (r
 
 const threadQuerySchema = z.object({
   folder: z.enum(FOLDERS).default('inbox'),
-  query: z.string().trim().max(200).optional(),
+  query: z.string().trim().max(300).optional(),
+  category: z.string().trim().max(40).optional(),
+  labelId: z.string().trim().max(64).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
   offset: z.coerce.number().int().min(0).default(0),
 });
+
+// Translates the Gmail-style search DSL into a thread-level Prisma filter.
+// Every clause is scoped to threads the role can already see — search never
+// widens access.
+function searchToWhere(filters: SearchFilters): Prisma.EmailThreadWhereInput | undefined {
+  const clauses: Prisma.EmailThreadWhereInput[] = [];
+  if (filters.terms.length > 0) {
+    const text = filters.terms.join(' ').slice(0, 200);
+    clauses.push({
+      OR: [
+        { subject: { contains: text, mode: 'insensitive' } },
+        { contactEmail: { contains: text, mode: 'insensitive' } },
+        { messages: { some: { OR: [
+          { bodyText: { contains: text, mode: 'insensitive' } },
+          { fromEmail: { contains: text, mode: 'insensitive' } },
+          { fromName: { contains: text, mode: 'insensitive' } },
+          { subject: { contains: text, mode: 'insensitive' } },
+        ] } } },
+      ],
+    });
+  }
+  if (filters.from) {
+    clauses.push({
+      OR: [
+        { contactEmail: { contains: filters.from, mode: 'insensitive' } },
+        { messages: { some: { OR: [
+          { fromEmail: { contains: filters.from, mode: 'insensitive' } },
+          { fromName: { contains: filters.from, mode: 'insensitive' } },
+        ] } } },
+      ],
+    });
+  }
+  if (filters.to) {
+    // Prisma's JSON path filter addresses one array slot at a time, so search
+    // the first five To/Cc recipient positions (covers realistic mail).
+    const recipientSlots = [0, 1, 2, 3, 4].flatMap((index) => [
+      { toJson: { path: [String(index), 'email'], string_contains: filters.to!, mode: 'insensitive' as const } },
+      { ccJson: { path: [String(index), 'email'], string_contains: filters.to!, mode: 'insensitive' as const } },
+    ]);
+    clauses.push({ messages: { some: { OR: recipientSlots } } });
+  }
+  if (filters.subject) clauses.push({ subject: { contains: filters.subject, mode: 'insensitive' } });
+  if (filters.hasAttachment) clauses.push({ messages: { some: { attachments: { some: {} } } } });
+  if (filters.before) clauses.push({ lastMessageAt: { lt: filters.before } });
+  if (filters.after) clauses.push({ lastMessageAt: { gte: filters.after } });
+  if (filters.unread) clauses.push(unreadThreadWhere);
+  if (filters.starred) clauses.push({ messages: { some: { starred: true } } });
+  if (filters.important) clauses.push({ important: true });
+  if (filters.label) clauses.push({ labels: { some: { label: { name: { equals: filters.label, mode: 'insensitive' } } } } });
+  if (filters.category) clauses.push({ category: filters.category as EmailCategory });
+  if (filters.status) {
+    const status = filters.status.toUpperCase() as MessageWorkflow;
+    if (Object.values(MessageWorkflow).includes(status)) clauses.push({ status });
+  }
+  return clauses.length > 0 ? { AND: clauses } : undefined;
+}
 
 type ThreadListRow = Prisma.EmailThreadGetPayload<{
   include: {
     assignedTo: { select: { id: true; fullName: true } };
     account: { select: { address: true } };
-    messages: { take: 1; orderBy: { receivedAt: 'desc' }; select: { direction: true; fromName: true; fromEmail: true; bodyText: true; receivedAt: true } };
+    labels: { include: { label: { select: { id: true; name: true; color: true } } } };
+    messages: { take: 1; orderBy: { receivedAt: 'desc' }; select: { direction: true; fromName: true; fromEmail: true; bodyText: true; receivedAt: true; folder: true; sendState: true; scheduledFor: true } };
   };
 }>;
 
@@ -256,17 +368,30 @@ function serializeThreadListItem(thread: ThreadListRow, flags: ThreadFlags) {
     subject: thread.subject,
     source: thread.source,
     status: thread.status,
+    category: thread.category,
+    important: thread.important,
+    snoozedUntil: thread.snoozedUntil?.toISOString() ?? null,
     contactEmail: thread.contactEmail,
     lastMessageAt: thread.lastMessageAt.toISOString(),
     assignedTo: thread.assignedTo,
     accountId: thread.accountId,
     accountAddress: thread.account?.address ?? null,
+    labels: thread.labels.map((entry) => entry.label),
     unreadCount: flags.unread,
     messageCount: flags.total,
     starred: flags.starred > 0,
     hasAttachment: flags.withAttachment > 0,
     preview: preview
-      ? { direction: preview.direction, fromName: preview.fromName, fromEmail: preview.fromEmail, bodyText: snippet(preview.bodyText, 240), receivedAt: preview.receivedAt.toISOString() }
+      ? {
+          direction: preview.direction,
+          fromName: preview.fromName,
+          fromEmail: preview.fromEmail,
+          bodyText: snippet(preview.bodyText, 240),
+          receivedAt: preview.receivedAt.toISOString(),
+          folder: preview.folder,
+          sendState: preview.sendState,
+          scheduledFor: preview.scheduledFor?.toISOString() ?? null,
+        }
       : null,
   };
 }
@@ -274,10 +399,11 @@ function serializeThreadListItem(thread: ThreadListRow, flags: ThreadFlags) {
 const threadListInclude = {
   assignedTo: { select: { id: true, fullName: true } },
   account: { select: { address: true } },
+  labels: { include: { label: { select: { id: true, name: true, color: true } } } },
   messages: {
     take: 1,
     orderBy: { receivedAt: 'desc' as const },
-    select: { direction: true, fromName: true, fromEmail: true, bodyText: true, receivedAt: true },
+    select: { direction: true, fromName: true, fromEmail: true, bodyText: true, receivedAt: true, folder: true, sendState: true, scheduledFor: true },
   },
 } satisfies Prisma.EmailThreadInclude;
 
@@ -305,30 +431,35 @@ messagesRouter.get('/threads', requireMsgPermission('messages:read'), async (req
   const parsed = threadQuerySchema.safeParse(request.query);
   if (!parsed.success) { zodError(response, parsed.error); return; }
   const admin = actor(response);
-  const { folder, query, limit, offset } = parsed.data;
+  const { folder, query, category, labelId, limit, offset } = parsed.data;
   try {
     const scope = scopeWhere(scopeOf(admin));
-    const folderFilter: Prisma.EmailThreadWhereInput = folder === 'assigned' ? { assignedToId: admin.id } : folderWhere[folder];
-    const searchFilter: Prisma.EmailThreadWhereInput | undefined = query
-      ? {
-          OR: [
-            { subject: { contains: query, mode: 'insensitive' } },
-            { contactEmail: { contains: query, mode: 'insensitive' } },
-            { messages: { some: { OR: [
-              { bodyText: { contains: query, mode: 'insensitive' } },
-              { fromEmail: { contains: query, mode: 'insensitive' } },
-              { subject: { contains: query, mode: 'insensitive' } },
-            ] } } },
-          ],
-        }
+    const folderFilter: Prisma.EmailThreadWhereInput = folder === 'assigned' ? { assignedToId: admin.id } : folderWhereFor(folder);
+    const filters = query ? parseSearchQuery(query) : null;
+    const searchFilter = filters && searchFiltersActive(filters) ? searchToWhere(filters) : undefined;
+    let categoryFilter: Prisma.EmailThreadWhereInput | undefined;
+    if (category) {
+      const resolved = normalizeCategoryKey(category);
+      if (!resolved) { response.status(400).json({ error: 'VALIDATION_FAILED', fields: [{ path: 'category', message: 'Unknown category.' }] }); return; }
+      categoryFilter = { category: resolved };
+    }
+    const labelFilter: Prisma.EmailThreadWhereInput | undefined = labelId
+      ? { labels: { some: { labelId } } }
       : undefined;
-    const where: Prisma.EmailThreadWhereInput = { AND: [scope, folderFilter, searchFilter].filter(Boolean) as Prisma.EmailThreadWhereInput[] };
-    const [total, threads] = await Promise.all([
+    const where: Prisma.EmailThreadWhereInput = { AND: [scope, folderFilter, searchFilter, categoryFilter, labelFilter].filter(Boolean) as Prisma.EmailThreadWhereInput[] };
+    // Tab badges are computed without the category filter so nothing hides silently.
+    const baseWhere: Prisma.EmailThreadWhereInput = { AND: [scope, folderFilter, searchFilter, labelFilter].filter(Boolean) as Prisma.EmailThreadWhereInput[] };
+    const [total, threads, categoryGroups] = await Promise.all([
       database.emailThread.count({ where }),
       database.emailThread.findMany({ where, orderBy: { lastMessageAt: 'desc' }, take: limit, skip: offset, include: threadListInclude }),
+      database.emailThread.groupBy({ by: ['category'], where: baseWhere, _count: { _all: true } }),
     ]);
     const [counts, flags] = await Promise.all([folderCounts(admin), loadThreadFlags(threads.map((thread) => thread.id))]);
-    response.json({ threads: threads.map((thread) => serializeThreadListItem(thread, flags.get(thread.id)!)), total, counts });
+    const categoryCounts = Object.fromEntries(
+      Object.values(EmailCategory).map((key) => [key, 0]),
+    ) as Record<EmailCategory, number>;
+    for (const group of categoryGroups) categoryCounts[group.category] = group._count._all;
+    response.json({ threads: threads.map((thread) => serializeThreadListItem(thread, flags.get(thread.id)!)), total, counts, categoryCounts });
   } catch {
     response.status(503).json({ error: 'MESSAGES_UNAVAILABLE' });
   }
@@ -366,6 +497,7 @@ function serializeMessage(message: MessageRow) {
     lastSendError: message.lastSendError,
     nextAttemptAt: message.nextAttemptAt?.toISOString() ?? null,
     sentAt: message.sentAt?.toISOString() ?? null,
+    scheduledFor: message.scheduledFor?.toISOString() ?? null,
     receivedAt: message.receivedAt.toISOString(),
     externalAt: message.externalAt?.toISOString() ?? null,
     draftSavedAt: message.draftSavedAt?.toISOString() ?? null,
@@ -419,6 +551,7 @@ messagesRouter.get('/threads/:id', requireMsgPermission('messages:read'), async 
         include: {
           assignedTo: { select: { id: true, fullName: true } },
           account: { select: { address: true } },
+          labels: { include: { label: { select: { id: true, name: true, color: true } } } },
           _count: { select: { messages: true } },
         },
       }),
@@ -430,6 +563,10 @@ messagesRouter.get('/threads/:id', requireMsgPermission('messages:read'), async 
         subject: detail!.subject,
         source: detail!.source,
         status: detail!.status,
+        category: detail!.category,
+        important: detail!.important,
+        snoozedUntil: detail!.snoozedUntil?.toISOString() ?? null,
+        labels: detail!.labels.map((entry) => entry.label),
         contactEmail: detail!.contactEmail,
         lastMessageAt: detail!.lastMessageAt.toISOString(),
         assignedTo: detail!.assignedTo,
@@ -515,6 +652,7 @@ messagesRouter.post('/send', sendLimiter, requireMsgPermission('messages:send'),
       }
       const now = new Date();
       const sending = body.saveAsDraft !== true;
+      const scheduledFor = sending && body.scheduledFor ? new Date(body.scheduledFor) : null;
       const senderAddress = account?.address ?? process.env.EMAIL_FROM?.replace(/^.*<([^>]+)>.*$/, '$1').trim() ?? admin.email;
       const updated = await database.$transaction(async (transaction) => {
         const message = await transaction.emailMessage.update({
@@ -531,7 +669,15 @@ messagesRouter.post('/send', sendLimiter, requireMsgPermission('messages:send'),
             bodyHtml: body.bodyHtml ? sanitizeEmailHtml(body.bodyHtml) : autoHtmlFromText(body.bodyText),
             draftSavedAt: sending ? null : now,
             ...(sending
-              ? { direction: EmailDirection.OUTBOUND, folder: EmailFolder.SENT, sendState: EmailSendState.QUEUED, nextAttemptAt: now, readAt: now, lastSendError: null }
+              ? {
+                  direction: EmailDirection.OUTBOUND,
+                  folder: scheduledFor ? EmailFolder.SCHEDULED : EmailFolder.SENT,
+                  sendState: EmailSendState.QUEUED,
+                  nextAttemptAt: scheduledFor ?? now,
+                  scheduledFor,
+                  readAt: now,
+                  lastSendError: null,
+                }
               : {}),
           },
           include: messageListInclude,
@@ -544,7 +690,7 @@ messagesRouter.post('/send', sendLimiter, requireMsgPermission('messages:send'),
       });
       if (sending) {
         enqueueOutboundDelivery();
-        await audit(admin.id, 'message.sent', 'EmailMessage', updated.id, { threadId: draftThread.id, mode: body.mode, draft: true });
+        await audit(admin.id, scheduledFor ? 'message.scheduled' : 'message.sent', 'EmailMessage', updated.id, { threadId: draftThread.id, mode: body.mode, draft: true, scheduledFor: scheduledFor?.toISOString() });
       } else {
         await audit(admin.id, 'message.draft_updated', 'EmailMessage', updated.id, { threadId: draftThread.id });
       }
@@ -579,6 +725,7 @@ messagesRouter.post('/send', sendLimiter, requireMsgPermission('messages:send'),
 
     const bodyHtml = body.bodyHtml ? sanitizeEmailHtml(body.bodyHtml) : body.bodyText ? autoHtmlFromText(body.bodyText) : null;
     const bodyText = body.bodyText.trim() ? body.bodyText : body.bodyHtml ? htmlToText(body.bodyHtml) : '';
+    const scheduledFor = !body.saveAsDraft && body.scheduledFor ? new Date(body.scheduledFor) : null;
 
     const created = await database.$transaction(async (transaction) => {
       const message = await transaction.emailMessage.create({
@@ -586,7 +733,7 @@ messagesRouter.post('/send', sendLimiter, requireMsgPermission('messages:send'),
           threadId: thread!.id,
           accountId: account?.id ?? null,
           direction: body.saveAsDraft ? EmailDirection.DRAFT : EmailDirection.OUTBOUND,
-          folder: body.saveAsDraft ? EmailFolder.DRAFTS : EmailFolder.SENT,
+          folder: body.saveAsDraft ? EmailFolder.DRAFTS : scheduledFor ? EmailFolder.SCHEDULED : EmailFolder.SENT,
           clientToken: body.clientToken,
           messageIdHeader,
           inReplyTo,
@@ -601,7 +748,8 @@ messagesRouter.post('/send', sendLimiter, requireMsgPermission('messages:send'),
           bodyHtml,
           readAt: body.saveAsDraft ? null : now,
           sendState: body.saveAsDraft ? null : EmailSendState.QUEUED,
-          nextAttemptAt: body.saveAsDraft ? null : now,
+          nextAttemptAt: body.saveAsDraft ? null : scheduledFor ?? now,
+          scheduledFor,
           draftSavedAt: body.saveAsDraft ? now : null,
           receivedAt: now,
           externalAt: now,
@@ -636,7 +784,12 @@ messagesRouter.post('/send', sendLimiter, requireMsgPermission('messages:send'),
 
     if (!body.saveAsDraft) {
       enqueueOutboundDelivery();
-      await audit(admin.id, 'message.sent', 'EmailMessage', created.id, { threadId: thread.id, mode: body.mode, recipients: body.to.length });
+      await audit(admin.id, scheduledFor ? 'message.scheduled' : 'message.sent', 'EmailMessage', created.id, {
+        threadId: thread.id,
+        mode: body.mode,
+        recipients: body.to.length,
+        scheduledFor: scheduledFor?.toISOString(),
+      });
     } else {
       await audit(admin.id, 'message.draft_saved', 'EmailMessage', created.id, { threadId: thread.id });
     }
@@ -688,6 +841,8 @@ messagesRouter.patch('/threads/:id', requireMsgPermission('messages:send'), asyn
 
     const data: Prisma.EmailThreadUpdateInput = {};
     if (parsed.data.status !== undefined) data.status = parsed.data.status;
+    if (parsed.data.category !== undefined) data.category = parsed.data.category;
+    if (parsed.data.important !== undefined) data.important = parsed.data.important;
     if (parsed.data.assignedToId !== undefined) {
       const targetId = parsed.data.assignedToId;
       if (targetId === null) {
@@ -722,11 +877,20 @@ messagesRouter.patch('/threads/:id', requireMsgPermission('messages:send'), asyn
     if (parsed.data.status !== undefined && parsed.data.status !== thread.status) {
       await audit(admin.id, 'thread.status_changed', 'EmailThread', thread.id, { from: thread.status, to: parsed.data.status });
     }
+    if (parsed.data.category !== undefined && parsed.data.category !== thread.category) {
+      await audit(admin.id, 'thread.category_changed', 'EmailThread', thread.id, { from: thread.category, to: parsed.data.category });
+    }
+    if (parsed.data.important !== undefined && parsed.data.important !== thread.important) {
+      await audit(admin.id, 'thread.important_changed', 'EmailThread', thread.id, { important: parsed.data.important });
+    }
     response.json({
       id: updated.id,
       subject: updated.subject,
       source: updated.source,
       status: updated.status,
+      category: updated.category,
+      important: updated.important,
+      snoozedUntil: updated.snoozedUntil?.toISOString() ?? null,
       contactEmail: updated.contactEmail,
       lastMessageAt: updated.lastMessageAt.toISOString(),
       assignedTo: updated.assignedTo,
@@ -751,6 +915,124 @@ messagesRouter.patch('/threads/:id/folder', requireMsgPermission('messages:send'
     await database.emailMessage.updateMany({ where: { threadId: thread.id }, data: { folder: parsed.data.folder } });
     await audit(admin.id, 'thread.moved', 'EmailThread', thread.id, { folder: parsed.data.folder });
     response.json({ ok: true, folder: parsed.data.folder });
+  } catch {
+    response.status(503).json({ error: 'MESSAGES_UNAVAILABLE' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Bulk organization: every toolbar / selection-bar action. Each thread is
+// scope-checked before anything is written; one audit entry per operation.
+// ---------------------------------------------------------------------------
+
+messagesRouter.post('/threads/bulk', requireMsgPermission('messages:send'), async (request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'MESSAGES_SERVICE_UNAVAILABLE' }); return; }
+  const parsed = bulkActionSchema.safeParse(request.body);
+  if (!parsed.success) { zodError(response, parsed.error); return; }
+  const admin = actor(response);
+  const body = parsed.data;
+  try {
+    const ids = [...new Set(body.threadIds)];
+    // Validate every target first: bulk never half-applies on a bad id.
+    const threads = await database.emailThread.findMany({ where: { id: { in: ids } }, select: { id: true } });
+    if (threads.length !== ids.length) { response.status(404).json({ error: 'THREAD_NOT_FOUND' }); return; }
+    const scope = scopeWhere(scopeOf(admin));
+    if (scope) {
+      const visible = await database.emailThread.count({ where: { id: { in: ids }, AND: [scope] } });
+      if (visible !== ids.length) { response.status(403).json({ error: 'INSUFFICIENT_PERMISSION' }); return; }
+    }
+    const threadIds = threads.map((thread) => thread.id);
+    const now = new Date();
+    let affected = threadIds.length;
+
+    switch (body.action) {
+      case 'archive':
+        await database.emailMessage.updateMany({ where: { threadId: { in: threadIds } }, data: { folder: EmailFolder.ARCHIVED } });
+        break;
+      case 'trash':
+        await database.emailMessage.updateMany({ where: { threadId: { in: threadIds } }, data: { folder: EmailFolder.TRASH } });
+        await database.emailThread.updateMany({ where: { id: { in: threadIds } }, data: { snoozedUntil: null } });
+        break;
+      case 'deleteForever': {
+        const messages = await database.emailMessage.findMany({
+          where: { threadId: { in: threadIds } },
+          select: { id: true, threadId: true, folder: true, attachments: { select: { storagePath: true } } },
+        });
+        if (messages.some((message) => message.folder !== EmailFolder.TRASH)) {
+          response.status(409).json({ error: 'MOVE_TO_TRASH_FIRST' });
+          return;
+        }
+        for (const message of messages) {
+          for (const attachment of message.attachments) await deleteAttachmentFile(attachment.storagePath);
+        }
+        await database.emailMessage.deleteMany({ where: { id: { in: messages.map((message) => message.id) } } });
+        await database.emailThread.deleteMany({ where: { id: { in: threadIds } } });
+        break;
+      }
+      case 'markRead':
+        await database.emailMessage.updateMany({ where: { threadId: { in: threadIds }, readAt: null }, data: { readAt: now } });
+        break;
+      case 'markUnread':
+        await database.emailMessage.updateMany({ where: { threadId: { in: threadIds }, readAt: { not: null } }, data: { readAt: null } });
+        break;
+      case 'star':
+        await database.emailMessage.updateMany({ where: { threadId: { in: threadIds } }, data: { starred: true } });
+        break;
+      case 'unstar':
+        await database.emailMessage.updateMany({ where: { threadId: { in: threadIds } }, data: { starred: false } });
+        break;
+      case 'markImportant':
+        await database.emailThread.updateMany({ where: { id: { in: threadIds } }, data: { important: true } });
+        break;
+      case 'unmarkImportant':
+        await database.emailThread.updateMany({ where: { id: { in: threadIds } }, data: { important: false } });
+        break;
+      case 'spam':
+        await database.emailMessage.updateMany({ where: { threadId: { in: threadIds } }, data: { folder: EmailFolder.SPAM } });
+        await database.emailThread.updateMany({ where: { id: { in: threadIds } }, data: { snoozedUntil: null } });
+        break;
+      case 'unspam':
+        await database.emailMessage.updateMany({ where: { threadId: { in: threadIds }, folder: EmailFolder.SPAM }, data: { folder: EmailFolder.INBOX } });
+        break;
+      case 'move':
+        await database.emailMessage.updateMany({ where: { threadId: { in: threadIds } }, data: { folder: body.folder } });
+        if (body.folder !== EmailFolder.INBOX) {
+          await database.emailThread.updateMany({ where: { id: { in: threadIds } }, data: { snoozedUntil: null } });
+        }
+        break;
+      case 'snooze': {
+        const until = snoozeUntilFrom(body.until, now);
+        if (!until) { response.status(400).json({ error: 'VALIDATION_FAILED', fields: [{ path: 'until', message: 'Snooze time must be in the future (within 60 days).' }] }); return; }
+        await database.emailThread.updateMany({ where: { id: { in: threadIds } }, data: { snoozedUntil: until } });
+        break;
+      }
+      case 'unsnooze':
+        await database.emailThread.updateMany({ where: { id: { in: threadIds } }, data: { snoozedUntil: null } });
+        break;
+      case 'addLabel': {
+        const label = await database.emailLabel.findUnique({ where: { id: body.labelId }, select: { id: true } });
+        if (!label) { response.status(404).json({ error: 'LABEL_NOT_FOUND' }); return; }
+        await database.emailThreadLabel.createMany({
+          data: threadIds.map((threadId) => ({ threadId, labelId: body.labelId, appliedBy: admin.id })),
+          skipDuplicates: true,
+        });
+        break;
+      }
+      case 'removeLabel':
+        await database.emailThreadLabel.deleteMany({ where: { threadId: { in: threadIds }, labelId: body.labelId } });
+        break;
+      case 'setCategory':
+        await database.emailThread.updateMany({ where: { id: { in: threadIds } }, data: { category: body.category } });
+        break;
+      default:
+        response.status(400).json({ error: 'VALIDATION_FAILED' });
+        return;
+    }
+
+    await audit(admin.id, `threads.bulk.${body.action}`, 'EmailThread', null, { count: affected, ...(body.action === 'snooze' ? { until: body.until } : {}) });
+    const counts = await folderCounts(admin);
+    response.json({ ok: true, affected, counts });
   } catch {
     response.status(503).json({ error: 'MESSAGES_UNAVAILABLE' });
   }
@@ -824,6 +1106,41 @@ messagesRouter.post('/messages/:id/retry', requireMsgPermission('messages:send')
   }
 });
 
+// Cancel a scheduled send: the message returns to Drafts, fully editable.
+messagesRouter.post('/messages/:id/cancel-schedule', requireMsgPermission('messages:send'), async (request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'MESSAGES_SERVICE_UNAVAILABLE' }); return; }
+  const admin = actor(response);
+  try {
+    const message = await database.emailMessage.findUnique({ where: { id: routeParam(request, 'id') }, select: { id: true, threadId: true, folder: true, sendState: true, scheduledFor: true } });
+    if (!message) { response.status(404).json({ error: 'MESSAGE_NOT_FOUND' }); return; }
+    if (message.folder !== EmailFolder.SCHEDULED || message.sendState !== EmailSendState.QUEUED || !message.scheduledFor) {
+      response.status(409).json({ error: 'NOT_SCHEDULED' });
+      return;
+    }
+    const thread = await loadVisibleThread(admin, message.threadId);
+    if (!thread) { response.status(404).json({ error: 'MESSAGE_NOT_FOUND' }); return; }
+    const updated = await database.emailMessage.update({
+      where: { id: message.id },
+      data: {
+        direction: EmailDirection.DRAFT,
+        folder: EmailFolder.DRAFTS,
+        sendState: null,
+        nextAttemptAt: null,
+        scheduledFor: null,
+        attempts: 0,
+        lastSendError: null,
+        draftSavedAt: new Date(),
+      },
+      include: messageListInclude,
+    });
+    await audit(admin.id, 'message.schedule_cancelled', 'EmailMessage', message.id, { threadId: thread.id });
+    response.json({ message: serializeMessage(updated) });
+  } catch {
+    response.status(503).json({ error: 'MESSAGES_UNAVAILABLE' });
+  }
+});
+
 messagesRouter.get('/messages/:id/attachments/:attachmentId', requireMsgPermission('messages:read'), async (request, response) => {
   const database = getPrisma();
   if (!database) { response.status(503).json({ error: 'MESSAGES_SERVICE_UNAVAILABLE' }); return; }
@@ -845,6 +1162,152 @@ messagesRouter.get('/messages/:id/attachments/:attachmentId', requireMsgPermissi
     createReadStream(file.absolute).pipe(response);
   } catch {
     if (!response.headersSent) response.status(503).json({ error: 'ATTACHMENT_UNAVAILABLE' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Labels (Super Admin + Administrator manage; everyone with read sees them)
+// ---------------------------------------------------------------------------
+
+messagesRouter.get('/labels', requireMsgPermission('messages:read'), async (_request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'MESSAGES_SERVICE_UNAVAILABLE' }); return; }
+  try {
+    const [labels, usage] = await Promise.all([
+      database.emailLabel.findMany({ orderBy: { name: 'asc' }, select: { id: true, name: true, color: true, createdAt: true } }),
+      database.emailThreadLabel.groupBy({ by: ['labelId'], _count: { _all: true } }),
+    ]);
+    const usageByLabel = new Map(usage.map((row) => [row.labelId, row._count._all]));
+    response.json({
+      labels: labels.map((label) => ({ ...label, createdAt: label.createdAt.toISOString(), threadCount: usageByLabel.get(label.id) ?? 0 })),
+    });
+  } catch {
+    response.status(503).json({ error: 'MESSAGES_UNAVAILABLE' });
+  }
+});
+
+messagesRouter.post('/labels', requireMsgPermission('messages:manage'), async (request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'MESSAGES_SERVICE_UNAVAILABLE' }); return; }
+  const parsed = labelSchema.safeParse(request.body);
+  if (!parsed.success) { zodError(response, parsed.error); return; }
+  const admin = actor(response);
+  try {
+    const created = await database.emailLabel.create({
+      data: { name: parsed.data.name, color: parsed.data.color.toUpperCase(), createdById: admin.id },
+    });
+    await audit(admin.id, 'email_label.created', 'EmailLabel', created.id, { name: created.name });
+    response.status(201).json({ id: created.id, name: created.name, color: created.color, threadCount: 0 });
+  } catch (error) {
+    if (isUniqueViolation(error)) { response.status(409).json({ error: 'LABEL_NAME_EXISTS' }); return; }
+    response.status(500).json({ error: 'LABEL_SAVE_FAILED' });
+  }
+});
+
+messagesRouter.patch('/labels/:id', requireMsgPermission('messages:manage'), async (request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'MESSAGES_SERVICE_UNAVAILABLE' }); return; }
+  const parsed = labelSchema.safeParse(request.body);
+  if (!parsed.success) { zodError(response, parsed.error); return; }
+  const admin = actor(response);
+  try {
+    const existing = await database.emailLabel.findUnique({ where: { id: routeParam(request, 'id') } });
+    if (!existing) { response.status(404).json({ error: 'LABEL_NOT_FOUND' }); return; }
+    const updated = await database.emailLabel.update({
+      where: { id: existing.id },
+      data: { name: parsed.data.name, color: parsed.data.color.toUpperCase() },
+    });
+    await audit(admin.id, 'email_label.updated', 'EmailLabel', updated.id, { name: updated.name });
+    response.json({ id: updated.id, name: updated.name, color: updated.color });
+  } catch (error) {
+    if (isUniqueViolation(error)) { response.status(409).json({ error: 'LABEL_NAME_EXISTS' }); return; }
+    response.status(500).json({ error: 'LABEL_SAVE_FAILED' });
+  }
+});
+
+messagesRouter.delete('/labels/:id', requireMsgPermission('messages:manage'), async (request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'MESSAGES_SERVICE_UNAVAILABLE' }); return; }
+  const admin = actor(response);
+  try {
+    const existing = await database.emailLabel.findUnique({ where: { id: routeParam(request, 'id') } });
+    if (!existing) { response.status(404).json({ error: 'LABEL_NOT_FOUND' }); return; }
+    await database.emailLabel.delete({ where: { id: existing.id } }); // thread links cascade
+    // Drop automatic rules that referenced the deleted label.
+    const rules = await loadLabelRules();
+    const remaining = rules.filter((rule) => rule.labelId !== existing.id);
+    if (remaining.length !== rules.length) await saveLabelRules(remaining);
+    await audit(admin.id, 'email_label.deleted', 'EmailLabel', existing.id, { name: existing.name });
+    response.json({ ok: true });
+  } catch {
+    response.status(503).json({ error: 'MESSAGES_UNAVAILABLE' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Classification rules & retention (Super Admin)
+// ---------------------------------------------------------------------------
+
+messagesRouter.get('/categories/rules', requireMsgPermission('messages:settings'), async (_request, response) => {
+  response.json({ rules: await loadCategoryRules() });
+});
+
+messagesRouter.put('/categories/rules', requireMsgPermission('messages:settings'), async (request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'MESSAGES_SERVICE_UNAVAILABLE' }); return; }
+  const parsed = categoryRulesSchema.safeParse(request.body);
+  if (!parsed.success) { zodError(response, parsed.error); return; }
+  const admin = actor(response);
+  try {
+    await saveCategoryRules(parsed.data.rules);
+    await audit(admin.id, 'email_category_rules.updated', 'SiteSetting', 'email.categoryRules', { count: parsed.data.rules.length });
+    response.json({ rules: parsed.data.rules });
+  } catch {
+    response.status(503).json({ error: 'MESSAGES_UNAVAILABLE' });
+  }
+});
+
+messagesRouter.get('/labels/rules', requireMsgPermission('messages:settings'), async (_request, response) => {
+  response.json({ rules: await loadLabelRules() });
+});
+
+messagesRouter.put('/labels/rules', requireMsgPermission('messages:settings'), async (request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'MESSAGES_SERVICE_UNAVAILABLE' }); return; }
+  const parsed = labelRulesSchema.safeParse(request.body);
+  if (!parsed.success) { zodError(response, parsed.error); return; }
+  const admin = actor(response);
+  try {
+    const known = await database.emailLabel.findMany({ select: { id: true } });
+    const knownIds = new Set(known.map((label) => label.id));
+    if (parsed.data.rules.some((rule) => !knownIds.has(rule.labelId))) {
+      response.status(409).json({ error: 'LABEL_NOT_FOUND' });
+      return;
+    }
+    await saveLabelRules(parsed.data.rules);
+    await audit(admin.id, 'email_label_rules.updated', 'SiteSetting', 'email.labelRules', { count: parsed.data.rules.length });
+    response.json({ rules: parsed.data.rules });
+  } catch {
+    response.status(503).json({ error: 'MESSAGES_UNAVAILABLE' });
+  }
+});
+
+messagesRouter.get('/retention', requireMsgPermission('messages:settings'), async (_request, response) => {
+  response.json(await loadRetention());
+});
+
+messagesRouter.put('/retention', requireMsgPermission('messages:settings'), async (request, response) => {
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'MESSAGES_SERVICE_UNAVAILABLE' }); return; }
+  const parsed = retentionSchema.safeParse(request.body);
+  if (!parsed.success) { zodError(response, parsed.error); return; }
+  const admin = actor(response);
+  try {
+    await saveRetention(parsed.data);
+    await audit(admin.id, 'email_retention.updated', 'SiteSetting', 'email.retention', parsed.data);
+    response.json(parsed.data);
+  } catch {
+    response.status(503).json({ error: 'MESSAGES_UNAVAILABLE' });
   }
 });
 

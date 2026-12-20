@@ -299,6 +299,250 @@ async function main() {
   const deleted = await api(`/api/admin/messages/messages/${draft.payload.message.id}`, { method: 'DELETE', cookie: saCookie });
   check('draft can be deleted', deleted.status === 200, `got ${deleted.status}`);
 
+  console.log('7. Labels, stars, snooze & bulk organization');
+  const label = await api<{ id: string; name: string }>('/api/admin/messages/labels', {
+    method: 'POST',
+    cookie: saCookie,
+    body: { name: 'E2E Urgent', color: '#A63A2B' },
+  });
+  check('label can be created', label.status === 201 && label.payload.name === 'E2E Urgent', JSON.stringify(label.payload));
+
+  const labelId = label.payload.id;
+  const applyLabel = await api<{ affected: number }>('/api/admin/messages/threads/bulk', {
+    method: 'POST',
+    cookie: saCookie,
+    body: { action: 'addLabel', labelId, threadIds: [inbox.id] },
+  });
+  check('label applies to a conversation', applyLabel.status === 200 && applyLabel.payload.affected === 1, JSON.stringify(applyLabel.payload));
+
+  const labeledList = await api<{ threads: { id: string; labels: { id: string; name: string }[] }[] }>(
+    `/api/admin/messages/threads?folder=all&labelId=${labelId}`,
+    { cookie: saCookie },
+  );
+  check('label filter returns the tagged conversation', labeledList.payload.threads.some((thread) => thread.id === inbox.id));
+
+  const searchByLabel = await api<{ threads: { id: string }[] }>(
+    `/api/admin/messages/threads?folder=all&query=${encodeURIComponent('label:"E2E Urgent"')}`,
+    { cookie: saCookie },
+  );
+  check('search DSL finds conversations by label', searchByLabel.payload.threads.some((thread) => thread.id === inbox.id));
+
+  const renamed = await api<{ name: string }>(`/api/admin/messages/labels/${labelId}`, {
+    method: 'PATCH',
+    cookie: saCookie,
+    body: { name: 'E2E Urgent', color: '#8A2E1B' },
+  });
+  check('label can be renamed and recolored', renamed.status === 200 && renamed.payload.name === 'E2E Urgent', JSON.stringify(renamed.payload));
+
+  const starred = await api<{ affected: number }>('/api/admin/messages/threads/bulk', {
+    method: 'POST',
+    cookie: saCookie,
+    body: { action: 'star', threadIds: [inbox.id] },
+  });
+  const starredList = await api<{ threads: { id: string; starred: boolean }[] }>('/api/admin/messages/threads?folder=starred', { cookie: saCookie });
+  check('bulk star persists and appears in Starred', starred.status === 200
+    && starredList.payload.threads.some((thread) => thread.id === inbox.id && thread.starred));
+
+  const unreadThenRead = await api<{ affected: number }>('/api/admin/messages/threads/bulk', {
+    method: 'POST',
+    cookie: saCookie,
+    body: { action: 'markUnread', threadIds: [inbox.id] },
+  });
+  const unreadList = await api<{ threads: { id: string; unreadCount: number }[] }>('/api/admin/messages/threads?folder=inbox', { cookie: saCookie });
+  check('bulk mark-unread restores the unread badge', unreadThenRead.status === 200
+    && unreadList.payload.threads.some((thread) => thread.id === inbox.id && thread.unreadCount > 0));
+  await api('/api/admin/messages/threads/bulk', { method: 'POST', cookie: saCookie, body: { action: 'markRead', threadIds: [inbox.id] } });
+
+  // Snooze: the thread must leave the inbox now and return automatically once
+  // the wake-up time passes — proven dynamically plus by the background job.
+  const wakeAt = new Date(Date.now() + 2_500).toISOString();
+  const snoozed = await api<{ affected: number }>('/api/admin/messages/threads/bulk', {
+    method: 'POST',
+    cookie: saCookie,
+    body: { action: 'snooze', until: wakeAt, threadIds: [inbox.id] },
+  });
+  const inboxDuringSnooze = await api<{ threads: { id: string }[] }>('/api/admin/messages/threads?folder=inbox', { cookie: saCookie });
+  const snoozedFolder = await api<{ threads: { id: string; snoozedUntil: string | null }[] }>('/api/admin/messages/threads?folder=snoozed', { cookie: saCookie });
+  check('snoozed conversation leaves the inbox', snoozed.status === 200
+    && !inboxDuringSnooze.payload.threads.some((thread) => thread.id === inbox.id));
+  check('snoozed conversation appears in the Snoozed folder', snoozedFolder.payload.threads.some((thread) => thread.id === inbox.id && thread.snoozedUntil));
+  await new Promise((resolve) => setTimeout(resolve, 3_200));
+  const inboxAfterWake = await api<{ threads: { id: string }[] }>('/api/admin/messages/threads?folder=inbox', { cookie: saCookie });
+  check('snoozed conversation returns to the inbox on time', inboxAfterWake.payload.threads.some((thread) => thread.id === inbox.id));
+  const { releaseSnoozedThreads } = await import('../server/messaging-store.js');
+  await releaseSnoozedThreads();
+  const afterRelease = await api<{ thread: { snoozedUntil: string | null } }>(`/api/admin/messages/threads/${inbox.id}`, { cookie: saCookie });
+  check('background snooze job clears the wake-up state', afterRelease.payload.thread.snoozedUntil === null);
+
+  const archived = await api<{ affected: number }>('/api/admin/messages/threads/bulk', {
+    method: 'POST',
+    cookie: saCookie,
+    body: { action: 'archive', threadIds: [inbox.id] },
+  });
+  const inboxAfterArchive = await api<{ threads: { id: string }[] }>('/api/admin/messages/threads?folder=inbox', { cookie: saCookie });
+  check('bulk archive moves the conversation out of the inbox', archived.status === 200
+    && !inboxAfterArchive.payload.threads.some((thread) => thread.id === inbox.id));
+  await api('/api/admin/messages/threads/bulk', { method: 'POST', cookie: saCookie, body: { action: 'move', folder: 'INBOX', threadIds: [inbox.id] } });
+  const inboxAfterMove = await api<{ threads: { id: string }[] }>('/api/admin/messages/threads?folder=inbox', { cookie: saCookie });
+  check('bulk move restores the conversation to the inbox', inboxAfterMove.payload.threads.some((thread) => thread.id === inbox.id));
+
+  console.log('8. Category classification, rules & admin override');
+  const bootstrap = await api<{
+    folders: Record<string, { total: number; unread: number }>;
+    labels: { name: string }[];
+    capabilities: Record<string, unknown>;
+  }>('/api/admin/messages/bootstrap', { cookie: saCookie });
+  check('folder counts expose total and unread', typeof bootstrap.payload.folders.inbox?.total === 'number'
+    && typeof bootstrap.payload.folders.inbox?.unread === 'number', JSON.stringify(bootstrap.payload.folders.inbox));
+  check('bootstrap lists labels for the sidebar', bootstrap.payload.labels.some((entry) => entry.name === 'E2E Urgent'));
+
+  const contactDetail = await api<{ thread: { category: string } }>(`/api/admin/messages/threads/${inbox.id}`, { cookie: saCookie });
+  check('website enquiry classifies as Primary by default', contactDetail.payload.thread.category === 'PRIMARY', contactDetail.payload.thread.category);
+
+  const rulePut = await api<{ rules: unknown[] }>('/api/admin/messages/categories/rules', {
+    method: 'PUT',
+    cookie: saCookie,
+    body: { rules: [{ category: 'PROMOTIONS', field: 'FROM', contains: 'promo@example.org', enabled: true }] },
+  });
+  check('Super Admin can save category classification rules', rulePut.status === 200 && rulePut.payload.rules.length === 1, JSON.stringify(rulePut.payload));
+
+  if (accountRow) {
+    const promoEmail = Buffer.from(
+      [
+        'From: Promo Desk <promo@example.org>',
+        'To: info@evfc.test',
+        'Subject: Spring campaign newsletter',
+        'Message-ID: <fixture-promo-001@example.org>',
+        'Date: Sat, 20 Dec 2026 13:00:00 +0000',
+        'Content-Type: text/plain; charset=utf-8',
+        '',
+        'Our newest campaign roundup is here.',
+        '',
+      ].join('\r\n'),
+    );
+    const importedPromo = await importFetchedMessage(accountRow, 601, promoEmail, new Date(), undefined);
+    const promoThread = await waitFor('the promo email to arrive', async () => {
+      const { payload } = await api<{ threads: { id: string; category: string }[] }>('/api/admin/messages/threads?folder=inbox&category=promotions', { cookie: saCookie });
+      return payload.threads.find((thread) => thread.category === 'PROMOTIONS') ?? null;
+    });
+    check('configured rule routes matching mail to the Promotions tab', importedPromo === 'imported' && Boolean(promoThread));
+
+    const overridden = await api<{ category: string }>(`/api/admin/messages/threads/${promoThread!.id}`, {
+      method: 'PATCH',
+      cookie: saCookie,
+      body: { category: 'SOCIAL' },
+    });
+    check('administrator can override the category', overridden.status === 200 && overridden.payload.category === 'SOCIAL', JSON.stringify(overridden.payload));
+  }
+
+  console.log('9. Search DSL');
+  const searchFrom = await api<{ threads: { id: string }[] }>(
+    `/api/admin/messages/threads?folder=all&query=${encodeURIComponent('from:grace@example.org')}`,
+    { cookie: saCookie },
+  );
+  check('search by sender finds the imported conversation', searchFrom.payload.threads.some((thread) => thread.subject === 'Donation receipt question'));
+  const searchSubject = await api<{ threads: { id: string }[] }>(
+    `/api/admin/messages/threads?folder=all&query=${encodeURIComponent('subject:"Donation receipt"')}`,
+    { cookie: saCookie },
+  );
+  check('search by subject phrase works', searchSubject.payload.threads.some((thread) => thread.subject === 'Donation receipt question'));
+  const searchUnread = await api<{ threads: { unreadCount: number }[] }>(
+    `/api/admin/messages/threads?folder=inbox&query=${encodeURIComponent('is:unread')}`,
+    { cookie: saCookie },
+  );
+  check('is:unread returns only unread conversations', searchUnread.payload.threads.every((thread) => thread.unreadCount > 0));
+  const searchPlain = await api<{ threads: { id: string }[] }>(
+    `/api/admin/messages/threads?folder=all&query=${encodeURIComponent('partnership opportunity')}`,
+    { cookie: saCookie },
+  );
+  check('free-text search matches message bodies', searchPlain.payload.threads.some((thread) => thread.id === inbox.id));
+
+  console.log('10. Scheduled send (background delivery at the chosen time)');
+  const scheduleAt = new Date(Date.now() + 31_000).toISOString();
+  const scheduled = await api<{ message: { id: string; folder: string; sendState: string | null; scheduledFor: string | null }; threadId: string }>(
+    '/api/admin/messages/send',
+    {
+      method: 'POST',
+      cookie: saCookie,
+      body: {
+        clientToken: `e2e_${Date.now()}_sched_token`,
+        mode: 'new',
+        to: ['scheduled@example.org'],
+        subject: 'Scheduled delivery probe',
+        bodyText: 'This message must only leave once its scheduled time arrives.',
+        accountId: account.payload.id,
+        scheduledFor: scheduleAt,
+      },
+    },
+  );
+  check('scheduled send is stored in the Scheduled folder', scheduled.status === 201
+    && scheduled.payload.message.folder === 'SCHEDULED'
+    && scheduled.payload.message.sendState === 'QUEUED'
+    && Boolean(scheduled.payload.message.scheduledFor), JSON.stringify(scheduled.payload));
+  const scheduledList = await api<{ threads: { id: string }[] }>('/api/admin/messages/threads?folder=scheduled', { cookie: saCookie });
+  check('Scheduled folder lists the pending conversation', scheduledList.payload.threads.length > 0);
+
+  // A second scheduled message proves cancellation returns it to Drafts.
+  const cancellable = await api<{ message: { id: string; folder: string } }>('/api/admin/messages/send', {
+    method: 'POST',
+    cookie: saCookie,
+    body: {
+      clientToken: `e2e_${Date.now()}_cancel_token`,
+      mode: 'new',
+      to: ['cancelled@example.org'],
+      subject: 'Cancellable schedule',
+      bodyText: 'This one will be cancelled before it ever sends.',
+      accountId: account.payload.id,
+      scheduledFor: new Date(Date.now() + 60_000).toISOString(),
+    },
+  });
+  const cancelled = await api<{ message: { folder: string; direction: string } }>(
+    `/api/admin/messages/messages/${cancellable.payload.message.id}/cancel-schedule`,
+    { method: 'POST', cookie: saCookie },
+  );
+  check('scheduled send can be cancelled back into Drafts', cancelled.status === 200
+    && cancelled.payload.message.folder === 'DRAFTS'
+    && cancelled.payload.message.direction === 'DRAFT', JSON.stringify(cancelled.payload));
+  await api(`/api/admin/messages/messages/${cancellable.payload.message.id}`, { method: 'DELETE', cookie: saCookie });
+
+  console.log('11. New endpoint permissions');
+  const editorLabel = await api('/api/admin/messages/labels', {
+    method: 'POST',
+    cookie: editorCookie,
+    body: { name: 'Editor Sneak', color: '#123C2E' },
+  });
+  check('non-privileged admin cannot create labels (403)', editorLabel.status === 403, `got ${editorLabel.status}`);
+  const editorRules = await api('/api/admin/messages/categories/rules', {
+    method: 'PUT',
+    cookie: editorCookie,
+    body: { rules: [] },
+  });
+  check('non-privileged admin cannot change classification rules (403)', editorRules.status === 403, `got ${editorRules.status}`);
+  const labelsUntrusted = await fetch(`${API}/api/admin/messages/labels`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: saCookie, Origin: 'https://evil.example' },
+    body: JSON.stringify({ name: 'Evil Label', color: '#123C2E' }),
+  });
+  check('label creation requires a trusted origin (403)', labelsUntrusted.status === 403, `got ${labelsUntrusted.status}`);
+  const subscribers = await api<{ counts: Record<string, number> }>('/api/admin/newsletter/subscribers', { cookie: saCookie });
+  check('Manage Subscriptions view can load the mailing list', subscribers.status === 200 && typeof subscribers.payload.counts?.SUBSCRIBED === 'number', `got ${subscribers.status}`);
+
+  console.log('12. Scheduled message is delivered when its time arrives');
+  const { pumpOutboundOnce } = await import('../server/messaging-outbox.js');
+  const scheduledSent = await waitFor('the scheduled message to be delivered', async () => {
+    await pumpOutboundOnce();
+    const { payload } = await api<{ messages: { subject: string; sendState: string | null; folder: string; sentAt: string | null }[] }>(
+      `/api/admin/messages/threads/${scheduled.payload.threadId}`,
+      { cookie: saCookie },
+    );
+    return payload.messages.find((message) => message.subject === 'Scheduled delivery probe' && message.sendState === 'SENT') ?? null;
+  }, 60_000);
+  check('scheduled message delivers once its time arrives', Boolean(scheduledSent), 'never became SENT');
+  const sinkAfterSchedule = readSink();
+  check('scheduled email reached the sink recipient', sinkAfterSchedule.some((entry) => entry.to.includes('scheduled@example.org')));
+  const scheduledFolderAfter = await api<{ threads: { id: string }[] }>('/api/admin/messages/threads?folder=scheduled', { cookie: saCookie });
+  check('delivered message leaves the Scheduled folder', !scheduledFolderAfter.payload.threads.some((thread) => thread.id === scheduled.payload.threadId));
+
   console.log(`\nE2E RESULT: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exitCode = 1;
   await database.$disconnect();

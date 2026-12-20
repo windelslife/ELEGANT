@@ -3,7 +3,7 @@ import { EmailDirection, EmailFolder, MessageSource, type EmailAccount, type Pri
 import { getPrisma } from './db.js';
 import { buildImapClient, imapErrorText, type MailAccountConfig } from './messaging-transport.js';
 import { normalizeSubjectForMatch, sanitizeEmailHtml } from './messaging-rules.js';
-import { notifyStaff, persistAttachment, snippet } from './messaging-store.js';
+import { classifyNewThread, notifyStaff, persistAttachment, snippet } from './messaging-store.js';
 
 // ---------------------------------------------------------------------------
 // Incoming mail synchronization. Runs on a background timer and on demand from
@@ -232,6 +232,12 @@ async function resolveInboundThread(
     if (recent) return recent.id;
   }
 
+  const classification = await classifyNewThread({
+    from: input.fromAddress,
+    subject: input.subject,
+    body: '',
+    source: MessageSource.IMAP,
+  });
   const thread = await database.emailThread.create({
     data: {
       subject: input.subject.slice(0, 500),
@@ -239,9 +245,16 @@ async function resolveInboundThread(
       contactEmail: input.fromAddress.slice(0, 254),
       accountId: account.id,
       lastMessageAt: input.receivedAt,
+      category: classification.category,
     },
     select: { id: true },
   });
+  if (classification.labelIds.length > 0) {
+    await database.emailThreadLabel.createMany({
+      data: classification.labelIds.map((labelId) => ({ threadId: thread.id, labelId })),
+      skipDuplicates: true,
+    });
+  }
   return thread.id;
 }
 

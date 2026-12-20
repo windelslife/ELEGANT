@@ -282,6 +282,7 @@ model AdminUser {
   authoredNotes       EmailInternalNote[]
   createdEmailAccounts EmailAccount[]
   updatedEmailTemplates EmailTemplate[]
+  createdEmailLabels EmailLabel[]
 }
 
 model AdminMfaChallenge {
@@ -724,6 +725,17 @@ enum EmailFolder {
   ARCHIVED
   SPAM
   TRASH
+  SCHEDULED
+}
+
+enum EmailCategory {
+  PRIMARY
+  PROMOTIONS
+  SOCIAL
+  UPDATES
+  DONATION
+  PARTNERSHIP
+  VOLUNTEER
 }
 
 enum MessageWorkflow {
@@ -807,6 +819,9 @@ model EmailThread {
   source         MessageSource    @default(WEBSITE)
   externalKey    String?          @unique @db.VarChar(255)
   status         MessageWorkflow  @default(OPEN)
+  category       EmailCategory    @default(PRIMARY)
+  important      Boolean          @default(false)
+  snoozedUntil   DateTime?
   accountId      String?
   assignedToId   String?
   contactEmail   String?          @db.VarChar(254)
@@ -817,10 +832,13 @@ model EmailThread {
   account        EmailAccount?    @relation(fields: [accountId], references: [id], onDelete: SetNull)
   assignedTo     AdminUser?       @relation(fields: [assignedToId], references: [id], onDelete: SetNull)
   messages       EmailMessage[]
+  labels         EmailThreadLabel[]
 
   @@index([source, lastMessageAt])
   @@index([assignedToId, lastMessageAt])
   @@index([status, lastMessageAt])
+  @@index([category, lastMessageAt])
+  @@index([snoozedUntil])
 }
 
 model EmailMessage {
@@ -848,23 +866,25 @@ model EmailMessage {
   attempts         Int             @default(0)
   nextAttemptAt    DateTime?
   lastSendError    String?         @db.VarChar(2000)
-  sentAt           DateTime?
-  receivedAt       DateTime        @default(now())
-  externalAt       DateTime?
-  draftSavedAt     DateTime?
-  createdAt        DateTime        @default(now())
-  updatedAt        DateTime        @updatedAt
+  sentAt         DateTime?
+  scheduledFor   DateTime?
+  receivedAt     DateTime          @default(now())
+  externalAt     DateTime?
+  draftSavedAt   DateTime?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
 
-  thread           EmailThread     @relation(fields: [threadId], references: [id], onDelete: Cascade)
-  account          EmailAccount?   @relation(fields: [accountId], references: [id], onDelete: SetNull)
-  attachments      EmailAttachment[]
-  notes            EmailInternalNote[]
-  deliveryLogs     EmailDeliveryLog[]
+  thread         EmailThread       @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  account        EmailAccount?     @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  attachments    EmailAttachment[]
+  notes          EmailInternalNote[]
+  deliveryLogs   EmailDeliveryLog[]
 
   @@index([threadId, externalAt])
   @@index([folder, readAt])
   @@index([sendState, nextAttemptAt])
   @@index([direction, receivedAt])
+  @@index([folder, scheduledFor])
 }
 
 model EmailAttachment {
@@ -927,4 +947,31 @@ model EmailDeliveryLog {
 
   @@index([messageId, createdAt])
   @@index([state, createdAt])
+}
+
+model EmailLabel {
+  id          String             @id @default(cuid())
+  name        String             @unique @db.VarChar(80)
+  color       String             @default("#123C2E") @db.VarChar(20)
+  createdById String?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  createdBy   AdminUser?         @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  threads     EmailThreadLabel[]
+
+  @@index([name])
+}
+
+model EmailThreadLabel {
+  threadId  String
+  labelId   String
+  appliedBy String?
+  appliedAt DateTime @default(now())
+
+  thread    EmailThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  label     EmailLabel  @relation(fields: [labelId], references: [id], onDelete: Cascade)
+
+  @@id([threadId, labelId])
+  @@index([labelId])
 }
