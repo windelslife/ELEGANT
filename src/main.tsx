@@ -10,6 +10,7 @@ import './justice.css';
 import './about.css';
 import './faq.css';
 import './reviews.css';
+import './messages.css';
 import './readable-type.css';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(

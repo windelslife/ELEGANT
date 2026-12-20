@@ -2,10 +2,11 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 're
 import {
   ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, ChevronRight, CircleHelp,
   Coins, CreditCard, FileText, FolderOpen, HandHeart, Heart, Inbox, LayoutDashboard, LockKeyhole, LogOut, Mail,
-  RefreshCw, ShieldCheck, TrendingUp, UsersRound, Wallet, X,
+  RefreshCw, Send, ShieldCheck, TrendingUp, UsersRound, Wallet, X,
 } from 'lucide-react';
 import EvfcLogo from './EvfcLogo';
 import { WebsiteStudioPanel } from './WebsiteStudio';
+import { MessagesPanel } from './MessagesCenter';
 import { ImpactSection, type ImpactSectionData } from './ImpactSection';
 
 type AdminRole = 'SUPER_ADMIN' | 'ADMINISTRATOR' | 'FINANCE_OFFICER' | 'CAMPAIGN_MANAGER' | 'CONTENT_EDITOR' | 'VOLUNTEER_COORDINATOR' | 'AUDITOR';
@@ -26,7 +27,7 @@ type AuditEvent = { id: string; action: string; entityType: string; entityId: st
 type Donor = { id: string; email: string; fullName: string | null; emailConsent: boolean };
 type DonorDonation = { id: string; reference: string; status: string; frequency: string; currency: string; amountMinor: string; designation: string; anonymous: boolean; createdAt: string; confirmedAt: string | null; refundedAt: string | null };
 type DonorSummary = { donationCount: number; confirmedCount: number; totalsByCurrency: { currency: string; status: string; amountMinor: string }[] };
-type AdminView = 'Overview' | 'Campaigns' | 'Projects' | 'Donations' | 'Currencies' | 'Impact' | 'Payment gateways' | 'Newsletter' | 'Volunteers' | 'Inquiries' | 'Website Studio' | 'Staff & roles' | 'Audit log';
+type AdminView = 'Overview' | 'Campaigns' | 'Projects' | 'Donations' | 'Currencies' | 'Impact' | 'Payment gateways' | 'Newsletter' | 'Messages' | 'Volunteers' | 'Inquiries' | 'Website Studio' | 'Staff & roles' | 'Audit log';
 type ImpactAdminData = ImpactSectionData & { reportingCurrency: string; availableReporting: string[] };
 type ContactInquiryRow = { id: string; fullName: string; email: string; topic: string; message: string; status: string; createdAt: string };
 type PartnershipInquiryRow = { id: string; organization: string; contactName: string; email: string; partnershipType: string; message: string; status: string; createdAt: string };
@@ -297,6 +298,7 @@ function AdminWorkspace({ user, onLogout, onUserChange }: { user: AdminUser; onL
       { label: 'Donations', icon: Wallet, show: ['SUPER_ADMIN', 'FINANCE_OFFICER', 'AUDITOR'].includes(user.role) },
       { label: 'Payment gateways', icon: CreditCard, show: ['SUPER_ADMIN', 'FINANCE_OFFICER', 'AUDITOR'].includes(user.role) },
       { label: 'Newsletter', icon: Mail, show: ['SUPER_ADMIN', 'ADMINISTRATOR', 'CONTENT_EDITOR'].includes(user.role) },
+      { label: 'Messages', icon: Send, show: ['SUPER_ADMIN', 'ADMINISTRATOR', 'FINANCE_OFFICER', 'VOLUNTEER_COORDINATOR'].includes(user.role) },
       { label: 'Volunteers', icon: HandHeart, show: ['SUPER_ADMIN', 'ADMINISTRATOR', 'VOLUNTEER_COORDINATOR'].includes(user.role) },
       { label: 'Inquiries', icon: Inbox, show: ['SUPER_ADMIN', 'ADMINISTRATOR', 'CONTENT_EDITOR'].includes(user.role) },
       { label: 'Projects', icon: FolderOpen, show: ['SUPER_ADMIN', 'ADMINISTRATOR', 'CONTENT_EDITOR'].includes(user.role) },
@@ -335,6 +337,9 @@ function AdminWorkspace({ user, onLogout, onUserChange }: { user: AdminUser; onL
         result = await apiRequest<{ campaigns: Campaign[] }>('/api/admin/campaigns');
       } else if (active === 'Volunteers') {
         result = await apiRequest<{ applications: Volunteer[] }>('/api/admin/volunteers');
+      } else if (active === 'Messages') {
+        // The Messages & Email Center manages its own fetching and state.
+        result = {};
       } else if (active === 'Inquiries') {
         result = await apiRequest<{ contact: ContactInquiryRow[]; partnerships: PartnershipInquiryRow[]; reviews: ReviewRow[] }>('/api/admin/inquiries');
       } else if (active === 'Projects') {
@@ -411,7 +416,7 @@ function AdminWorkspace({ user, onLogout, onUserChange }: { user: AdminUser; onL
 
   const titles: Record<AdminView, string> = {
     Overview: `Good day, ${user.fullName.split(/\s+/)[0] || 'team'}`,
-    Campaigns: 'Campaign management', Projects: 'Project directory', Donations: 'Verified giving records', Currencies: 'Multi-currency management', Impact: 'Impact statistics management', 'Payment gateways': 'Payment gateway management', Newsletter: 'Newsletter subscribers & campaigns', Volunteers: 'Volunteer applications', Inquiries: 'Inquiries & reviews',
+    Campaigns: 'Campaign management', Projects: 'Project directory', Donations: 'Verified giving records', Currencies: 'Multi-currency management', Impact: 'Impact statistics management', 'Payment gateways': 'Payment gateway management', Newsletter: 'Newsletter subscribers & campaigns', Messages: 'Messages & Email Center', Volunteers: 'Volunteer applications', Inquiries: 'Inquiries & reviews',
     'Website Studio': 'Website Studio', 'Staff & roles': 'Staff, roles & settings', 'Audit log': 'Security & activity log',
   };
   const descriptions: Record<AdminView, string> = {
@@ -422,6 +427,7 @@ function AdminWorkspace({ user, onLogout, onUserChange }: { user: AdminUser; onL
     Currencies: 'Enable currencies, set defaults and country mapping, review exchange rates and timestamps, configure gateways per currency, and generate currency-specific reports.',
     'Payment gateways': 'Enable providers, review checkout status and monitor signed webhook activity. Secrets remain server-side.',
     Newsletter: 'Manage consented subscribers, export records and send campaigns. Unsubscribed or unconfirmed addresses are never included.',
+    Messages: 'One centralized inbox for website enquiries and incoming EVFC email: read, reply, forward, assign and track delivery over the configured SMTP and IMAP mailboxes.',
     Volunteers: 'Review volunteer enquiries and update their workflow status.',
     Inquiries: 'Read messages from the contact and partnership forms, and approve or decline website reviews before they appear publicly.',
     Projects: 'Draft project profiles, then publish the ones approved for the public directory. Published profiles appear on the public projects pages.',
@@ -563,6 +569,7 @@ function AdminActivePanel({ active, user, data, overview, mutate, setFlash, refr
   if (active === 'Payment gateways') return <GatewaysPanel gateways={(data.gateways as GatewayInfo[] | undefined) || []} events={(data.events as WebhookEventRow[] | undefined) || []} user={user} mutate={mutate} setFlash={setFlash} refresh={refresh} />;
   if (active === 'Newsletter') return <NewsletterPanel subscribers={(data.newsletterSubscribers as NewsletterSubscriberRow[] | undefined) || []} counts={(data.newsletterCounts as Record<string, number> | undefined) || {}} campaigns={(data.newsletterCampaigns as NewsletterCampaignRow[] | undefined) || []} user={user} mutate={mutate} setFlash={setFlash} refresh={refresh} />;
   if (active === 'Campaigns') return <CampaignsPanel campaigns={(data.campaigns as Campaign[] | undefined) || []} user={user} mutate={mutate} />;
+  if (active === 'Messages') return <MessagesPanel user={user} setFlash={setFlash} />;
   if (active === 'Volunteers') return <VolunteersPanel applications={(data.applications as Volunteer[] | undefined) || []} mutate={mutate} />;
   if (active === 'Inquiries') return <InquiriesPanel contact={(data.contact as ContactInquiryRow[] | undefined) || []} partnerships={(data.partnerships as PartnershipInquiryRow[] | undefined) || []} reviews={(data.reviews as ReviewRow[] | undefined) || []} mutate={mutate} />;
   if (active === 'Projects') return <ProjectsPanel projects={(data.projects as AdminProjectRow[] | undefined) || []} mutate={mutate} />;
