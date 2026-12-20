@@ -2309,14 +2309,14 @@ function decodeSetting(value: Prisma.JsonValue | undefined) { return value && ty
 
 const defaultNavigation = {
   main: [
-    { title: 'About', links: [{ label: 'About EVFC', href: '/about' }, { label: 'Mission & vision', href: '/mission' }, { label: 'Leadership & team', href: '/leadership' }, { label: 'Contact', href: '/contact' }] },
+    { title: 'About', links: [{ label: 'About EVFC', href: '/about' }, { label: 'Mission & vision', href: '/mission' }, { label: 'Leadership & team', href: '/leadership' }, { label: 'Contact', href: '/contact' }, { label: 'FAQ', href: '/faq' }] },
     { title: 'Our work', links: [{ label: 'What we do', href: '/what-we-do' }, { label: 'Projects', href: '/projects' }, { label: 'Campaigns', href: '/campaigns' }, { label: 'Our impact', href: '/impact' }, { label: 'Gallery', href: '/gallery' }] },
-    { title: 'Stories', links: [{ label: 'Stories of hope', href: '/stories' }, { label: 'News & articles', href: '/news' }, { label: 'Events', href: '/events' }] },
+    { title: 'Stories', links: [{ label: 'Stories of hope', href: '/stories' }, { label: 'Reviews', href: '/reviews' }, { label: 'News & articles', href: '/news' }, { label: 'Events', href: '/events' }] },
     { title: 'Get involved', links: [{ label: 'Volunteer', href: '/volunteer' }, { label: 'Become a partner', href: '/partners' }, { label: 'Fundraise for EVFC', href: '/fundraise' }] },
   ],
   footer: [
-    { title: 'ABOUT & ACCOUNTABILITY', links: [{ label: 'About EVFC', href: '/about' }, { label: 'Mission & vision', href: '/mission' }, { label: 'Leadership & team', href: '/leadership' }, { label: 'Our impact', href: '/impact' }, { label: 'Contact us', href: '/contact' }, { label: 'Safeguarding', href: '/safeguarding' }, { label: 'Privacy policy', href: '/privacy' }] },
-    { title: 'OUR WORK', links: [{ label: 'What we do', href: '/what-we-do' }, { label: 'Projects', href: '/projects' }, { label: 'Campaigns', href: '/campaigns' }, { label: 'Stories', href: '/stories' }, { label: 'News & articles', href: '/news' }, { label: 'Gallery', href: '/gallery' }] },
+    { title: 'ABOUT & ACCOUNTABILITY', links: [{ label: 'About EVFC', href: '/about' }, { label: 'Mission & vision', href: '/mission' }, { label: 'Leadership & team', href: '/leadership' }, { label: 'Our impact', href: '/impact' }, { label: 'Contact us', href: '/contact' }, { label: 'FAQ', href: '/faq' }, { label: 'Safeguarding', href: '/safeguarding' }, { label: 'Privacy policy', href: '/privacy' }] },
+    { title: 'OUR WORK', links: [{ label: 'What we do', href: '/what-we-do' }, { label: 'Projects', href: '/projects' }, { label: 'Campaigns', href: '/campaigns' }, { label: 'Stories', href: '/stories' }, { label: 'Reviews', href: '/reviews' }, { label: 'News & articles', href: '/news' }, { label: 'Gallery', href: '/gallery' }] },
     { title: 'TAKE PART', links: [{ label: 'Donate', href: '/donate' }, { label: 'Volunteer', href: '/volunteer' }, { label: 'Become a partner', href: '/partners' }, { label: 'Fundraise for EVFC', href: '/fundraise' }] },
   ],
 };

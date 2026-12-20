@@ -5,6 +5,8 @@ import { AdminDashboard, DonorPortal } from './Dashboards';
 import { LeadershipDirectoryPage, LeadershipNotFound, LeadershipProfileLoading, LeadershipProfilePage, LeadershipShowcaseSection, type PublicLeadershipData, type PublicTeamMember } from './LeadershipShowcase';
 import { ImpactSection } from './ImpactSection';
 import { AccessibilityWidget } from './AccessibilityWidget';
+import { FaqPage } from './FaqPage';
+import { ReviewsPage } from './ReviewsPage';
 import { DonateModal } from './DonateModal';
 import { ContactDropdown, MAP_EMBED_URL, MAP_EXTERNAL_URL, OFFICE_ADDRESS } from './ContactDropdown';
 import { WorldMapSection } from './WorldMapSection';
@@ -226,9 +228,9 @@ function NavGroup({ title, links, onNavigate, open, onToggle }: {
 }
 
 const defaultMainNavigation: PublicNavGroup[] = [
-  { title: 'About', links: [{ label: 'About EVFC', href: '/about' }, { label: 'Mission & vision', href: '/mission' }, { label: 'Leadership & team', href: '/leadership' }, { label: 'Contact', href: '/contact' }] },
+  { title: 'About', links: [{ label: 'About EVFC', href: '/about' }, { label: 'Mission & vision', href: '/mission' }, { label: 'Leadership & team', href: '/leadership' }, { label: 'Contact', href: '/contact' }, { label: 'FAQ', href: '/faq' }] },
   { title: 'Our work', links: [{ label: 'What we do', href: '/what-we-do' }, { label: 'Projects', href: '/projects' }, { label: 'Campaigns', href: '/campaigns' }, { label: 'Our impact', href: '/impact' }, { label: 'Standing for justice', href: '/standing-for-justice' }, { label: 'Gallery', href: '/gallery' }] },
-  { title: 'Stories', links: [{ label: 'Stories of hope', href: '/stories' }, { label: 'A Call for Courage', href: '/a-call-for-courage' }, { label: 'News & articles', href: '/news' }, { label: 'Events', href: '/events' }] },
+  { title: 'Stories', links: [{ label: 'Stories of hope', href: '/stories' }, { label: 'Reviews', href: '/reviews' }, { label: 'A Call for Courage', href: '/a-call-for-courage' }, { label: 'News & articles', href: '/news' }, { label: 'Events', href: '/events' }] },
   { title: 'Get involved', links: [{ label: 'Volunteer', href: '/volunteer' }, { label: 'Become a partner', href: '/partners' }, { label: 'Fundraise for EVFC', href: '/fundraise' }] },
 ];
 
@@ -310,8 +312,8 @@ function SiteHeader({ navigation = defaultMainNavigation }: { navigation?: Publi
 }
 
 const defaultFooterNavigation: PublicNavGroup[] = [
-  { title: 'ABOUT & ACCOUNTABILITY', links: [{ label: 'About EVFC', href: '/about' }, { label: 'Mission & vision', href: '/mission' }, { label: 'Leadership & team', href: '/leadership' }, { label: 'Our impact', href: '/impact' }, { label: 'Contact us', href: '/contact' }, { label: 'Safeguarding', href: '/safeguarding' }, { label: 'Privacy policy', href: '/privacy' }] },
-  { title: 'OUR WORK', links: [{ label: 'What we do', href: '/what-we-do' }, { label: 'Projects', href: '/projects' }, { label: 'Campaigns', href: '/campaigns' }, { label: 'Standing for Justice', href: '/standing-for-justice' }, { label: 'Stories', href: '/stories' }, { label: 'News & articles', href: '/news' }, { label: 'Gallery', href: '/gallery' }] },
+  { title: 'ABOUT & ACCOUNTABILITY', links: [{ label: 'About EVFC', href: '/about' }, { label: 'Mission & vision', href: '/mission' }, { label: 'Leadership & team', href: '/leadership' }, { label: 'Our impact', href: '/impact' }, { label: 'Contact us', href: '/contact' }, { label: 'FAQ', href: '/faq' }, { label: 'Safeguarding', href: '/safeguarding' }, { label: 'Privacy policy', href: '/privacy' }] },
+  { title: 'OUR WORK', links: [{ label: 'What we do', href: '/what-we-do' }, { label: 'Projects', href: '/projects' }, { label: 'Campaigns', href: '/campaigns' }, { label: 'Standing for Justice', href: '/standing-for-justice' }, { label: 'Stories', href: '/stories' }, { label: 'Reviews', href: '/reviews' }, { label: 'News & articles', href: '/news' }, { label: 'Gallery', href: '/gallery' }] },
   { title: 'TAKE PART', links: [{ label: 'Donate', href: '/donate' }, { label: 'Volunteer', href: '/volunteer' }, { label: 'Become a partner', href: '/partners' }, { label: 'Fundraise for EVFC', href: '/fundraise' }, { label: 'Events', href: '/events' }, { label: 'Donation policy', href: '/donation-policy' }, { label: 'Donor portal', href: '/donor' }] },
 ];
 
@@ -875,10 +877,45 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
 }
 
 const causeAreas = [
-  { slug: 'education', title: 'Education & child development', short: 'A focus on learning and development for children and young people facing barriers to education.', icon: BookOpen, image: 'https://images.unsplash.com/photo-1509062522246-3755977927d7?auto=format&fit=crop&w=1100&q=85' },
-  { slug: 'health', title: 'Health awareness & access', short: 'A focus on health awareness and more equitable access to appropriate, quality services.', icon: Heart, image: 'https://images.unsplash.com/photo-1509099836639-18ba1795216d?auto=format&fit=crop&w=1100&q=85' },
-  { slug: 'women-youth-empowerment', title: 'Women & youth empowerment', short: 'A focus on skills, agency and economic opportunity for women and young people.', icon: UsersRound },
-  { slug: 'social-support', title: 'Social support & community wellbeing', short: 'A focus on practical, dignified support and stronger wellbeing for families and communities.', icon: HandHeart, image: 'https://images.unsplash.com/photo-1559027615-cd4628902d4a?auto=format&fit=crop&w=1100&q=85' },
+  {
+    slug: 'education',
+    title: 'Education & child development',
+    short: 'A focus on learning and development for children and young people facing barriers to education.',
+    icon: BookOpen,
+    image: 'https://images.unsplash.com/photo-1509062522246-3755977927d7?auto=format&fit=crop&w=1100&q=85',
+    homeImage: '/media/priority-education.jpg',
+    homeImageAlt: 'School pupils seated at classroom desks with EVFC volunteers in blue volunteer shirts and caps',
+    homeImagePosition: '60% 25%',
+  },
+  {
+    slug: 'health',
+    title: 'Health awareness & access',
+    short: 'A focus on health awareness and more equitable access to appropriate, quality services.',
+    icon: Heart,
+    image: 'https://images.unsplash.com/photo-1509099836639-18ba1795216d?auto=format&fit=crop&w=1100&q=85',
+    homeImage: '/media/priority-health.jpg',
+    homeImageAlt: 'Volunteer speaking with community members at a table of medicines during an outdoor health activity',
+    homeImagePosition: '45% 50%',
+  },
+  {
+    slug: 'women-youth-empowerment',
+    title: 'Women & youth empowerment',
+    short: 'A focus on skills, agency and economic opportunity for women and young people.',
+    icon: UsersRound,
+    homeImage: '/media/priority-women-youth.jpg',
+    homeImageAlt: 'Group of women and volunteers in blue volunteer shirts standing together outdoors',
+    homeImagePosition: '40% 35%',
+  },
+  {
+    slug: 'social-support',
+    title: 'Social support & community wellbeing',
+    short: 'A focus on practical, dignified support and stronger wellbeing for families and communities.',
+    icon: HandHeart,
+    image: 'https://images.unsplash.com/photo-1559027615-cd4628902d4a?auto=format&fit=crop&w=1100&q=85',
+    homeImage: '/media/priority-social-support.jpg',
+    homeImageAlt: 'Volunteers in blue volunteer shirts with children gathered at the back of a vehicle',
+    homeImagePosition: '62% 30%',
+  },
 ];
 
 function PageHero({ kicker, title, description, crumb }: { kicker: string; title: ReactNode; description: string; crumb: string }) {
@@ -925,9 +962,9 @@ function HomePage({ partnerShowcase = null, leadership = null, news = [], onOpen
 
 
       <section className="humanity-banner" aria-labelledby="humanity-banner-title">
-        <div className="humanity-banner-media" aria-hidden="true">
-          <img src="/media/humanity-banner.jpg" alt="" loading="lazy" />
-          <div className="humanity-banner-fade" />
+        <div className="humanity-banner-media">
+          <img src="/media/evfc-volunteers-outreach.jpg" alt="EVFC volunteers sharing medicines with community members under an outdoor canopy" loading="lazy" decoding="async" />
+          <div className="humanity-banner-fade" aria-hidden="true" />
         </div>
         <div className="humanity-banner-inner page-container">
           <div className="humanity-banner-copy">
@@ -942,7 +979,7 @@ function HomePage({ partnerShowcase = null, leadership = null, news = [], onOpen
             </div>
           </div>
         </div>
-        <span className="humanity-banner-caption">Illustrative image</span>
+        <span className="humanity-banner-caption">EVFC outreach</span>
       </section>
 
       <section className="humanity-donate-strip" id="quick-donate" aria-labelledby="quick-donate-title">
@@ -987,7 +1024,7 @@ function HomePage({ partnerShowcase = null, leadership = null, news = [], onOpen
         </div>
       </section>
 
-      <section className="focus-section section-pad"><div className="section-heading page-container"><div><p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> OUR PRIORITIES</p><h2>What we do starts with <em>people and opportunity.</em></h2></div><p className="section-heading-copy">Our strategic priorities bring together education, health, women and youth empowerment, and social support. We will share programme details and results when they are confirmed and reviewed.</p></div><div className="focus-grid page-container">{causeAreas.map((cause, index) => { const Icon = cause.icon; return <article className={`focus-card${index === 0 ? ' focus-card-large' : ''}`} key={cause.slug}><img src={cause.image || 'https://images.unsplash.com/photo-1559027615-cd4628902d4a?auto=format&fit=crop&w=1100&q=85'} alt={`Illustrative image representing EVFC’s ${cause.title.toLowerCase()} priority`} loading="lazy" /><div className="focus-card-overlay" /><div className="focus-card-top"><span>PRIORITY 0{index + 1}</span><span className="focus-icon"><Icon size={18} /></span></div><div className="focus-card-content"><span className="proposal-label">STRATEGIC PRIORITY</span><h3>{cause.title}</h3><p>{cause.short}</p><a href={`/causes/${cause.slug}`}>Read about this priority <ArrowUpRight size={15} /></a></div></article>; })}</div><div className="focus-disclaimer page-container"><span className="disclaimer-mark"><CircleHelp size={16} /></span><p><strong>Our commitment to clear reporting:</strong> These priorities guide our direction. We will publish programme scope, partners, budgets and results once each has been confirmed and approved for public reporting. <a href="/what-we-do">Explore all our priorities <ArrowRight size={13} /></a></p></div></section>
+      <section className="focus-section section-pad"><div className="section-heading page-container"><div><p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> OUR PRIORITIES</p><h2>What we do starts with <em>people and opportunity.</em></h2></div><p className="section-heading-copy">Our strategic priorities bring together education, health, women and youth empowerment, and social support. We will share programme details and results when they are confirmed and reviewed.</p></div><div className="focus-grid page-container">{causeAreas.map((cause, index) => { const Icon = cause.icon; return <article className={`focus-card${index === 0 ? ' focus-card-large' : ''}`} key={cause.slug}><img src={cause.homeImage} alt={cause.homeImageAlt} style={{ objectPosition: cause.homeImagePosition }} loading="lazy" decoding="async" /><div className="focus-card-overlay" /><div className="focus-card-top"><span>PRIORITY 0{index + 1}</span><span className="focus-icon"><Icon size={18} /></span></div><div className="focus-card-content"><span className="proposal-label">STRATEGIC PRIORITY</span><h3>{cause.title}</h3><p>{cause.short}</p><a href={`/causes/${cause.slug}`}>Read about this priority <ArrowUpRight size={15} /></a></div></article>; })}</div><div className="focus-disclaimer page-container"><span className="disclaimer-mark"><CircleHelp size={16} /></span><p><strong>Our commitment to clear reporting:</strong> These priorities guide our direction. We will publish programme scope, partners, budgets and results once each has been confirmed and approved for public reporting. <a href="/what-we-do">Explore all our priorities <ArrowRight size={13} /></a></p></div></section>
 
       {/* The Giving Impact — live verified statistics */}
       <ImpactSection />
@@ -2304,6 +2341,8 @@ function App() {
     '/newsletter/unsubscribe': 'Unsubscribe — EVFC newsletter',
     '/newsletter/confirm': 'Confirm subscription — EVFC newsletter',
     '/contact': 'Contact — EVFC',
+    '/faq': 'Frequently Asked Questions — EVFC',
+    '/reviews': 'Reviews & Feedback — EVFC',
     '/donor': 'Donor Portal — EVFC',
     '/admin': 'Staff Sign-in — EVFC',
     '/donation/thank-you': 'Donation status — EVFC',
@@ -2335,6 +2374,8 @@ function App() {
     '/newsletter/unsubscribe': 'Unsubscribe from EVFC email updates using your secure personal link.',
     '/newsletter/confirm': 'Confirm your EVFC newsletter subscription with your secure link.',
     '/contact': 'Check the site footer for current public contact details. The website contact form is not currently available.',
+    '/faq': 'Find answers to common questions about EVFC’s mission, priorities, giving, volunteering, partnerships, policies and Abuja contact details.',
+    '/reviews': 'Read reviews shared with permission and approved by EVFC, or share your own honest feedback for our team to review.',
     '/privacy': 'Read the current website data disclosures and publication status of EVFC’s full privacy notice.',
     '/safeguarding': 'Read the current safeguarding disclosures and publication status of EVFC’s full policy and reporting contact.',
     '/donation-policy': 'Review current online-giving limitations and the publication status of EVFC’s full donation terms.',
@@ -2381,6 +2422,8 @@ function App() {
   if (pathname === '/news') return <SiteShell><NewsPage /></SiteShell>;
   if (pathname === '/gallery') return <SiteShell><GalleryPage /></SiteShell>;
   if (pathname === '/contact') return <SiteShell><ContactPage /></SiteShell>;
+  if (pathname === '/faq') return <SiteShell><FaqPage /></SiteShell>;
+  if (pathname === '/reviews') return <SiteShell><ReviewsPage /></SiteShell>;
   if (pathname === '/privacy') return <SiteShell><PolicyPage policy="privacy" /></SiteShell>;
   if (pathname === '/safeguarding') return <SiteShell><PolicyPage policy="safeguarding" /></SiteShell>;
   if (pathname === '/donation-policy') return <SiteShell><PolicyPage policy="donation-policy" /></SiteShell>;

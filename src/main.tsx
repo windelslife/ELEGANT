@@ -8,6 +8,8 @@ import './multipage.css';
 import './courage.css';
 import './justice.css';
 import './about.css';
+import './faq.css';
+import './reviews.css';
 import './readable-type.css';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(

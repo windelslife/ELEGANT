@@ -58,6 +58,8 @@ The public site has shared navigation and separate page routes:
 - `/news` — news and articles, when published
 - `/gallery` — illustrative stock imagery with consent and context disclosures
 - `/contact` — current contact details and contact-form status
+- `/faq` — answers to common questions about EVFC’s purpose, priorities, giving, involvement and current policy/contact status (with matching `FAQPage` structured data from `src/faqData.ts`)
+- `/reviews` — public reviews, shown only when consent has been given and staff have marked them `APPROVED`, plus a moderated review submission form; never seeded with sample testimonials or ratings
 - `/privacy`, `/safeguarding`, `/donation-policy` — policy publication and readiness notices
 - `/donor` — private donor sign-in and giving-history dashboard
 - `/admin` — authenticated staff workspace with role-specific operations
@@ -78,7 +80,8 @@ The public site has shared navigation and separate page routes:
 - `POST /api/auth/admin/change-password` — mandatory password update for newly provisioned staff
 - `POST /api/auth/donor/request-link` and `POST /api/auth/donor/verify-link` — generic-response, one-time email sign-in links
 - `GET /api/admin/*` — server-authorized staff operations; each action checks the role on the server
-- `GET /api/admin/inquiries` and `PATCH /api/admin/inquiries/:kind/:id/status` — the staff Inquiries inbox for contact and partnership form messages, with audited review-status updates
+- `GET /api/admin/inquiries` and `PATCH /api/admin/inquiries/:kind/:id/status` — the staff Inquiries inbox for contact and partnership messages and submitted website reviews (`:kind` = `contact`, `partnership` or `review`), with audited review-status updates
+- `POST /api/reviews` and `GET /api/content/reviews` — rate-limited, honeypot-protected review submission (consent and 1–5 rating required; stored as `RECEIVED`) and public listing of only `APPROVED` reviews (never exposing reviewer email addresses)
 - `GET/POST/PATCH/DELETE /api/admin/projects` — staff project directory for content roles: creation always yields a draft, status/publication changes are audited, slug conflicts return 409, and a published project cannot be deleted until it is unpublished
 - `POST /api/admin/donations/:id/status` and `POST /api/admin/donations/:id/refund` — finance-role ledger controls: audited manual status corrections through a fixed transition matrix with a required reason, and full provider-backed refunds (Paystack, Flutterwave, Stripe, PayPal) that update the ledger only after the provider confirms; missing gateway keys return `REFUND_PROVIDER_NOT_CONFIGURED` instead of pretending money moved
 - `GET /api/admin/currencies`, `PUT /api/admin/currencies/settings`, `POST /api/admin/currencies/rates/refresh` — Super Admin multi-currency module: enable/disable currencies, default and reporting currency, editable country-to-currency map and regional groups, per-gateway currency matrix, exchange rates with timestamps, and totals by currency (all audited)

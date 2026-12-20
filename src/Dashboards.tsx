@@ -30,6 +30,7 @@ type AdminView = 'Overview' | 'Campaigns' | 'Projects' | 'Donations' | 'Currenci
 type ImpactAdminData = ImpactSectionData & { reportingCurrency: string; availableReporting: string[] };
 type ContactInquiryRow = { id: string; fullName: string; email: string; topic: string; message: string; status: string; createdAt: string };
 type PartnershipInquiryRow = { id: string; organization: string; contactName: string; email: string; partnershipType: string; message: string; status: string; createdAt: string };
+type ReviewRow = { id: string; name: string; email: string; rating: number; topic: string; message: string; status: string; createdAt: string };
 type AdminProjectRow = { id: string; slug: string; title: string; summary: string; description: string; location: string | null; participants: string | null; timeframe: string | null; partners: string | null; measurement: string | null; imageUrl: string | null; status: string; publishedAt: string | null; completedAt: string | null; createdAt: string; updatedAt: string };
 type NewsletterSubscriberRow = { id: string; email: string; status: string; source: string; consentAt: string; consentText: string | null; confirmedAt: string | null; unsubscribedAt: string | null; createdAt: string };
 type NewsletterCampaignRow = { id: string; subject: string; body: string; status: string; recipientCount: number; sentCount: number; failedCount: number; createdByName: string | null; createdAt: string; sentAt: string | null };
@@ -335,7 +336,7 @@ function AdminWorkspace({ user, onLogout, onUserChange }: { user: AdminUser; onL
       } else if (active === 'Volunteers') {
         result = await apiRequest<{ applications: Volunteer[] }>('/api/admin/volunteers');
       } else if (active === 'Inquiries') {
-        result = await apiRequest<{ contact: ContactInquiryRow[]; partnerships: PartnershipInquiryRow[] }>('/api/admin/inquiries');
+        result = await apiRequest<{ contact: ContactInquiryRow[]; partnerships: PartnershipInquiryRow[]; reviews: ReviewRow[] }>('/api/admin/inquiries');
       } else if (active === 'Projects') {
         result = await apiRequest<{ projects: AdminProjectRow[] }>('/api/admin/projects');
       } else if (active === 'Impact') {
@@ -410,7 +411,7 @@ function AdminWorkspace({ user, onLogout, onUserChange }: { user: AdminUser; onL
 
   const titles: Record<AdminView, string> = {
     Overview: `Good day, ${user.fullName.split(/\s+/)[0] || 'team'}`,
-    Campaigns: 'Campaign management', Projects: 'Project directory', Donations: 'Verified giving records', Currencies: 'Multi-currency management', Impact: 'Impact statistics management', 'Payment gateways': 'Payment gateway management', Newsletter: 'Newsletter subscribers & campaigns', Volunteers: 'Volunteer applications', Inquiries: 'Contact & partnership inquiries',
+    Campaigns: 'Campaign management', Projects: 'Project directory', Donations: 'Verified giving records', Currencies: 'Multi-currency management', Impact: 'Impact statistics management', 'Payment gateways': 'Payment gateway management', Newsletter: 'Newsletter subscribers & campaigns', Volunteers: 'Volunteer applications', Inquiries: 'Inquiries & reviews',
     'Website Studio': 'Website Studio', 'Staff & roles': 'Staff, roles & settings', 'Audit log': 'Security & activity log',
   };
   const descriptions: Record<AdminView, string> = {
@@ -422,7 +423,7 @@ function AdminWorkspace({ user, onLogout, onUserChange }: { user: AdminUser; onL
     'Payment gateways': 'Enable providers, review checkout status and monitor signed webhook activity. Secrets remain server-side.',
     Newsletter: 'Manage consented subscribers, export records and send campaigns. Unsubscribed or unconfirmed addresses are never included.',
     Volunteers: 'Review volunteer enquiries and update their workflow status.',
-    Inquiries: 'Read messages sent through the contact and partnership forms and move each one through its review status.',
+    Inquiries: 'Read messages from the contact and partnership forms, and approve or decline website reviews before they appear publicly.',
     Projects: 'Draft project profiles, then publish the ones approved for the public directory. Published profiles appear on the public projects pages.',
     'Website Studio': 'Create pages, manage partners, media and news, and maintain EVFC’s approved brand, navigation and website settings.',
     'Staff & roles': 'Manage individual staff access and selected public website settings.',
@@ -563,7 +564,7 @@ function AdminActivePanel({ active, user, data, overview, mutate, setFlash, refr
   if (active === 'Newsletter') return <NewsletterPanel subscribers={(data.newsletterSubscribers as NewsletterSubscriberRow[] | undefined) || []} counts={(data.newsletterCounts as Record<string, number> | undefined) || {}} campaigns={(data.newsletterCampaigns as NewsletterCampaignRow[] | undefined) || []} user={user} mutate={mutate} setFlash={setFlash} refresh={refresh} />;
   if (active === 'Campaigns') return <CampaignsPanel campaigns={(data.campaigns as Campaign[] | undefined) || []} user={user} mutate={mutate} />;
   if (active === 'Volunteers') return <VolunteersPanel applications={(data.applications as Volunteer[] | undefined) || []} mutate={mutate} />;
-  if (active === 'Inquiries') return <InquiriesPanel contact={(data.contact as ContactInquiryRow[] | undefined) || []} partnerships={(data.partnerships as PartnershipInquiryRow[] | undefined) || []} mutate={mutate} />;
+  if (active === 'Inquiries') return <InquiriesPanel contact={(data.contact as ContactInquiryRow[] | undefined) || []} partnerships={(data.partnerships as PartnershipInquiryRow[] | undefined) || []} reviews={(data.reviews as ReviewRow[] | undefined) || []} mutate={mutate} />;
   if (active === 'Projects') return <ProjectsPanel projects={(data.projects as AdminProjectRow[] | undefined) || []} mutate={mutate} />;
   if (active === 'Currencies') return 'settings' in data
     ? <CurrencyPanel data={data as CurrencyAdminData} mutate={mutate} />
@@ -914,8 +915,8 @@ function VolunteersPanel({ applications, mutate }: { applications: Volunteer[]; 
   return <section className="dashboard-panel"><PanelHeading title="Volunteer applications" subtitle="Personal details are visible only to roles assigned volunteer review access." /><div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Applicant</th><th>Interest</th><th>Location</th><th>Received</th><th>Status</th><th>Update</th></tr></thead><tbody>{applications.length ? applications.map((application) => <tr key={application.id}><td><strong>{application.fullName}</strong><small className="dashboard-cell-sub">{application.email}{application.phone ? ` · ${application.phone}` : ''}</small></td><td>{application.interestArea}</td><td>{application.location || '—'}</td><td>{formatDate(application.createdAt)}</td><td><StatusBadge status={application.status} /></td><td><select aria-label={`Update ${application.fullName} application`} value={application.status} onChange={(event) => void update(application, event.target.value)}>{inquiryStatuses.map((status) => <option key={status}>{status}</option>)}</select></td></tr>) : <tr><td colSpan={6} className="dashboard-table-empty">No volunteer applications are stored.</td></tr>}</tbody></table></div></section>;
 }
 
-function InquiriesPanel({ contact, partnerships, mutate }: { contact: ContactInquiryRow[]; partnerships: PartnershipInquiryRow[]; mutate: (path: string, body: unknown, method?: string) => Promise<boolean> }) {
-  const update = async (kind: 'contact' | 'partnership', id: string, status: string) => { await mutate(`/api/admin/inquiries/${kind}/${id}/status`, { status }, 'PATCH'); };
+function InquiriesPanel({ contact, partnerships, reviews, mutate }: { contact: ContactInquiryRow[]; partnerships: PartnershipInquiryRow[]; reviews: ReviewRow[]; mutate: (path: string, body: unknown, method?: string) => Promise<boolean> }) {
+  const update = async (kind: 'contact' | 'partnership' | 'review', id: string, status: string) => { await mutate(`/api/admin/inquiries/${kind}/${id}/status`, { status }, 'PATCH'); };
   const messageCell = (message: string) => <span title={message} style={{ display: 'inline-block', maxWidth: 360, overflowWrap: 'anywhere' }}>{message.length > 140 ? `${message.slice(0, 140)}…` : message}</span>;
   return <div className="dashboard-stack">
     <section className="dashboard-panel">
@@ -925,6 +926,10 @@ function InquiriesPanel({ contact, partnerships, mutate }: { contact: ContactInq
     <section className="dashboard-panel">
       <PanelHeading title="Partnership inquiries" subtitle="Organisations that proposed a collaboration through the partnership form. Publish no partner claim until the relationship is verified." />
       <div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Organisation</th><th>Type</th><th>Message</th><th>Received</th><th>Status</th><th>Update</th></tr></thead><tbody>{partnerships.length ? partnerships.map((item) => <tr key={item.id}><td><strong>{item.organization}</strong><small className="dashboard-cell-sub">{item.contactName} · {item.email}</small></td><td>{item.partnershipType}</td><td>{messageCell(item.message)}</td><td>{formatDate(item.createdAt)}</td><td><StatusBadge status={item.status} /></td><td><select aria-label={`Update partnership inquiry from ${item.organization}`} value={item.status} onChange={(event) => void update('partnership', item.id, event.target.value)}>{inquiryStatuses.map((status) => <option key={status}>{status}</option>)}</select></td></tr>) : <tr><td colSpan={6} className="dashboard-table-empty">No partnership inquiries have been submitted.</td></tr>}</tbody></table></div>
+    </section>
+    <section className="dashboard-panel">
+      <PanelHeading title="Website reviews" subtitle="Submitted through the public /reviews page. Only reviews set to APPROVED appear publicly, using their chosen display name, rating, topic and review text — never the email address. Read each review in full before approving." />
+      <div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Reviewer</th><th>Rating</th><th>Topic &amp; review (full text)</th><th>Received</th><th>Status</th><th>Update</th></tr></thead><tbody>{reviews.length ? reviews.map((item) => <tr key={item.id}><td><strong>{item.name}</strong><small className="dashboard-cell-sub">{item.email}</small></td><td><span style={{ color: '#a8751a', whiteSpace: 'nowrap' }}>{'★'.repeat(item.rating)}</span><span style={{ color: '#d6d1c4' }}>{'★'.repeat(Math.max(0, 5 - item.rating))}</span><small className="dashboard-cell-sub">{item.rating} / 5</small></td><td><span style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>{item.topic}</span><span style={{ display: 'inline-block', maxWidth: 420, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{item.message}</span></td><td>{formatDate(item.createdAt)}</td><td><StatusBadge status={item.status} /></td><td><select aria-label={`Update review from ${item.name}`} value={item.status} onChange={(event) => void update('review', item.id, event.target.value)}>{inquiryStatuses.map((status) => <option key={status}>{status}</option>)}</select></td></tr>) : <tr><td colSpan={6} className="dashboard-table-empty">No website reviews have been submitted.</td></tr>}</tbody></table></div>
     </section>
   </div>;
 }

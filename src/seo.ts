@@ -1,3 +1,5 @@
+import { faqItems } from './faqData';
+
 const SITE_NAME = 'Elegant Vision Foundation & Charity';
 const DEFAULT_DESCRIPTION = 'Elegant Vision Foundation & Charity (EVFC) works to advance dignity, wellbeing and meaningful opportunity for children, families and communities, with a Nigeria-focused commitment.';
 
@@ -39,9 +41,9 @@ export function applyPageSeo({ title, description, pathname }: { title: string; 
   upsertMeta('meta[property="og:url"]', { property: 'og:url' }, canonical);
   upsertMeta('meta[property="og:title"]', { property: 'og:title' }, title);
   upsertMeta('meta[property="og:description"]', { property: 'og:description' }, description || DEFAULT_DESCRIPTION);
-  upsertMeta('meta[property="og:image"]', { property: 'og:image' }, new URL('/media/humanity-banner.jpg', window.location.origin).href);
+  upsertMeta('meta[property="og:image"]', { property: 'og:image' }, new URL('/media/evfc-volunteers-outreach.jpg', window.location.origin).href);
   upsertMeta('meta[name="twitter:card"]', { name: 'twitter:card' }, 'summary_large_image');
-  upsertMeta('meta[name="twitter:image"]', { name: 'twitter:image' }, new URL('/media/humanity-banner.jpg', window.location.origin).href);
+  upsertMeta('meta[name="twitter:image"]', { name: 'twitter:image' }, new URL('/media/evfc-volunteers-outreach.jpg', window.location.origin).href);
   upsertMeta('meta[name="twitter:title"]', { name: 'twitter:title' }, title);
   upsertMeta('meta[name="twitter:description"]', { name: 'twitter:description' }, description || DEFAULT_DESCRIPTION);
   upsertLink('canonical', canonical);
@@ -54,9 +56,7 @@ export function applyPageSeo({ title, description, pathname }: { title: string; 
     document.head.append(structuredData);
   }
   const organizationId = `${window.location.origin}/#organization`;
-  const schema = {
-    '@context': 'https://schema.org',
-    '@graph': [
+  const graph: Record<string, unknown>[] = [
       {
         '@type': 'NGO',
         '@id': organizationId,
@@ -91,7 +91,24 @@ export function applyPageSeo({ title, description, pathname }: { title: string; 
         about: { '@id': organizationId },
         inLanguage: 'en',
       },
-    ],
-  };
+  ];
+  // Only publish FAQPage markup for the maintained /faq page, matching the visible FAQ entries.
+  if (cleanPath === '/faq') {
+    graph.push({
+      '@type': 'FAQPage',
+      '@id': `${canonical}#faq`,
+      name: title,
+      url: canonical,
+      isPartOf: { '@id': `${window.location.origin}/#website` },
+      about: { '@id': organizationId },
+      inLanguage: 'en',
+      mainEntity: faqItems.map((item) => ({
+        '@type': 'Question',
+        name: item.question,
+        acceptedAnswer: { '@type': 'Answer', text: item.answer },
+      })),
+    });
+  }
+  const schema = { '@context': 'https://schema.org', '@graph': graph };
   structuredData.textContent = JSON.stringify(schema);
 }

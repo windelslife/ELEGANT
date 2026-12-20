@@ -19,7 +19,7 @@ try {
 const routes = [
   '/', '/about', '/mission', '/what-we-do', '/donate', '/impact', '/standing-for-justice',
   '/projects', '/campaigns', '/stories', '/a-call-for-courage', '/volunteer', '/partners',
-  '/leadership', '/fundraise', '/events', '/news', '/gallery', '/contact', '/privacy',
+  '/leadership', '/fundraise', '/events', '/news', '/gallery', '/faq', '/reviews', '/contact', '/privacy',
   '/safeguarding', '/donation-policy',
 ];
 const urls = routes.map((path) => `  <url><loc>${origin}${path}</loc></url>`).join('\n');

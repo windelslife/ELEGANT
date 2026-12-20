@@ -11,6 +11,7 @@ import {
   volunteerInquirySchema,
 } from './inquiry-rules.js';
 import { confirmationUrl, doubleOptInEnabled, newToken } from './newsletter-rules.js';
+import { reviewSubmissionSchema } from './review-rules.js';
 import { sendNewsletterConfirmation } from './email.js';
 
 export const inquiryRouter = Router();
@@ -79,6 +80,27 @@ inquiryRouter.post('/partnerships', inquiryLimiter, async (request, response) =>
     });
     response.status(201).json(inquiryAcceptedResponse);
   } catch { response.status(503).json({ error: 'INQUIRY_SUBMISSION_FAILED' }); }
+});
+
+inquiryRouter.post('/reviews', inquiryLimiter, async (request, response) => {
+  const parsed = reviewSubmissionSchema.safeParse(request.body);
+  if (!parsed.success) { response.status(400).json({ error: 'INVALID_REVIEW_SUBMISSION' }); return; }
+  if (honeypotTripped(parsed.data.website)) { response.status(201).json(inquiryAcceptedResponse); return; }
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'REVIEW_UNAVAILABLE' }); return; }
+  try {
+    await database.review.create({
+      data: {
+        name: parsed.data.name,
+        email: normalizeEmail(parsed.data.email),
+        rating: parsed.data.rating,
+        topic: parsed.data.topic,
+        message: parsed.data.message,
+        consentAt: new Date(),
+      },
+    });
+    response.status(201).json(inquiryAcceptedResponse);
+  } catch { response.status(503).json({ error: 'REVIEW_SUBMISSION_FAILED' }); }
 });
 
 inquiryRouter.post('/newsletter', inquiryLimiter, async (request, response) => {

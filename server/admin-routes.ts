@@ -1,6 +1,7 @@
 import express, { type Request, type Response, type NextFunction } from 'express';
 import { AdminRole, CampaignStatus, CmsArea, ContentStatus, DonationStatus, InquiryStatus, PaymentProvider, type Donation, type Prisma } from '@prisma/client';
 import { z } from 'zod';
+import { nextPublishedAt } from './review-rules.js';
 import { randomUUID } from 'node:crypto';
 import { getPrisma } from './db.js';
 import { requireAdmin, requirePasswordChangeComplete } from './auth-routes.js';
@@ -768,7 +769,7 @@ adminRouter.patch('/volunteers/:id/status', requireTrustedMutation, requirePermi
 });
 
 const inquiryStatusUpdateSchema = z.object({ status: z.nativeEnum(InquiryStatus) }).strict();
-const inquiryKinds = ['contact', 'partnership'] as const;
+const inquiryKinds = ['contact', 'partnership', 'review'] as const;
 
 adminRouter.patch('/inquiries/:kind/:id/status', requireTrustedMutation, requirePermission('content:manage'), async (request, response) => {
   const kind = String(request.params.kind ?? '');
@@ -781,7 +782,8 @@ adminRouter.patch('/inquiries/:kind/:id/status', requireTrustedMutation, require
   const database = getPrisma();
   if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
   const actor = response.locals.adminUser as { id: string };
-  const entityType = kind === 'contact' ? 'ContactInquiry' : 'PartnershipInquiry';
+  const entityType = kind === 'contact' ? 'ContactInquiry' : kind === 'review' ? 'Review' : 'PartnershipInquiry';
+  const action = kind === 'contact' ? 'contact.status_changed' : kind === 'review' ? 'review.status_changed' : 'partnership.status_changed';
   try {
     await database.$transaction(async (transaction) => {
       const data = { status: parsed.data.status, reviewedById: actor.id };
@@ -789,11 +791,20 @@ adminRouter.patch('/inquiries/:kind/:id/status', requireTrustedMutation, require
       if (kind === 'contact') {
         const updated = await transaction.contactInquiry.update({ where: { id: inquiryId }, data, select: { id: true } });
         inquiryIdUpdated = updated.id;
+      } else if (kind === 'review') {
+        const existing = await transaction.review.findUnique({ where: { id: inquiryId }, select: { publishedAt: true } });
+        if (!existing) throw new Error('REVIEW_NOT_FOUND');
+        const updated = await transaction.review.update({
+          where: { id: inquiryId },
+          data: { ...data, publishedAt: nextPublishedAt(parsed.data.status, new Date(), existing.publishedAt) },
+          select: { id: true },
+        });
+        inquiryIdUpdated = updated.id;
       } else {
         const updated = await transaction.partnershipInquiry.update({ where: { id: inquiryId }, data, select: { id: true } });
         inquiryIdUpdated = updated.id;
       }
-      await transaction.auditLog.create({ data: { actorId: actor.id, action: kind === 'contact' ? 'contact.status_changed' : 'partnership.status_changed', entityType, entityId: inquiryIdUpdated, requestId: randomUUID(), details: { status: parsed.data.status } } });
+      await transaction.auditLog.create({ data: { actorId: actor.id, action, entityType, entityId: inquiryIdUpdated, requestId: randomUUID(), details: { status: parsed.data.status } } });
     });
     response.json({ updated: true });
   } catch {
@@ -805,12 +816,13 @@ adminRouter.get('/inquiries', requirePermission('content:manage'), async (_reque
   const database = getPrisma();
   if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
   try {
-    const [contact, partnerships, newsletter] = await Promise.all([
+    const [contact, partnerships, newsletter, reviews] = await Promise.all([
       database.contactInquiry.findMany({ orderBy: { createdAt: 'desc' }, take: 100 }),
       database.partnershipInquiry.findMany({ orderBy: { createdAt: 'desc' }, take: 100 }),
       database.newsletterSubscriber.findMany({ orderBy: { createdAt: 'desc' }, take: 100, select: { email: true, consentAt: true, createdAt: true, unsubscribedAt: true } }),
+      database.review.findMany({ orderBy: { createdAt: 'desc' }, take: 100 }),
     ]);
-    response.json({ contact, partnerships, newsletter });
+    response.json({ contact, partnerships, newsletter, reviews });
   } catch { response.status(503).json({ error: 'INQUIRY_DATA_UNAVAILABLE' }); }
 });
 

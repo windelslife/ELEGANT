@@ -677,9 +677,27 @@ model Project {
   imageUrl    String?       @db.VarChar(1000)
   status      ContentStatus @default(DRAFT)
   publishedAt DateTime?
-  completedAt DateTime?
+  completedAt   DateTime?
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
 
   @@index([status, publishedAt])
+}
+
+model Review {
+  id          String        @id @default(cuid())
+  name        String        @db.VarChar(120)
+  email       String        @db.VarChar(254)
+  rating      Int
+  topic       String        @db.VarChar(80)
+  message     String        @db.Text
+  consentAt   DateTime
+  status      InquiryStatus @default(RECEIVED)
+  publishedAt DateTime?
+  reviewedById String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@index([status, publishedAt])
+  @@index([status, createdAt])
 }

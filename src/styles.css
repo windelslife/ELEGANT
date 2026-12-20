@@ -1981,14 +1981,15 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 .humanity-banner-media {
   position: absolute;
-  inset: 0;
+  inset: 0 0 0 auto;
+  width: min(70%, 1080px);
   pointer-events: none;
 }
 .humanity-banner-media img {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: 76% 24%;
+  object-position: 50% 20%;
   display: block;
 }
 .humanity-banner-fade {
@@ -1997,11 +1998,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   background: linear-gradient(
     90deg,
     #FFFFFF 0%,
-    #FFFFFF 38%,
-    rgba(255, 255, 255, .94) 47%,
-    rgba(255, 255, 255, .62) 56%,
-    rgba(255, 255, 255, .14) 68%,
-    rgba(255, 255, 255, 0) 80%
+    rgba(255, 255, 255, .95) 14%,
+    rgba(255, 255, 255, .55) 28%,
+    rgba(255, 255, 255, 0) 44%
   );
 }
 .humanity-banner-inner {
@@ -2094,16 +2093,20 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 @media (max-width: 960px) {
   .humanity-banner {
-    min-height: 440px;
+    min-height: 480px;
+  }
+  .humanity-banner-media {
+    width: 70%;
+  }
+  .humanity-banner-media img {
+    object-position: 78% 50%;
   }
   .humanity-banner-fade {
     background: linear-gradient(
       90deg,
       #FFFFFF 0%,
-      #FFFFFF 44%,
-      rgba(255, 255, 255, .88) 58%,
-      rgba(255, 255, 255, .36) 76%,
-      rgba(255, 255, 255, .12) 100%
+      rgba(255, 255, 255, .92) 24%,
+      rgba(255, 255, 255, 0) 46%
     );
   }
   .humanity-banner-copy {
@@ -2119,14 +2122,17 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   }
   .humanity-banner-media {
     position: relative;
+    inset: 0;
     order: 2;
-    height: 300px;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 2300 / 1540;
   }
   .humanity-banner-media img {
-    object-position: 62% 20%;
+    object-position: 50% 50%;
   }
   .humanity-banner-fade {
-    background: linear-gradient(180deg, #FFFFFF 0%, rgba(255, 255, 255, .28) 28%, rgba(255, 255, 255, 0) 56%);
+    background: linear-gradient(180deg, #FFFFFF 0%, rgba(255, 255, 255, 0) 5%);
   }
   .humanity-banner-inner {
     order: 1;

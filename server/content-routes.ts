@@ -9,6 +9,7 @@ import { cmsPermissionAllows, storyIsReviewed, storyRevisionSnapshot, storyRevis
 import { getImpactSettings, getImpactStats } from './impact-stats.js';
 import { currencyMeta } from './currency-rules.js';
 import { supportedCurrencyCodes } from './env.js';
+import { publicReviewSelect } from './review-rules.js';
 
 export const adminContentRouter = express.Router();
 export const publicContentRouter = express.Router();
@@ -385,6 +386,23 @@ publicContentRouter.get('/stories', async (_request, response) => {
     response.json({ stories });
   } catch {
     response.status(503).json({ error: 'PUBLIC_CONTENT_UNAVAILABLE' });
+  }
+});
+
+publicContentRouter.get('/reviews', async (_request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  const database = getPrisma();
+  if (!database) { response.status(503).json({ error: 'REVIEWS_UNAVAILABLE' }); return; }
+  try {
+    const reviews = await database.review.findMany({
+      where: { status: 'APPROVED' },
+      orderBy: [{ publishedAt: 'desc' }, { createdAt: 'desc' }],
+      take: 60,
+      select: publicReviewSelect,
+    });
+    response.json({ reviews });
+  } catch {
+    response.status(503).json({ error: 'REVIEWS_UNAVAILABLE' });
   }
 });
 
