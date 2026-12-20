@@ -97,12 +97,12 @@
 }
 
 /* Header, navigation and footer remain readable without turning decorative labels into body copy. */
-.public-site .announcement-bar,
+.public-site .announcement-bar:not(.announcement-bar-animated),
 .public-site .language-chip {
   font-size: var(--supporting-size);
   line-height: 1.4;
 }
-.public-site .announcement-bar {
+.public-site .announcement-bar:not(.announcement-bar-animated) {
   height: auto;
   min-height: 36px;
 }
@@ -320,7 +320,7 @@
     font-size: var(--supporting-size);
     line-height: 1.35;
   }
-  .public-site .announcement-bar {
+  .public-site .announcement-bar:not(.announcement-bar-animated) {
     height: auto;
     min-height: 40px;
     padding-block: 7px;

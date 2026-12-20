@@ -1,8 +1,19 @@
-import { type CSSProperties, FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, FormEvent, type MouseEvent as ReactMouseEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import EvfcLogo from './EvfcLogo';
 import { AdminDashboard, DonorPortal } from './Dashboards';
 import { LeadershipDirectoryPage, LeadershipNotFound, LeadershipProfileLoading, LeadershipProfilePage, LeadershipShowcaseSection, type PublicLeadershipData, type PublicTeamMember } from './LeadershipShowcase';
 import { ImpactSection } from './ImpactSection';
+import { AccessibilityWidget } from './AccessibilityWidget';
+import { DonateModal } from './DonateModal';
+import { ContactDropdown, MAP_EMBED_URL, MAP_EXTERNAL_URL, OFFICE_ADDRESS } from './ContactDropdown';
+import { WorldMapSection } from './WorldMapSection';
+import {
+  type AnnouncementBarConfig,
+  defaultAnnouncementBar,
+  getAnnouncementBarTheme,
+  isExternalAnnouncementLink,
+  isSafeAnnouncementLink,
+} from './announcement-bar';
 import {
   ArrowDownRight,
   ArrowLeft,
@@ -49,24 +60,6 @@ type PublicImpactMetric = { key: string; label: string; value: string; unit: str
 type PublicImpactReport = { id: string; title: string; reportingYear: number; fileUrl: string; reviewedAt: string | null; publishedAt: string | null };
 type PublicImpactData = { metrics: PublicImpactMetric[]; reports: PublicImpactReport[] };
 type PublicNavGroup = { title: string; links: PageLink[] };
-type AnnouncementBarConfig = {
-  enabled: boolean;
-  label: string;
-  messages: string[];
-  textColor: string;
-  backgroundColor: string;
-  direction: 'left' | 'right';
-  durationSeconds: number;
-  heightPx: number;
-  ctaEnabled: boolean;
-  ctaText: string;
-  ctaLink: string;
-  startsAt: string | null;
-  endsAt: string | null;
-  effectiveEnabled?: boolean;
-};
-
-const announcementColorHex: Record<string, string> = { forest: '#123C2E', gold: '#D6B56D', ivory: '#F8F5EE', white: '#FFFFFF' };
 
 type PublicSiteSettings = { announcement?: string; contactEmail?: string; newsletterKicker?: string; newsletterTitle?: string; newsletterDescription?: string; newsletterConsent?: string; announcementBar?: AnnouncementBarConfig | null; brand?: { palette?: string; tagline?: string }; navigation?: { main?: PublicNavGroup[]; footer?: PublicNavGroup[] } };
 
@@ -141,54 +134,67 @@ function Brand({ inverse = false }: { inverse?: boolean }) {
   );
 }
 
-function AnnouncementBar({ message, bar }: { message?: string; bar?: AnnouncementBarConfig | null }) {
-  const animated = Boolean(bar && (bar.effectiveEnabled ?? bar.enabled));
-  if (animated && bar) {
-    const background = announcementColorHex[bar.backgroundColor] || '#123C2E';
-    const color = announcementColorHex[bar.textColor] || '#F8F5EE';
-    const items = bar.messages.length ? bar.messages : ['Humanity Begins with Compassion.'];
-    const starColor = bar.backgroundColor === 'gold' ? (bar.textColor === 'forest' ? '#123C2E' : '#F8F5EE') : '#D6B56D';
-    const trackGroup = (
-      <div className="announcement-group">
-        {items.map((item, index) => (
-          <span className="announcement-item" key={`${index}-${item}`}>
-            <span className="announcement-star" aria-hidden="true" style={{ color: starColor }}>✦</span>
-            {item}
-          </span>
-        ))}
-      </div>
-    );
-    return (
-      <div
-        className="announcement-bar announcement-bar-animated"
-        style={{ background, color, height: bar.heightPx, minHeight: bar.heightPx }}
-        aria-label={`EVFC announcements: ${items.join('. ')}`}
-      >
-        <span className="announcement-label">{bar.label}</span>
-        <div className="announcement-viewport">
-          <div
-            className="announcement-track"
-            aria-hidden="true"
-            style={{ animationDuration: `${bar.durationSeconds}s`, animationDirection: bar.direction === 'right' ? 'reverse' : 'normal' }}
-          >
-            {trackGroup}
-            {trackGroup}
-          </div>
-        </div>
-        {bar.ctaEnabled && bar.ctaText.trim() && bar.ctaLink
-          ? <a className="announcement-cta" href={bar.ctaLink}>{bar.ctaText.trim()} <ArrowRight size={12} strokeWidth={2.2} /></a>
-          : null}
-      </div>
-    );
-  }
-  // Animated bar disabled: fall back to the legacy static message, or hide completely when none is set.
-  if (bar && !message) return null;
+function TopMissionBar({ message }: { message?: string }) {
   return (
-    <div className="announcement-bar">
+    <div className="announcement-bar announcement-bar-top">
       <div className="announcement-inner">
         <span><Sparkles size={14} strokeWidth={1.8} /> {message || 'A vision of hope. A mission of change.'}</span>
         <span className="announcement-location"><Globe2 size={13} strokeWidth={1.8} /> Nigeria-focused · Guided by dignity</span>
       </div>
+    </div>
+  );
+}
+
+function AnnouncementBar({ bar }: { bar?: AnnouncementBarConfig | null }) {
+  const effectiveBar = bar === undefined ? defaultAnnouncementBar : bar;
+  const animated = Boolean(effectiveBar && (effectiveBar.effectiveEnabled ?? effectiveBar.enabled));
+  if (!animated || !effectiveBar) return null;
+  const cleanItems = effectiveBar.messages.map((item) => item.trim()).filter(Boolean);
+  const items = cleanItems.length ? cleanItems : defaultAnnouncementBar.messages;
+  const themeVars = getAnnouncementBarTheme(effectiveBar) as CSSProperties;
+  const showCta = effectiveBar.ctaEnabled && Boolean(effectiveBar.ctaText.trim()) && isSafeAnnouncementLink(effectiveBar.ctaLink);
+  const externalCta = showCta && isExternalAnnouncementLink(effectiveBar.ctaLink);
+  const renderGroup = (suffix: string) => (
+    <div className="announcement-group" key={suffix}>
+      {items.map((item, index) => (
+        <span className="announcement-item" key={`${suffix}-${index}-${item}`}>
+          <span className="announcement-message">{item}</span>
+          <span className="announcement-star" aria-hidden="true">✦</span>
+        </span>
+      ))}
+    </div>
+  );
+  return (
+    <div
+      className="announcement-bar announcement-bar-animated"
+      style={themeVars}
+      role="region"
+      aria-label={`EVFC announcements: ${items.join(' ')}`}
+    >
+      <span className="announcement-label">
+        <span className="announcement-label-dot" aria-hidden="true" />
+        {effectiveBar.label}
+      </span>
+      <div className="announcement-viewport">
+        <div
+          className="announcement-track"
+          aria-hidden="true"
+          style={{ animationDirection: effectiveBar.direction === 'right' ? 'reverse' : 'normal' }}
+        >
+          {renderGroup('primary')}
+          {renderGroup('clone')}
+        </div>
+      </div>
+      {showCta ? (
+        <a
+          className="announcement-cta"
+          href={effectiveBar.ctaLink.trim()}
+          {...(externalCta ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+        >
+          <span>{effectiveBar.ctaText.trim()}</span>
+          <ArrowRight size={12} strokeWidth={2.2} aria-hidden="true" />
+        </a>
+      ) : null}
     </div>
   );
 }
@@ -230,6 +236,8 @@ function SiteHeader({ navigation = defaultMainNavigation }: { navigation?: Publi
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [openNavGroup, setOpenNavGroup] = useState<string | null>(null);
   const navRef = useRef<HTMLElement | null>(null);
+  const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
+  const hasHomeLink = navigation.some((group) => group.title.trim().toLowerCase() === 'home' || (group.links.length === 1 && group.links[0].href === '/'));
   const toggleNavGroup = (title: string) => setOpenNavGroup((current) => current === title ? null : title);
   const closeMenu = () => {
     setMobileMenuOpen(false);
@@ -270,12 +278,27 @@ function SiteHeader({ navigation = defaultMainNavigation }: { navigation?: Publi
       <div className="site-header-inner">
         <Brand />
         <nav ref={navRef} className={`main-nav${mobileMenuOpen ? ' nav-open' : ''}`} aria-label="Main navigation">
+          {!hasHomeLink && (
+            <a
+              className="nav-direct-link"
+              href="/"
+              aria-current={currentPath === '/' ? 'page' : undefined}
+              onClick={closeMenu}
+            >
+              Home
+            </a>
+          )}
           {navigation.map((group) => <NavGroup key={group.title} title={group.title} open={openNavGroup === group.title} onToggle={toggleNavGroup} onNavigate={closeMenu} links={group.links} />)}
+          <ContactDropdown
+            open={openNavGroup === '__contact__'}
+            onOpenChange={(isOpen) => setOpenNavGroup((current) => isOpen ? '__contact__' : current === '__contact__' ? null : current)}
+            onNavigate={closeMenu}
+          />
           <a className="mobile-nav-donate" href="/donate" onClick={closeMenu}>Make a gift <ArrowUpRight size={15} /></a>
         </nav>
         <div className="header-actions">
           <span className="language-chip" aria-label="Current language: English">EN <ChevronDown size={13} /></span>
-          <a className="button button-dark header-donate" href="/donate">Donate <ArrowUpRight size={15} /></a>
+          <a className="button button-dark header-donate" href="/donate" aria-haspopup="dialog">Donate <ArrowUpRight size={15} /></a>
           <button className="menu-toggle" type="button" aria-label={mobileMenuOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={mobileMenuOpen} onClick={toggleMobileMenu}>
             {mobileMenuOpen ? <X size={21} /> : <Menu size={21} />}
           </button>
@@ -312,7 +335,18 @@ function SiteFooter({ contactEmail, footerGroups = defaultFooterNavigation, tagl
         <div className="footer-main page-container footer-main-multipage">
           <div className="footer-brand-col"><Brand inverse /><p>{tagline || <>Hope. Dignity.<br />A better tomorrow.</>}</p><span className="footer-organization-note">We focus on dignity, opportunity and community wellbeing in Nigeria.</span></div>
           {footerGroups.map((group) => <div className="footer-links-col" key={group.title}><span className="footer-heading">{group.title}</span>{group.links.map((link) => <a key={`${link.href}-${link.label}`} href={link.href}>{link.label}</a>)}</div>)}
-          <div className="footer-contact-col"><span className="footer-heading">STAY CONNECTED</span>{contactEmail ? <p>For enquiries, email <a href={`mailto:${contactEmail}`}>{contactEmail}</a>.</p> : <p>Our official contact channels are being confirmed. We will publish them here once approved.</p>}<span className="footer-contact-status"><span /> {contactEmail ? 'CONTACT EMAIL PUBLISHED' : 'CONTACT CHANNELS PENDING'}</span></div>
+          <div className="footer-contact-col">
+            <span className="footer-heading">STAY CONNECTED</span>
+            <p>
+              4C46+V7X, Tai Solarin Ave, Gwarinpa Estate, Abuja 900108, FCT
+            </p>
+            <p className="footer-contact-direct">
+              <a href="tel:+2349048839038">0904 883 9038</a>
+              <br />
+              <a href={`mailto:${contactEmail || 'ngo@elegantcharity.org'}`}>{contactEmail || 'ngo@elegantcharity.org'}</a>
+            </p>
+            <span className="footer-contact-status"><span /> OFFICIAL CONTACT CHANNELS</span>
+          </div>
         </div>
         <div className="footer-bottom page-container"><span>© 2026 ELEGANT VISION FOUNDATION &amp; CHARITY</span><span>Made with care. Built on truth.</span><a href="/admin" className="admin-preview-link">Staff sign-in</a></div>
       </footer>
@@ -343,6 +377,26 @@ function SiteShell({ children }: { children: ReactNode }) {
   const [leadershipMember, setLeadershipMember] = useState<PublicTeamMember | null>(null);
   const [leadershipProfileLoaded, setLeadershipProfileLoaded] = useState(false);
   const [settings, setSettings] = useState<PublicSiteSettings>({});
+  const [donateModalOpen, setDonateModalOpen] = useState(false);
+  const [donateModalAmount, setDonateModalAmount] = useState<number | 'other' | undefined>(undefined);
+
+  const openDonateModal = (preset?: number | 'other') => {
+    setDonateModalAmount(preset);
+    setDonateModalOpen(true);
+  };
+
+  const handlePublicSiteClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (pathname === '/donate') return;
+    const target = event.target instanceof Element ? event.target.closest('a[href]') : null;
+    if (!(target instanceof HTMLAnchorElement)) return;
+    if (target.dataset.donatePage === 'true' || target.target === '_blank') return;
+    const href = target.getAttribute('href') || '';
+    if (href === '/donate' || href.startsWith('/donate?') || href.startsWith('/donate#')) {
+      event.preventDefault();
+      openDonateModal(undefined);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -445,12 +499,15 @@ function SiteShell({ children }: { children: ReactNode }) {
   }, [isLeadershipRoute, isPrivateOrTransactionPage, leadershipSlug, isEventsRoute, eventSlug, pathname, slug]);
 
   return (
-    <div className="public-site" data-theme={settings.brand?.palette || 'forest'}>
+    <div className="public-site" data-theme={settings.brand?.palette || 'forest'} onClick={handlePublicSiteClick}>
       <a className="skip-link" href="#main-content">Skip to content</a>
-      <AnnouncementBar message={settings.announcement} bar={settings.announcementBar} />
+      <AnnouncementBar bar={settings.announcementBar} />
       <SiteHeader navigation={settings.navigation?.main || defaultMainNavigation} />
-      {cmsPage ? pathname === '/' ? <CmsHomePage page={cmsPage} partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : <CmsPublicPage page={cmsPage} /> : cmsArticle ? <CmsPostArticle post={cmsArticle} /> : pathname === '/stories' && cmsStories.length ? <CmsStoriesPage stories={cmsStories} /> : pathname === '/campaigns' && cmsCampaigns.length ? <CmsCampaignsPage campaigns={cmsCampaigns} /> : pathname === '/news' && cmsPosts.length ? <CmsPostsPage posts={cmsPosts} /> : pathname === '/' ? <HomePage partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : pathname === '/leadership' ? <LeadershipDirectoryPage data={leadershipData} /> : pathname === '/impact' ? <ImpactPage impact={impactData} /> : pathname === '/events' ? <EventsPage events={eventsData} /> : pathname.startsWith('/events/') ? eventDetailLoaded ? eventDetail ? <EventDetailPage event={eventDetail} /> : <EventNotFound /> : <EventDetailLoading /> : pathname === '/gallery' ? <GalleryPage images={galleryData} /> : pathname.startsWith('/leadership/') ? leadershipProfileLoaded ? leadershipMember ? <LeadershipProfilePage member={leadershipMember} /> : <LeadershipNotFound /> : <LeadershipProfileLoading /> : children}
+      <TopMissionBar message={settings.announcement} />
+      {cmsPage ? pathname === '/' ? <CmsHomePage page={cmsPage} partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : <CmsPublicPage page={cmsPage} /> : cmsArticle ? <CmsPostArticle post={cmsArticle} /> : pathname === '/stories' && cmsStories.length ? <CmsStoriesPage stories={cmsStories} /> : pathname === '/campaigns' && cmsCampaigns.length ? <CmsCampaignsPage campaigns={cmsCampaigns} /> : pathname === '/news' && cmsPosts.length ? <CmsPostsPage posts={cmsPosts} /> : pathname === '/' ? <HomePage partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} onOpenDonate={openDonateModal} /> : pathname === '/leadership' ? <LeadershipDirectoryPage data={leadershipData} /> : pathname === '/impact' ? <ImpactPage impact={impactData} /> : pathname === '/events' ? <EventsPage events={eventsData} /> : pathname.startsWith('/events/') ? eventDetailLoaded ? eventDetail ? <EventDetailPage event={eventDetail} /> : <EventNotFound /> : <EventDetailLoading /> : pathname === '/gallery' ? <GalleryPage images={galleryData} /> : pathname.startsWith('/leadership/') ? leadershipProfileLoaded ? leadershipMember ? <LeadershipProfilePage member={leadershipMember} /> : <LeadershipNotFound /> : <LeadershipProfileLoading /> : children}
       <SiteFooter contactEmail={settings.contactEmail} footerGroups={settings.navigation?.footer || defaultFooterNavigation} tagline={settings.brand?.tagline} newsletter={{ kicker: settings.newsletterKicker, title: settings.newsletterTitle, description: settings.newsletterDescription, consent: settings.newsletterConsent }} />
+      <DonateModal open={donateModalOpen} initialAmount={donateModalAmount} onClose={() => setDonateModalOpen(false)} />
+      <AccessibilityWidget />
     </div>
   );
 }
@@ -818,7 +875,7 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
             {isSubmitting ? 'Checking payment options…' : paymentConfig === null ? 'Checking online giving…' : !paymentConfig.paymentsEnabled ? 'Online giving unavailable' : !paymentReadyForCurrency ? 'Currency not available' : frequency === 'monthly' && !paymentConfig.recurringEnabled ? 'Monthly giving unavailable' : 'Continue to secure checkout'} <ArrowRight size={17} />
           </button>
           {notice && <p className="donation-status-message" role="status">{notice}</p>}
-          <p className="form-footnote"><LockKeyhole size={13} /> When online giving is available, card details are entered only on the selected payment provider’s checkout ({providerOption?.label ?? 'e.g. Flutterwave, PayPal, Stripe or Paystack'}), never on this website.</p>
+          <p className="form-footnote"><LockKeyhole size={13} /> When online giving is available, card details are entered only on {providerOption ? `${providerOption.label}’s hosted checkout` : 'the selected payment provider’s hosted checkout'}, never on this website.</p>
           <p className="donation-privacy-note">When giving is available, EVFC receives your name (unless you choose anonymity), email, optional phone, gift amount, currency and area preference to set up and record the transaction. {providerOption?.label ?? 'The selected payment provider'} receives the information needed to process checkout. <a href="/privacy">Read our privacy notice status</a>.</p>
         </form>
       </div>
@@ -856,7 +913,7 @@ function StatusNote({ children, tone = 'light' }: { children: ReactNode; tone?: 
   return <div className={`status-note status-note-${tone}`}><span><CircleHelp size={17} /></span><p>{children}</p></div>;
 }
 
-function HomePage({ partnerShowcase = null, leadership = null, news = [] }: { partnerShowcase?: PublicPartnerShowcaseData | null; leadership?: PublicLeadershipData | null; news?: PublicCmsPost[] }) {
+function HomePage({ partnerShowcase = null, leadership = null, news = [], onOpenDonate }: { partnerShowcase?: PublicPartnerShowcaseData | null; leadership?: PublicLeadershipData | null; news?: PublicCmsPost[]; onOpenDonate?: (preset?: number | 'other') => void }) {
   return (
     <main id="main-content" className="home-page">
       <section className="hero" aria-labelledby="hero-title">
@@ -875,6 +932,69 @@ function HomePage({ partnerShowcase = null, leadership = null, news = [] }: { pa
       </section>
 
 
+
+      <section className="humanity-banner" aria-labelledby="humanity-banner-title">
+        <div className="humanity-banner-media" aria-hidden="true">
+          <img src="/media/humanity-banner.jpg" alt="" loading="lazy" />
+          <div className="humanity-banner-fade" />
+        </div>
+        <div className="humanity-banner-inner page-container">
+          <div className="humanity-banner-copy">
+            <p className="humanity-banner-kicker">WE HELP PEOPLE</p>
+            <h2 id="humanity-banner-title">TOGETHER WITH HOPE</h2>
+            <p className="humanity-banner-lead">
+              Focused on dignity, wellbeing, and opportunity in Nigeria, we bring together people, care, and practical vision to support education, health, women and youth empowerment, and community support.
+            </p>
+            <div className="humanity-banner-actions">
+              <a className="humanity-banner-btn humanity-banner-btn-primary" href="/contact">CONTACT US</a>
+              <a className="humanity-banner-btn humanity-banner-btn-outline" href="/campaigns">OUR CAMPAIGNS</a>
+            </div>
+          </div>
+        </div>
+        <span className="humanity-banner-caption">Illustrative image</span>
+      </section>
+
+      <section className="humanity-donate-strip" id="quick-donate" aria-labelledby="quick-donate-title">
+        <div className="page-container">
+          <div className="humanity-donate-bar">
+            <div className="humanity-donate-copy">
+              <p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> QUICK DONATION</p>
+              <h2 id="quick-donate-title">Support dignified action <em>today.</em></h2>
+            </div>
+            <div className="humanity-donate-controls">
+              <div className="humanity-donate-presets" role="group" aria-label="Choose an amount to open the donation pop-up">
+                {([10, 25, 50, 100, 250] as const).map((amount) => (
+                  <button
+                    key={amount}
+                    type="button"
+                    aria-haspopup="dialog"
+                    className={`humanity-donate-chip${amount === 100 ? ' is-featured' : ''}`}
+                    onClick={() => onOpenDonate?.(amount)}
+                  >
+                    ${amount}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  aria-haspopup="dialog"
+                  className="humanity-donate-chip"
+                  onClick={() => onOpenDonate?.('other')}
+                >
+                  Other
+                </button>
+              </div>
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                className="humanity-donate-cta"
+                onClick={() => onOpenDonate?.(100)}
+              >
+                DONATE NOW
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <section className="focus-section section-pad"><div className="section-heading page-container"><div><p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> OUR PRIORITIES</p><h2>What we do starts with <em>people and opportunity.</em></h2></div><p className="section-heading-copy">Our strategic priorities bring together education, health, women and youth empowerment, and social support. We will share programme details and results when they are confirmed and reviewed.</p></div><div className="focus-grid page-container">{causeAreas.map((cause, index) => { const Icon = cause.icon; return <article className={`focus-card${index === 0 ? ' focus-card-large' : ''}`} key={cause.slug}><img src={cause.image || 'https://images.unsplash.com/photo-1559027615-cd4628902d4a?auto=format&fit=crop&w=1100&q=85'} alt={`Illustrative image representing EVFC’s ${cause.title.toLowerCase()} priority`} loading="lazy" /><div className="focus-card-overlay" /><div className="focus-card-top"><span>PRIORITY 0{index + 1}</span><span className="focus-icon"><Icon size={18} /></span></div><div className="focus-card-content"><span className="proposal-label">STRATEGIC PRIORITY</span><h3>{cause.title}</h3><p>{cause.short}</p><a href={`/causes/${cause.slug}`}>Read about this priority <ArrowUpRight size={15} /></a></div></article>; })}</div><div className="focus-disclaimer page-container"><span className="disclaimer-mark"><CircleHelp size={16} /></span><p><strong>Our commitment to clear reporting:</strong> These priorities guide our direction. We will publish programme scope, partners, budgets and results once each has been confirmed and approved for public reporting. <a href="/what-we-do">Explore all our priorities <ArrowRight size={13} /></a></p></div></section>
 
@@ -919,6 +1039,7 @@ function HomePage({ partnerShowcase = null, leadership = null, news = [] }: { pa
       <HomepageNewsSection posts={news} />
 
       <section className="together-section"><div className="together-inner page-container"><div className="together-heading"><div><p className="eyebrow eyebrow-light"><span className="eyebrow-line" /> A BETTER TOMORROW, TOGETHER</p><h2>There is room for <em>every kind of care.</em></h2></div><a href="/fundraise" className="together-explore">See all ways to take part <ArrowRight size={15} /></a></div><div className="involvement-options"><article className="involvement-card"><span className="involvement-icon"><HandHeart size={22} /></span><div><span className="involvement-kicker">LEND YOUR TIME</span><h3>Volunteer</h3><p>Bring your time, skills and perspective to a purpose-led community.</p><a className="involvement-link" href="/volunteer">Explore volunteering <ArrowUpRight size={15} /></a></div></article><article className="involvement-card"><span className="involvement-icon"><Building2 size={22} /></span><div><span className="involvement-kicker">WORK WITH US</span><h3>Partner</h3><p>Explore the possibility of building thoughtful, lasting change together.</p><a className="involvement-link" href="/partners">Explore partnership <ArrowUpRight size={15} /></a></div></article></div><div className="together-bottom"><span>For those who believe a little care can change a lot.</span><a href="/donate">Make a gift <ArrowUpRight size={16} /></a></div></div></section>
+      <WorldMapSection />
       <DirectoryLinks />
     </main>
   );
@@ -1798,19 +1919,56 @@ function GalleryPage({ images = null }: { images?: PublicGalleryImage[] | null }
 function ContactPage() {
   return (
     <main id="main-content" className="inner-page">
-      <PageHero kicker="CONTACT EVFC" crumb="Contact" title={<>A conversation begins <em>with listening.</em></>} description="Send the team a message below. Official contact details are published here once they are confirmed." />
+      <PageHero kicker="CONTACT EVFC" crumb="Contact" title={<>A conversation begins <em>with listening.</em></>} description="Reach the Elegant Vision Foundation & Charity team using the details below, or send a direct message." />
       <section className="page-section">
         <div className="page-container contact-page-grid">
           <div className="contact-info-panel">
             <p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> GET IN TOUCH</p>
-            <h2>We will share our contact details <em>once confirmed.</em></h2>
-            <p>Check the site footer for our current public email. Telephone, office and social media details will be added here only after they are confirmed.</p>
-            <div className="contact-detail-pending"><span><Mail size={18} /></span><div><strong>Email</strong><p>See the footer for our current public email</p></div></div>
-            <div className="contact-detail-pending"><span><Phone size={18} /></span><div><strong>Telephone</strong><p>To be published when confirmed</p></div></div>
-            <div className="contact-detail-pending"><span><MapPin size={18} /></span><div><strong>Office</strong><p>Location details to be published when confirmed</p></div></div>
-            <StatusNote>We publish official contact details only after they have been confirmed.</StatusNote>
+            <h2>We are here to <em>listen and respond.</em></h2>
+            <p>Connect with our team directly by email, telephone, or visit our office in Gwarinpa Estate, Abuja.</p>
+            <div className="contact-detail-pending"><span><Mail size={18} /></span><div><strong>Email</strong><p><a href="mailto:ngo@elegantcharity.org">ngo@elegantcharity.org</a></p></div></div>
+            <div className="contact-detail-pending"><span><Phone size={18} /></span><div><strong>Telephone</strong><p><a href="tel:+2349048839038">0904 883 9038</a></p></div></div>
+            <div className="contact-detail-pending"><span><MapPin size={18} /></span><div><strong>Office</strong><p>4C46+V7X, Tai Solarin Ave, Gwarinpa Estate, Abuja 900108, Federal Capital Territory</p></div></div>
+            <StatusNote>Reach out regarding education, health, women and youth empowerment, partnerships, or volunteering.</StatusNote>
           </div>
           <InterestForm mode="contact" />
+        </div>
+      </section>
+      <section className="contact-map-section" aria-labelledby="contact-map-heading">
+        <div className="page-container">
+          <div className="contact-map-section-head">
+            <div>
+              <p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> FIND OUR OFFICE</p>
+              <h2 id="contact-map-heading">Visit us in <em>Gwarinpa Estate, Abuja.</em></h2>
+            </div>
+            <a
+              href={MAP_EXTERNAL_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="contact-map-section-link"
+            >
+              Open in Google Maps <ArrowUpRight size={15} />
+            </a>
+          </div>
+          <div className="contact-map-frame">
+            <iframe
+              src={MAP_EMBED_URL}
+              title="EVFC office location map — Tai Solarin Ave, Gwarinpa Estate, Abuja"
+              loading="lazy"
+              referrerPolicy="no-referrer-when-downgrade"
+              allowFullScreen
+            />
+            <div className="contact-map-frame-bar">
+              <div>
+                <strong><MapPin size={15} aria-hidden="true" /> Elegant Vision Foundation &amp; Charity</strong>
+                <span>{OFFICE_ADDRESS}</span>
+              </div>
+              <div className="contact-map-frame-contacts">
+                <a href="tel:+2349048839038">0904 883 9038</a>
+                <a href="mailto:ngo@elegantcharity.org">ngo@elegantcharity.org</a>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
     </main>
