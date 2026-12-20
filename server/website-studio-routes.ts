@@ -2323,7 +2323,16 @@ const defaultNavigation = {
 
 publicStudioRouter.get('/settings', async (_request, response) => {
   const database = getPrisma();
-  if (!database) { response.json({ settings: {} }); return; }
+  if (!database) {
+    const announcement = resolveAnnouncementBar(null);
+    response.json({
+      settings: {
+        contactEmail: 'ngo@elegantcharity.org',
+        announcementBar: { ...announcement.config, effectiveEnabled: announcement.effectiveEnabled },
+      },
+    });
+    return;
+  }
   try {
     const records = await database.siteSetting.findMany({ where: { key: { in: ['site.announcement', 'site.contactEmail', 'site.newsletterKicker', 'site.newsletterTitle', 'site.newsletterDescription', 'site.newsletterConsent', 'cms.brand', 'cms.navigation', 'cms.announcementBar'] } }, select: { key: true, value: true } });
     const values = Object.fromEntries(records.map((record) => [record.key, record.value]));
@@ -2333,7 +2342,7 @@ publicStudioRouter.get('/settings', async (_request, response) => {
     response.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     response.json({ settings: {
       announcement: typeof values['site.announcement'] === 'string' ? values['site.announcement'] : '',
-      contactEmail: typeof values['site.contactEmail'] === 'string' ? values['site.contactEmail'] : '',
+      contactEmail: typeof values['site.contactEmail'] === 'string' && values['site.contactEmail'].trim() ? values['site.contactEmail'] : 'ngo@elegantcharity.org',
       newsletterKicker: typeof values['site.newsletterKicker'] === 'string' ? values['site.newsletterKicker'] : '',
       newsletterTitle: typeof values['site.newsletterTitle'] === 'string' ? values['site.newsletterTitle'] : '',
       newsletterDescription: typeof values['site.newsletterDescription'] === 'string' ? values['site.newsletterDescription'] : '',
