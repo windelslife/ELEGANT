@@ -278,6 +278,10 @@ model AdminUser {
   cmsPermissions   CmsPermissionGrant[]
   contentRevisions ContentRevision[]
   uploadedMedia    MediaAsset[]
+  assignedThreads     EmailThread[]
+  authoredNotes       EmailInternalNote[]
+  createdEmailAccounts EmailAccount[]
+  updatedEmailTemplates EmailTemplate[]
 }
 
 model AdminMfaChallenge {
@@ -700,4 +704,227 @@ model Review {
 
   @@index([status, publishedAt])
   @@index([status, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Messages & Email Center: centralized inbox, SMTP/IMAP accounts, templates.
+// Kept separate from donation financial records; never stores card data.
+// ---------------------------------------------------------------------------
+
+enum EmailDirection {
+  INBOUND
+  OUTBOUND
+  DRAFT
+}
+
+enum EmailFolder {
+  INBOX
+  SENT
+  DRAFTS
+  ARCHIVED
+  SPAM
+  TRASH
+}
+
+enum MessageWorkflow {
+  OPEN
+  PENDING_RESPONSE
+  IN_PROGRESS
+  REPLIED
+  RESOLVED
+}
+
+enum MessageSource {
+  CONTACT
+  PARTNERSHIP
+  VOLUNTEER
+  REVIEW
+  DONATION
+  NEWSLETTER
+  WEBSITE
+  IMAP
+  MANUAL
+}
+
+enum EmailSendState {
+  QUEUED
+  SENDING
+  SENT
+  FAILED
+}
+
+enum MailEncryption {
+  SSL
+  STARTTLS
+  NONE
+}
+
+model EmailAccount {
+  id              String         @id @default(cuid())
+  address         String         @unique @db.VarChar(254)
+  displayName     String         @db.VarChar(160)
+  department      String?        @db.VarChar(120)
+  enabled         Boolean        @default(true)
+  isDefault       Boolean        @default(false)
+  fromName        String?        @db.VarChar(160)
+  replyTo         String?        @db.VarChar(254)
+
+  smtpHost        String         @db.VarChar(255)
+  smtpPort        Int            @default(465)
+  smtpEncryption  MailEncryption @default(SSL)
+  smtpUsername    String?        @db.VarChar(254)
+  smtpPasswordEnc String?        @db.VarChar(2048)
+  smtpTimeoutSec  Int            @default(30)
+
+  imapEnabled     Boolean        @default(false)
+  imapHost        String?        @db.VarChar(255)
+  imapPort        Int?           @default(993)
+  imapEncryption  MailEncryption @default(SSL)
+  imapUsername    String?        @db.VarChar(254)
+  imapPasswordEnc String?        @db.VarChar(2048)
+  imapFolder      String         @default("INBOX") @db.VarChar(200)
+  imapLastUid     Int            @default(0)
+
+  lastSyncAt      DateTime?
+  lastSyncError   String?        @db.VarChar(1000)
+  lastTestAt      DateTime?
+  lastTestError   String?        @db.VarChar(1000)
+
+  createdById     String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  createdBy       AdminUser?     @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  messages        EmailMessage[]
+  threads         EmailThread[]
+
+  @@index([enabled])
+}
+
+model EmailThread {
+  id             String           @id @default(cuid())
+  subject        String           @db.VarChar(500)
+  source         MessageSource    @default(WEBSITE)
+  externalKey    String?          @unique @db.VarChar(255)
+  status         MessageWorkflow  @default(OPEN)
+  accountId      String?
+  assignedToId   String?
+  contactEmail   String?          @db.VarChar(254)
+  lastMessageAt  DateTime         @default(now())
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  account        EmailAccount?    @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  assignedTo     AdminUser?       @relation(fields: [assignedToId], references: [id], onDelete: SetNull)
+  messages       EmailMessage[]
+
+  @@index([source, lastMessageAt])
+  @@index([assignedToId, lastMessageAt])
+  @@index([status, lastMessageAt])
+}
+
+model EmailMessage {
+  id               String          @id @default(cuid())
+  threadId         String
+  accountId        String?
+  direction        EmailDirection
+  folder           EmailFolder     @default(INBOX)
+  clientToken      String?         @unique @db.VarChar(64)
+  messageIdHeader  String?         @db.VarChar(500)
+  imapDedupeKey    String?         @unique @db.VarChar(320)
+  inReplyTo        String?         @db.VarChar(500)
+  referencesHeader String?         @db.VarChar(2000)
+  fromName         String?         @db.VarChar(160)
+  fromEmail        String          @db.VarChar(254)
+  toJson           Json
+  ccJson           Json?
+  bccJson          Json?
+  subject          String          @db.VarChar(500)
+  bodyText         String          @db.Text
+  bodyHtml         String?
+  readAt           DateTime?
+  starred          Boolean         @default(false)
+  sendState        EmailSendState?
+  attempts         Int             @default(0)
+  nextAttemptAt    DateTime?
+  lastSendError    String?         @db.VarChar(2000)
+  sentAt           DateTime?
+  receivedAt       DateTime        @default(now())
+  externalAt       DateTime?
+  draftSavedAt     DateTime?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  thread           EmailThread     @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  account          EmailAccount?   @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  attachments      EmailAttachment[]
+  notes            EmailInternalNote[]
+  deliveryLogs     EmailDeliveryLog[]
+
+  @@index([threadId, externalAt])
+  @@index([folder, readAt])
+  @@index([sendState, nextAttemptAt])
+  @@index([direction, receivedAt])
+}
+
+model EmailAttachment {
+  id          String      @id @default(cuid())
+  messageId   String
+  filename    String      @db.VarChar(200)
+  contentType String      @db.VarChar(150)
+  sizeBytes   Int
+  storagePath String      @unique @db.VarChar(600)
+  contentId   String?     @db.VarChar(254)
+  createdAt   DateTime    @default(now())
+
+  message     EmailMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([messageId])
+}
+
+model EmailInternalNote {
+  id        String      @id @default(cuid())
+  messageId String
+  authorId  String?
+  body      String      @db.Text
+  createdAt DateTime    @default(now())
+
+  message   EmailMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  author    AdminUser?   @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([messageId, createdAt])
+}
+
+model EmailTemplate {
+  id          String      @id @default(cuid())
+  key         String      @unique @db.VarChar(100)
+  name        String      @db.VarChar(160)
+  category    String      @default("ACKNOWLEDGEMENT") @db.VarChar(40)
+  subject     String      @db.VarChar(500)
+  bodyText    String      @db.Text
+  bodyHtml    String?
+  description String?     @db.VarChar(320)
+  enabled     Boolean     @default(true)
+  updatedById String?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  updatedBy   AdminUser?  @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([category, enabled])
+}
+
+model EmailDeliveryLog {
+  id         String      @id @default(cuid())
+  messageId  String
+  attempt    Int
+  state      String      @db.VarChar(20)
+  error      String?     @db.VarChar(2000)
+  durationMs Int?
+  createdAt  DateTime    @default(now())
+
+  message    EmailMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([messageId, createdAt])
+  @@index([state, createdAt])
 }

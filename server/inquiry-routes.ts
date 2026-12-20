@@ -13,6 +13,7 @@ import {
 import { confirmationUrl, doubleOptInEnabled, newToken } from './newsletter-rules.js';
 import { reviewSubmissionSchema } from './review-rules.js';
 import { sendNewsletterConfirmation } from './email.js';
+import { captureWebsiteMessage } from './messaging-store.js';
 
 export const inquiryRouter = Router();
 
@@ -25,7 +26,7 @@ inquiryRouter.post('/contact', inquiryLimiter, async (request, response) => {
   const database = getPrisma();
   if (!database) { response.status(503).json({ error: 'INQUIRY_UNAVAILABLE' }); return; }
   try {
-    await database.contactInquiry.create({
+    const created = await database.contactInquiry.create({
       data: {
         fullName: parsed.data.fullName,
         email: normalizeEmail(parsed.data.email),
@@ -34,6 +35,14 @@ inquiryRouter.post('/contact', inquiryLimiter, async (request, response) => {
         consentAt: new Date(),
       },
     });
+    void captureWebsiteMessage({
+      source: 'CONTACT',
+      externalKey: `contact:${created.id}`,
+      fromName: created.fullName,
+      fromEmail: created.email,
+      subject: created.topic,
+      bodyText: created.message,
+    }).catch(() => undefined);
     response.status(201).json(inquiryAcceptedResponse);
   } catch { response.status(503).json({ error: 'INQUIRY_SUBMISSION_FAILED' }); }
 });
@@ -45,7 +54,7 @@ inquiryRouter.post('/volunteers', inquiryLimiter, async (request, response) => {
   const database = getPrisma();
   if (!database) { response.status(503).json({ error: 'INQUIRY_UNAVAILABLE' }); return; }
   try {
-    await database.volunteerApplication.create({
+    const created = await database.volunteerApplication.create({
       data: {
         fullName: parsed.data.fullName,
         email: normalizeEmail(parsed.data.email),
@@ -57,6 +66,20 @@ inquiryRouter.post('/volunteers', inquiryLimiter, async (request, response) => {
         consentAt: new Date(),
       },
     });
+    void captureWebsiteMessage({
+      source: 'VOLUNTEER',
+      externalKey: `volunteer:${created.id}`,
+      fromName: created.fullName,
+      fromEmail: created.email,
+      subject: `Volunteer application — ${created.interestArea}`,
+      bodyText: [
+        `Interest area: ${created.interestArea}`,
+        created.phone ? `Phone: ${created.phone}` : null,
+        created.location ? `Location: ${created.location}` : null,
+        created.skills ? `Skills: ${created.skills}` : null,
+        created.availability ? `Availability: ${created.availability}` : null,
+      ].filter((line) => line !== null).join('\n').trim() || `Volunteer application from ${created.fullName}.`,
+    }).catch(() => undefined);
     response.status(201).json(inquiryAcceptedResponse);
   } catch { response.status(503).json({ error: 'INQUIRY_SUBMISSION_FAILED' }); }
 });
@@ -68,7 +91,7 @@ inquiryRouter.post('/partnerships', inquiryLimiter, async (request, response) =>
   const database = getPrisma();
   if (!database) { response.status(503).json({ error: 'INQUIRY_UNAVAILABLE' }); return; }
   try {
-    await database.partnershipInquiry.create({
+    const created = await database.partnershipInquiry.create({
       data: {
         organization: parsed.data.organization,
         contactName: parsed.data.contactName,
@@ -78,6 +101,14 @@ inquiryRouter.post('/partnerships', inquiryLimiter, async (request, response) =>
         consentAt: new Date(),
       },
     });
+    void captureWebsiteMessage({
+      source: 'PARTNERSHIP',
+      externalKey: `partnership:${created.id}`,
+      fromName: `${created.contactName} (${created.organization})`,
+      fromEmail: created.email,
+      subject: `Partnership inquiry — ${created.organization}`,
+      bodyText: `Partnership type: ${created.partnershipType}\nOrganisation: ${created.organization}\n\n${created.message}`,
+    }).catch(() => undefined);
     response.status(201).json(inquiryAcceptedResponse);
   } catch { response.status(503).json({ error: 'INQUIRY_SUBMISSION_FAILED' }); }
 });
@@ -89,7 +120,7 @@ inquiryRouter.post('/reviews', inquiryLimiter, async (request, response) => {
   const database = getPrisma();
   if (!database) { response.status(503).json({ error: 'REVIEW_UNAVAILABLE' }); return; }
   try {
-    await database.review.create({
+    const created = await database.review.create({
       data: {
         name: parsed.data.name,
         email: normalizeEmail(parsed.data.email),
@@ -99,6 +130,14 @@ inquiryRouter.post('/reviews', inquiryLimiter, async (request, response) => {
         consentAt: new Date(),
       },
     });
+    void captureWebsiteMessage({
+      source: 'REVIEW',
+      externalKey: `review:${created.id}`,
+      fromName: created.name,
+      fromEmail: created.email,
+      subject: `Website review — ${created.topic}`,
+      bodyText: `Rating: ${created.rating}/5\nTopic: ${created.topic}\n\n${created.message}`,
+    }).catch(() => undefined);
     response.status(201).json(inquiryAcceptedResponse);
   } catch { response.status(503).json({ error: 'REVIEW_SUBMISSION_FAILED' }); }
 });

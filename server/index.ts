@@ -20,6 +20,8 @@ import { adminRouter } from './admin-routes.js';
 import { donorRouter } from './donor-routes.js';
 import { adminContentRouter, publicContentRouter } from './content-routes.js';
 import { adminStudioRouter, publicStudioRouter, publishDueWebsiteContent } from './website-studio-routes.js';
+import { messagesRouter } from './messaging-routes.js';
+import { startMessagingWorkers } from './messaging-workers.js';
 
 const app = express();
 const port = Number(process.env.API_PORT || 4174);
@@ -187,6 +189,9 @@ app.post('/api/payments/paystack/webhook', webhookLimiter, express.raw({ type: '
 });
 
 app.use('/api/payments', gatewayWebhookRouter);
+// The Messages & Email Center accepts larger JSON bodies (base64 attachments)
+// and parses before the global 128kb limit applies.
+app.use('/api/admin/messages', (_request, response, next) => { response.setHeader('Cache-Control', 'no-store'); next(); }, express.json({ limit: '8mb', strict: true }), messagesRouter);
 app.use(express.json({ limit: '128kb', strict: true }));
 
 app.use('/api/auth', (_request, response, next) => { response.setHeader('Cache-Control', 'no-store'); next(); }, authRouter);
@@ -206,6 +211,10 @@ void publishDueWebsiteContent().catch(() => undefined);
 const exchangeRateTimer = setInterval(() => { void refreshExchangeRates().catch(() => undefined); }, 30 * 60_000);
 exchangeRateTimer.unref();
 void refreshExchangeRates().catch(() => undefined);
+
+// Messages & Email Center: outbound delivery pump, IMAP synchronization and
+// default template seeding (all idempotent, all database-driven).
+startMessagingWorkers();
 
 app.post('/api/donations', donationLimiter, async (request, response) => {
   const body = typeof request.body === 'object' && request.body !== null ? request.body as Record<string, unknown> : {};

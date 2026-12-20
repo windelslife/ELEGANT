@@ -11,6 +11,11 @@ export type AdminPermission =
   | 'newsletter:export'
   | 'volunteers:manage'
   | 'team:manage'
+  | 'messages:read'
+  | 'messages:send'
+  | 'messages:manage'
+  | 'messages:settings'
+  | 'messages:templates'
   | 'audit:read';
 
 const permissionRoles: Record<AdminPermission, readonly AdminRole[]> = {
@@ -24,6 +29,14 @@ const permissionRoles: Record<AdminPermission, readonly AdminRole[]> = {
   'newsletter:export': [AdminRole.SUPER_ADMIN, AdminRole.ADMINISTRATOR],
   'volunteers:manage': [AdminRole.SUPER_ADMIN, AdminRole.ADMINISTRATOR, AdminRole.VOLUNTEER_COORDINATOR],
   'team:manage': [AdminRole.SUPER_ADMIN],
+  // Messages & Email Center. FINANCE_OFFICER and VOLUNTEER_COORDINATOR receive a
+  // server-enforced source scope (donation / volunteer threads, plus anything
+  // explicitly assigned to them) rather than the full inbox.
+  'messages:read': [AdminRole.SUPER_ADMIN, AdminRole.ADMINISTRATOR, AdminRole.FINANCE_OFFICER, AdminRole.VOLUNTEER_COORDINATOR],
+  'messages:send': [AdminRole.SUPER_ADMIN, AdminRole.ADMINISTRATOR, AdminRole.FINANCE_OFFICER, AdminRole.VOLUNTEER_COORDINATOR],
+  'messages:manage': [AdminRole.SUPER_ADMIN, AdminRole.ADMINISTRATOR],
+  'messages:settings': [AdminRole.SUPER_ADMIN],
+  'messages:templates': [AdminRole.SUPER_ADMIN, AdminRole.ADMINISTRATOR],
   'audit:read': [AdminRole.SUPER_ADMIN, AdminRole.AUDITOR],
 };
 

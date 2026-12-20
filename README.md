@@ -92,6 +92,27 @@ The public site has shared navigation and separate page routes:
 
 The API validates amounts and currencies server-side, converts values to minor units, rate-limits public payment and authentication endpoints, and stores no card data. Payment status is never inferred from a browser redirect alone. Paystack currency eligibility depends on EVFC’s account configuration; `PAYSTACK_SUPPORTED_CURRENCIES` defaults to `NGN,GHS,KES,ZAR`.
 
+## Messages & Email Center
+
+A centralized, professional inbox built into the Super Admin and Administrator workspace (`Messages` in the sidebar), so routine correspondence is handled on the site instead of cPanel Webmail or a separate mail client.
+
+**What it does**
+
+- **One inbox for every channel.** Website contact, partnership, volunteer and review submissions are captured into conversation threads automatically; incoming email sent straight to EVFC mailboxes arrives through IMAP synchronization. Each conversation shows sender, subject, body, received time, source, assignee, workflow status, attachment indicators and full history.
+- **Reply for real, from the dashboard.** Compose, reply, reply-all and forward with To/Cc/Bcc, rich-text bodies, templates, drafts and attachments. Outbound mail is queued in the database and delivered by a background worker over the configured SMTP server (cPanel or VPS), with exponential-backoff retries, a per-attempt delivery log, and visible failure states plus manual retry. Replies carry `Message-ID`/`In-Reply-To`/`References` threading headers and a plain-text alternative.
+- **Mailbox accounts & mailboxes** (Super Admin): one record per EVFC address (`info@`, `donations@`, `partnerships@`, …) with SMTP (SSL/STARTTLS/none), IMAP folder mapping, enable/disable, default-sender selection, connection tests for SMTP and IMAP, sync status, last-sync time and connection errors. Passwords are AES-256-GCM encrypted at rest (`EMAIL_ENCRYPTION_KEY`, falling back to `DATABASE_URL`), write-only in the API, and never returned to the browser.
+- **Incoming synchronization.** IMAP runs on a background timer (every 5 minutes and on boot) plus an on-demand *Sync mail* action — not only when someone opens the dashboard. Imports are idempotent: a unique (account, folder, UID) key plus Message-ID checks prevent duplicates, thread relationships follow `In-Reply-To`/`References` with a subject+sender fallback, attachments are copied to private storage with an executable/HTML/SVG blocklist, and read-status changes are pushed back as `\Seen` on a best-effort basis.
+- **Templates, signature and staff alerts.** Editable acknowledgement/transactional/marketing templates with `{{variable}}` placeholders (seeded once, never overwritten after editing), a configurable default signature, and opt-in staff notification emails for new messages, assignments, dashboard replies and confirmed donations.
+- **Workflow.** Inbox / Unread / Starred / Sent / Drafts / Archived / Spam / Trash / All / Assigned-to-me folders, star and read toggles, workflow statuses (Open, Pending response, In progress, Replied, Resolved), assignment to staff, internal notes (staff-only — never included in outbound email), draft editing and deletion, and authenticated attachment downloads.
+
+**Roles (server-enforced):** Super Admin and Administrator see the whole inbox; Finance Officer sees donation-sourced conversations plus anything assigned to them; Volunteer Coordinator sees volunteer-sourced conversations plus assignments. Mailbox/SMTP/IMAP configuration and delivery logs are Super Admin only; templates are Super Admin/Administrator. Mutations require a trusted `Origin` and every sensitive action is written to the audit log.
+
+**API surface** (all under `/api/admin/messages`, session-authenticated): `GET bootstrap`, `GET threads`, `GET threads/:id`, `POST send` (compose/reply/forward/draft with client-token idempotency), `PATCH messages/:id` (star/read), `POST messages/:id/retry`, `PATCH threads/:id` (status/assignee), `PATCH threads/:id/folder`, `POST messages/:id/notes`, `DELETE messages/:id` (drafts), `GET messages/:id/attachments/:attachmentId`, accounts CRUD + `POST accounts/test` + `POST sync`, templates CRUD + preview, notifications and signature settings, `GET logs`.
+
+**Deliverability.** The dashboard records provider acceptance only — never inbox delivery the provider does not report. Before enabling a real domain, publish SPF, DKIM and DMARC records for the cPanel/VPS mail host and set rDNS on VPS hosting; the Settings tab carries the checklist.
+
+**Sandbox verification.** The acceptance flow is proven end-to-end against a local SMTP sink: form submission → inbox → dashboard reply → real SMTP delivery to the recipient address with threading headers → conversation history, plus SMTP connection testing, duplicate-send and duplicate-import prevention, role/origin denial, draft lifecycle and the IMAP import pipeline (fixture emails through the same parse/store/dedupe path as live sync, UID and Message-ID dedupe). Live IMAP retrieval against a real mailbox still requires EVFC's actual mailbox credentials and is not claimable until exercised against the production mail host.
+
 ## Multi-currency giving
 
 EVFC accepts gifts in **NGN (₦), KES (KSh), GHS (GH₵), ZAR (R), USD ($), GBP (£), EUR (€) and CAD (C$)**. African local currencies sit at the front of the checkout selector, and the form suggests the donor's local currency from their timezone/language against the Super Admin country map (or the configured default) until the donor chooses manually.
@@ -132,6 +153,14 @@ npm run build
 npm run typecheck:api
 npm run test:api
 npm audit
+```
+
+The Messages & Email Center acceptance harness runs against the live dev API and database with a local SMTP capture server:
+
+```sh
+node scripts/smtp-sink.mjs &     # accepts SMTP on 127.0.0.1:2525, logs to data/e2e-sink.ndjson
+npx tsx scripts/e2e-cleanup.ts   # optional: reset harness-created records
+npx tsx scripts/e2e-messages.ts  # 29-check end-to-end acceptance run
 ```
 
 ## Secure dashboards and private deployment setup

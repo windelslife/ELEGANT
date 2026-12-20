@@ -11,6 +11,7 @@ import { applyEnabledCurrencies, normalizeCurrencySettings } from './currency-ru
 import { snapshotDonationReporting } from './exchange-rates.js';
 import { invalidateImpactStats } from './impact-stats.js';
 import { sendDonationReceipt } from './email.js';
+import { notifyStaff } from './messaging-store.js';
 
 type Database = Prisma.TransactionClient;
 
@@ -325,6 +326,11 @@ export async function confirmDonationSuccess(
     reference: updated.reference,
     provider: providerMeta[donation.provider as ProviderId]?.label ?? donation.provider,
     confirmedAt,
+  }).catch(() => undefined);
+  // Staff alert through the Messages & Email Center notification settings.
+  void notifyStaff('donation', {
+    subject: `Donation confirmed — ${updated.reference}`.slice(0, 500),
+    bodyText: `A donation was confirmed in the EVFC ledger.\n\nReference: ${updated.reference}\nReceipt: ${receiptNumber}\nAmount: ${amountLabel(updated.amountMinor, updated.currency)}\nProvider: ${providerMeta[donation.provider as ProviderId]?.label ?? donation.provider}\nDonor: ${updated.anonymous ? 'Anonymous' : updated.donor.email}\nConfirmed: ${confirmedAt.toISOString()}`,
   }).catch(() => undefined);
   // Stamp the reporting-currency conversion from the cached rate snapshot (no network in webhook transactions).
   await snapshotDonationReporting(database, updated, { allowRefresh: false }).catch(() => undefined);
