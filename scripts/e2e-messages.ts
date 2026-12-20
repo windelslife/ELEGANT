@@ -543,6 +543,46 @@ async function main() {
   const scheduledFolderAfter = await api<{ threads: { id: string }[] }>('/api/admin/messages/threads?folder=scheduled', { cookie: saCookie });
   check('delivered message leaves the Scheduled folder', !scheduledFolderAfter.payload.threads.some((thread) => thread.id === scheduled.payload.threadId));
 
+  console.log('13. Spam & Trash lifecycle');
+  const probeCapture = await captureWebsiteMessage({
+    source: 'CONTACT',
+    externalKey: 'e2e:spam-trash-probe',
+    fromName: 'Trash Probe',
+    fromEmail: 'probe@example.org',
+    subject: 'Spam trash probe',
+    bodyText: 'This conversation exercises spam, trash and permanent deletion.',
+  });
+  const probeThread = probeCapture
+    ? (await api<{ thread: { id: string } }>(`/api/admin/messages/threads/${probeCapture.threadId}`, { cookie: saCookie })).payload.thread.id
+    : null;
+  check('probe conversation exists for the lifecycle test', Boolean(probeThread));
+
+  if (probeThread) {
+    await api('/api/admin/messages/threads/bulk', { method: 'POST', cookie: saCookie, body: { action: 'spam', threadIds: [probeThread] } });
+    const spamFolder = await api<{ threads: { id: string }[] }>('/api/admin/messages/threads?folder=spam', { cookie: saCookie });
+    const inboxAfterSpam = await api<{ threads: { id: string }[] }>('/api/admin/messages/threads?folder=inbox', { cookie: saCookie });
+    check('report spam moves the conversation into the Spam folder', spamFolder.payload.threads.some((thread) => thread.id === probeThread)
+      && !inboxAfterSpam.payload.threads.some((thread) => thread.id === probeThread));
+
+    await api('/api/admin/messages/threads/bulk', { method: 'POST', cookie: saCookie, body: { action: 'unspam', threadIds: [probeThread] } });
+    const inboxAfterUnspam = await api<{ threads: { id: string }[] }>('/api/admin/messages/threads?folder=inbox', { cookie: saCookie });
+    check('not-spam returns the conversation to the inbox', inboxAfterUnspam.payload.threads.some((thread) => thread.id === probeThread));
+
+    await api('/api/admin/messages/threads/bulk', { method: 'POST', cookie: saCookie, body: { action: 'trash', threadIds: [probeThread] } });
+    const trashFolder = await api<{ threads: { id: string }[] }>('/api/admin/messages/threads?folder=trash', { cookie: saCookie });
+    check('delete moves the conversation into Trash', trashFolder.payload.threads.some((thread) => thread.id === probeThread));
+
+    const premature = await api('/api/admin/messages/threads/bulk', { method: 'POST', cookie: saCookie, body: { action: 'deleteForever', threadIds: ['nonexistent-thread-id'] } });
+    check('permanent deletion validates its targets (404)', premature.status === 404, `got ${premature.status}`);
+
+    const destroyed = await api('/api/admin/messages/threads/bulk', { method: 'POST', cookie: saCookie, body: { action: 'deleteForever', threadIds: [probeThread] } });
+    const goneDetail = await api(`/api/admin/messages/threads/${probeThread}`, { cookie: saCookie });
+    const trashAfterDestroy = await api<{ threads: { id: string }[] }>('/api/admin/messages/threads?folder=trash', { cookie: saCookie });
+    check('delete forever permanently removes the conversation', destroyed.status === 200
+      && goneDetail.status === 404
+      && !trashAfterDestroy.payload.threads.some((thread) => thread.id === probeThread), `destroy=${destroyed.status} detail=${goneDetail.status}`);
+  }
+
   console.log(`\nE2E RESULT: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exitCode = 1;
   await database.$disconnect();

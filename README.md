@@ -118,7 +118,7 @@ A centralized, professional inbox built into the Super Admin and Administrator w
 
 **Deliverability.** The dashboard records provider acceptance only — never inbox delivery the provider does not report. Before enabling a real domain, publish SPF, DKIM and DMARC records for the cPanel/VPS mail host and set rDNS on VPS hosting; the Settings tab carries the checklist.
 
-**Sandbox verification.** The 62-check acceptance flow is proven end-to-end against a local SMTP sink: form submission → inbox → dashboard reply → real SMTP delivery to the recipient address with threading headers → conversation history; SMTP connection testing; duplicate-send and duplicate-import prevention; labels (create/apply/filter/search/rename), starring, snooze leave-and-return with the background release job, archive/move, category rules routing a fixture sender to the Promotions tab plus administrator override, the search DSL, scheduled send delivering exactly on time (and cancellation back to Drafts), role/origin denial on every new endpoint, the draft lifecycle, the newsletter-subscriptions view and the IMAP import pipeline (fixture emails through the same parse/store/dedupe path as live sync, UID and Message-ID dedupe). Live IMAP retrieval against a real mailbox still requires EVFC's actual mailbox credentials and is not claimable until exercised against the production mail host.
+**Sandbox verification.** The 68-check acceptance flow is proven end-to-end against a local SMTP sink: form submission → inbox → dashboard reply → real SMTP delivery to the recipient address with threading headers → conversation history; SMTP connection testing; duplicate-send and duplicate-import prevention; labels (create/apply/filter/search/rename), starring, snooze leave-and-return with the background release job, archive/move, spam → not-spam → trash → delete-forever, category rules routing a fixture sender to the Promotions tab plus administrator override, the search DSL, scheduled send delivering exactly on time (and cancellation back to Drafts), role/origin denial on every new endpoint, the draft lifecycle, the newsletter-subscriptions view and the IMAP import pipeline (fixture emails through the same parse/store/dedupe path as live sync, UID and Message-ID dedupe). A separate jsdom UI smoke run mounts the real React panel and drives 48 DOM assertions (sidebar, tabs, rows, toolbar, snooze menu, compose flow, folder navigation) with zero runtime errors. Live IMAP retrieval against a real mailbox still requires EVFC's actual mailbox credentials and is not claimable until exercised against the production mail host.
 
 ## Multi-currency giving
 
@@ -167,7 +167,8 @@ The Messages & Email Center acceptance harness runs against the live dev API and
 ```sh
 node scripts/smtp-sink.mjs &     # accepts SMTP on 127.0.0.1:2525, logs to data/e2e-sink.ndjson
 npx tsx scripts/e2e-cleanup.ts   # optional: reset harness-created records
-npx tsx scripts/e2e-messages.ts  # 62-check end-to-end acceptance run
+npx tsx scripts/e2e-messages.ts  # 68-check end-to-end acceptance run
+npx tsx scripts/smoke-messages-ui.tsx  # 48-check jsdom UI smoke (no servers needed)
 ```
 
 ## Secure dashboards and private deployment setup
