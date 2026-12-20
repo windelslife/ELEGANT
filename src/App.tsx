@@ -1,5 +1,6 @@
 import { type CSSProperties, FormEvent, type MouseEvent as ReactMouseEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import EvfcLogo from './EvfcLogo';
+import { applyPageSeo } from './seo';
 import { AdminDashboard, DonorPortal } from './Dashboards';
 import { LeadershipDirectoryPage, LeadershipNotFound, LeadershipProfileLoading, LeadershipProfilePage, LeadershipShowcaseSection, type PublicLeadershipData, type PublicTeamMember } from './LeadershipShowcase';
 import { ImpactSection } from './ImpactSection';
@@ -516,9 +517,7 @@ function CmsHomePage({ page, partnerShowcase, leadership, news }: { page: Public
   const title = page.title || 'Hope. Dignity. A better tomorrow.';
   const introduction = page.content.introduction?.trim() || 'We focus on dignity, wellbeing and opportunity for children, families and communities in Nigeria.';
   useEffect(() => {
-    document.title = page.metaTitle || `${page.title} — EVFC`;
-    const description = document.querySelector<HTMLMetaElement>('meta[name="description"]');
-    if (description) description.content = page.metaDescription || introduction;
+    applyPageSeo({ title: page.metaTitle || `${page.title} — EVFC`, description: page.metaDescription || introduction, pathname: window.location.pathname });
   }, [introduction, page]);
   return <main id="main-content" className="cms-home-page"><section className="cms-home-hero"><div className="page-container"><p className="eyebrow eyebrow-light"><span className="eyebrow-line" /> ELEGANT VISION FOUNDATION &amp; CHARITY</p><h1>{title}</h1><p>{introduction}</p><div className="hero-actions"><a className="button button-gold" href="/donate">Be part of the change <ArrowUpRight size={16} /></a><a className="button button-outline-light" href="/about">Discover EVFC <ArrowRight size={15} /></a></div></div></section><section className="page-section"><div className="page-container cms-public-content">{page.content.sections?.map((section, index) => <CmsSection key={`${page.slug}-${index}`} section={section} fallbackTitle={page.title} />)}</div></section><PartnerShowcaseSection data={partnerShowcase} /><LeadershipShowcaseSection data={leadership} /><HomepageNewsSection posts={news} /></main>;
 }
@@ -574,13 +573,7 @@ function CmsPublicPage({ page }: { page: PublicCmsPage }) {
   useEffect(() => {
     const title = page.metaTitle || `${page.title} — EVFC`;
     const descriptionText = page.metaDescription || introduction;
-    document.title = title;
-    const description = document.querySelector<HTMLMetaElement>('meta[name="description"]');
-    if (description) description.content = descriptionText;
-    const openGraphTitle = document.querySelector<HTMLMetaElement>('meta[property="og:title"]');
-    if (openGraphTitle) openGraphTitle.content = title;
-    const openGraphDescription = document.querySelector<HTMLMetaElement>('meta[property="og:description"]');
-    if (openGraphDescription) openGraphDescription.content = descriptionText;
+    applyPageSeo({ title, description: descriptionText, pathname: window.location.pathname });
   }, [introduction, page]);
   return <main id="main-content" className="inner-page cms-public-page"><PageHero kicker="FROM EVFC" crumb={page.title} title={page.title} description={introduction} /><section className="page-section"><div className="page-container cms-public-content">{page.content.sections?.map((section, index) => <CmsSection key={`${page.slug}-${index}`} section={section} fallbackTitle={page.title} />)}</div></section></main>;
 }
@@ -616,7 +609,7 @@ function getCmsEmbedUrl(value: string) {
 }
 
 function CmsPostsPage({ posts }: { posts: PublicCmsPost[] }) {
-  useEffect(() => { document.title = 'News & Articles — EVFC'; }, []);
+  useEffect(() => { applyPageSeo({ title: 'News & Articles — EVFC', description: 'Read verified news and updates from Elegant Vision Foundation & Charity.', pathname: window.location.pathname }); }, []);
   return <main id="main-content" className="inner-page cms-public-page"><PageHero kicker="NEWS &amp; ARTICLES" crumb="News" title={<>Updates with <em>purpose.</em></>} description="Read verified news and updates from Elegant Vision Foundation & Charity." /><section className="page-section"><div className="page-container cms-news-grid">{posts.map((post) => <article className="cms-news-card" key={post.slug}>{post.imageUrl && <a href={`/news/${post.slug}`}><img src={post.imageUrl} alt={post.imageAlt || ''} loading="lazy" referrerPolicy="no-referrer" /></a>}<div><span className="proposal-label proposal-label-green">{post.categoryName || 'EVFC UPDATE'}</span><h2><a href={`/news/${post.slug}`}>{post.title}</a></h2><p className="cms-news-excerpt">{post.excerpt}</p><a className="text-link" href={`/news/${post.slug}`}>Read article <ArrowRight size={14} /></a></div></article>)}</div></section></main>;
 }
 
@@ -628,9 +621,7 @@ function HomepageNewsSection({ posts }: { posts: PublicCmsPost[] }) {
 function CmsPostArticle({ post }: { post: PublicCmsPost }) {
   const description = post.metaDescription || post.excerpt;
   useEffect(() => {
-    document.title = post.metaTitle || `${post.title} — EVFC`;
-    const meta = document.querySelector<HTMLMetaElement>('meta[name="description"]');
-    if (meta) meta.content = description;
+    applyPageSeo({ title: post.metaTitle || `${post.title} — EVFC`, description, pathname: window.location.pathname });
   }, [description, post]);
   return <main id="main-content" className="inner-page cms-public-page"><PageHero kicker={post.categoryName || 'EVFC NEWS'} crumb="News article" title={post.title} description={post.excerpt} /><section className="page-section"><article className="page-container cms-news-article">{post.imageUrl && <img src={post.imageUrl} alt={post.imageAlt || ''} loading="lazy" referrerPolicy="no-referrer" />}<div className="cms-news-article-meta"><span>{post.categoryName || 'EVFC UPDATE'}</span>{post.publishedAt && <time dateTime={post.publishedAt}>{new Intl.DateTimeFormat('en-NG', { dateStyle: 'long' }).format(new Date(post.publishedAt))}</time>}</div>{post.body.split(/\n+/).map((paragraph, index) => paragraph.trim() ? <p key={index}>{paragraph.trim()}</p> : null)}<a className="text-link" href="/news"><ArrowLeft size={14} /> Back to News &amp; Articles</a></article></section></main>;
 }
@@ -1440,7 +1431,7 @@ function ProjectDetailPage({ slug }: { slug: string }) {
     return () => { active = false; };
   }, [slug]);
   useEffect(() => {
-    if (project) document.title = `${project.title} — EVFC`;
+    if (project) applyPageSeo({ title: `${project.title} — EVFC`, description: project.summary, pathname: window.location.pathname });
   }, [project]);
   if (project === undefined) {
     return (
@@ -2358,13 +2349,7 @@ function App() {
   useEffect(() => {
     const title = pageTitles[pathname] || (causePage ? `${causePage.title} — EVFC` : isProjectProfile ? 'Project profile — EVFC' : 'Page not found — EVFC');
     const descriptionText = pageDescriptions[pathname] || causePage?.short || (isProjectProfile ? 'A published EVFC project profile.' : 'This address does not match a page in the EVFC website.');
-    document.title = title;
-    const description = document.querySelector<HTMLMetaElement>('meta[name="description"]');
-    if (description) description.content = descriptionText;
-    const openGraphTitle = document.querySelector<HTMLMetaElement>('meta[property="og:title"]');
-    if (openGraphTitle) openGraphTitle.content = title;
-    const openGraphDescription = document.querySelector<HTMLMetaElement>('meta[property="og:description"]');
-    if (openGraphDescription) openGraphDescription.content = descriptionText;
+    applyPageSeo({ title, description: descriptionText, pathname });
   }, [pathname]);
 
   if (pathname === '/admin') return <AdminDashboard />;

@@ -1,0 +1,26 @@
+# Elegant Vision Foundation & Charity (EVFC)
+
+> EVFC is a Nigeria-focused foundation and charity committed to dignity, wellbeing and meaningful opportunity for children, families and communities.
+
+## About
+
+EVFC's public website describes its mission, program priorities, accountability commitments, leadership, and ways to connect or support its work. The organization is based in Abuja, Federal Capital Territory, Nigeria.
+
+## Key pages
+
+- [Home](/): Overview of EVFC.
+- [About EVFC](/about): Purpose, values and priorities.
+- [Mission and vision](/mission): EVFC's mission and the future it works toward.
+- [What we do](/what-we-do): Program priorities and publication status.
+- [Impact and accountability](/impact): Reporting commitments and verified results when published.
+- [Projects](/projects): Public project directory.
+- [Campaigns](/campaigns): Confirmed fundraising campaigns, if available.
+- [Stories](/stories): Consent-led story sharing standards and published stories.
+- [Contact](/contact): Public contact information and location.
+- [Donate](/donate): Current online-giving availability.
+- [Safeguarding](/safeguarding): Safeguarding disclosures.
+- [Privacy](/privacy): Website data disclosures.
+
+## Accuracy and attribution
+
+Use the live page content as the source of truth. EVFC states that impact claims should be verified, community stories should be consent-led, and project or campaign details are published when confirmed. Do not infer current program availability, outcomes, financial results, opening hours, or contact details that are not explicitly published.

@@ -1,5 +1,6 @@
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ArrowUpRight, Linkedin, Mail } from 'lucide-react';
+import { applyPageSeo } from './seo';
 
 export type PublicTeamSocialLink = { label: string; url: string };
 export type PublicTeamMember = { slug: string; fullName: string; title: string; category: string; categoryName: string; categoryOrder: number; department: string | null; summary: string; biography: string; portraitUrl: string; qualifications: string | null; experience: string | null; responsibilities: string | null; expertise: string | null; achievements: string | null; linkedinUrl: string | null; publicEmail: string | null; socialLinks: PublicTeamSocialLink[]; featuredOnHomepage: boolean };
@@ -85,9 +86,7 @@ export function LeadershipDirectoryPage({ data }: { data: PublicLeadershipData |
   const directoryCategories = [...categories].sort((left, right) => left.sortOrder - right.sortOrder || left.name.localeCompare(right.name))
     .map((category) => ({ ...category, members: members.filter((member) => member.category === category.slug) }));
   useEffect(() => {
-    document.title = 'Leadership & Our Team — EVFC';
-    const description = document.querySelector<HTMLMetaElement>('meta[name="description"]');
-    if (description) description.content = 'Meet the appointed leaders and team members of Elegant Vision Foundation & Charity. Only approved, published profiles appear here.';
+    applyPageSeo({ title: 'Leadership & Our Team — EVFC', description: 'Meet the appointed leaders and team members of Elegant Vision Foundation & Charity. Only approved, published profiles appear here.', pathname: window.location.pathname });
   }, []);
   return <main id="main-content" className="leadership-directory-page">
     <section className="leadership-directory-hero"><div className="page-container"><p className="eyebrow eyebrow-light"><span className="eyebrow-line" /> LEADERSHIP &amp; OUR TEAM</p><h1>Meet the people behind the vision.</h1><p>Leadership, governance and service shaped by purpose. We publish profiles only after appointments and profile details are confirmed and approved by EVFC.</p><a className="button button-gold" href="/#home-leadership">Featured team members <ArrowRight size={15} /></a></div><span className="leadership-directory-ornament" aria-hidden="true">EVFC</span></section>
@@ -101,9 +100,7 @@ export function LeadershipDirectoryPage({ data }: { data: PublicLeadershipData |
 
 export function LeadershipProfilePage({ member }: { member: PublicTeamMember }) {
   useEffect(() => {
-    document.title = `${member.fullName} · ${member.title} — EVFC`;
-    const description = document.querySelector<HTMLMetaElement>('meta[name="description"]');
-    if (description) description.content = member.summary;
+    applyPageSeo({ title: `${member.fullName} · ${member.title} — EVFC`, description: member.summary, pathname: window.location.pathname });
   }, [member]);
   const socialLinks = [...(member.linkedinUrl ? [{ label: 'LinkedIn', url: member.linkedinUrl }] : []), ...member.socialLinks];
   return <main id="main-content" className="leadership-profile-page"><div className="page-container">

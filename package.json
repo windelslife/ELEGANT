@@ -7,7 +7,7 @@
     "dev": "vite --host 0.0.0.0",
     "dev:api": "tsx watch server/index.ts",
     "predev:api": "npm run prisma:generate",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && node scripts/generate-sitemap.mjs",
     "prebuild": "npm run prisma:generate",
     "typecheck:api": "tsc --noEmit -p server/tsconfig.json",
     "pretypecheck:api": "npm run prisma:generate",
