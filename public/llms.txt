@@ -16,6 +16,8 @@ EVFC's public website describes its mission, program priorities, accountability 
 - [Projects](/projects): Public project directory.
 - [Campaigns](/campaigns): Confirmed fundraising campaigns, if available.
 - [Stories](/stories): Consent-led story sharing standards and published stories.
+- [Reviews](/reviews): Reviews shared with consent and approved by staff (never pre-filled with sample testimonials), plus a review submission form.
+- [FAQ](/faq): Answers to common questions about EVFC’s priorities, giving, volunteering, partnerships, policies and contact details.
 - [Contact](/contact): Public contact information and location.
 - [Donate](/donate): Current online-giving availability.
 - [Safeguarding](/safeguarding): Safeguarding disclosures.
