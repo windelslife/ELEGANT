@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /donor
+Disallow: /newsletter/confirm
+Disallow: /newsletter/unsubscribe
+Disallow: /donation/thank-you
+Disallow: /donation/cancelled
+Disallow: /api/
+
+# Configure SITE_URL and build to generate sitemap.xml.
