@@ -2022,7 +2022,7 @@ function EventCard({ event, now }: { event: PublicEvent; now: number }) {
         {event.summary && <p className="event-card-summary">{event.summary}</p>}
         <EventCountdown event={event} now={now} />
         <div className="event-card-actions">
-          <a className="text-link" href={`/events/${event.slug}`}>Learn More</a>
+          <a className="text-link" href={`/events/${event.slug}`}>View Event</a>
           {status !== 'ENDED' && event.meetingUrl && <a className="button button-outline" href={event.meetingUrl} {...meetingLinkProps(event.meetingUrl)}>Join Online Event</a>}
           {status !== 'ENDED' && event.registrationUrl && <a className="button button-dark" href={event.registrationUrl} {...eventActionLinkProps(event.registrationUrl)}>{registerLabel}</a>}
           {status !== 'ENDED' && <a className="button button-gold" href="/donate">Donate</a>}
