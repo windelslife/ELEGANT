@@ -1,0 +1,22 @@
+[Unit]
+Description=EVFC website and API (Express + Prisma)
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=evfc
+WorkingDirectory=/var/www/ELEGANT
+EnvironmentFile=/var/www/ELEGANT/.env
+ExecStart=/usr/bin/env node dist-server/index.js
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/var/www/ELEGANT/data /var/lib/evfc/cms-media
+
+[Install]
+WantedBy=multi-user.target

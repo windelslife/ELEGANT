@@ -1,5 +1,8 @@
 import 'dotenv/config';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express, { type ErrorRequestHandler } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import helmet from 'helmet';
@@ -384,6 +387,20 @@ app.get('/api/donations/verify', verifyLimiter, async (request, response) => {
     response.status(502).json({ error: 'PAYMENT_VERIFICATION_FAILED', message: 'The payment status could not be verified. Please try again shortly.' });
   }
 });
+
+// Serve the built frontend when present. This lets a single Node process host
+// both the API and the Vite build; a reverse proxy may still serve dist/ directly.
+const distDir = fileURLToPath(new URL('../dist', import.meta.url));
+if (existsSync(distDir)) {
+  app.use(express.static(distDir, { index: false, maxAge: '1h' }));
+  app.use((request, response, next) => {
+    if (request.method !== 'GET' && request.method !== 'HEAD') return next();
+    if (request.path.startsWith('/api/')) return next();
+    // Asset-like paths that did not resolve should 404 instead of returning HTML.
+    if (/\.[A-Za-z0-9]+$/.test(request.path)) return next();
+    response.sendFile(join(distDir, 'index.html'));
+  });
+}
 
 const errorHandler: ErrorRequestHandler = (error, _request, response, _next) => {
   if (!isProduction) console.error('EVFC API request failed:', error instanceof Error ? error.name : 'UnknownError');
