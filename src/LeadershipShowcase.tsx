@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ArrowUpRight, Linkedin, Mail } from 'lucide-react';
 import { applyPageSeo } from './seo';
 
@@ -24,17 +24,23 @@ const defaultLeadershipCategories: PublicLeadershipCategory[] = [
 export function LeadershipShowcaseSection({ data }: { data: PublicLeadershipData | null }) {
   const showcase = data?.showcase;
   const viewportRef = useRef<HTMLDivElement>(null);
-  const [animateCarousel, setAnimateCarousel] = useState(false);
+  const [copyRepeats, setCopyRepeats] = useState(1);
   const featured = useMemo(() => (data?.members || []).filter((member) => member.featuredOnHomepage && member.portraitUrl), [data?.members]);
-  useEffect(() => {
+  // Seamless loop: repeat the featured set enough times that one half of
+  // the track always fills the viewport, then loop by exactly half the
+  // track width (-50%) so the first member follows the last with no stop.
+  useLayoutEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport || !showcase || featured.length === 0) {
-      setAnimateCarousel(false);
+      setCopyRepeats(1);
       return;
     }
     const group = viewport.querySelector<HTMLElement>('.leadership-carousel-group:not([aria-hidden="true"])');
     if (!group) return;
-    const measure = () => setAnimateCarousel(group.getBoundingClientRect().width > viewport.clientWidth + 1);
+    const measure = () => {
+      const groupWidth = group.getBoundingClientRect().width;
+      if (groupWidth > 0) setCopyRepeats(Math.max(1, Math.min(8, Math.ceil(viewport.clientWidth / groupWidth))));
+    };
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     observer?.observe(viewport);
@@ -53,12 +59,15 @@ export function LeadershipShowcaseSection({ data }: { data: PublicLeadershipData
   return <section className="leadership-showcase" id="home-leadership" aria-labelledby="leadership-showcase-title">
     <div className="leadership-showcase-pattern" aria-hidden="true" />
     <div className="leadership-showcase-heading page-container"><p className="leadership-eyebrow"><span />{showcase.eyebrow}</p><h2 id="leadership-showcase-title">{showcase.headline}</h2><p>{showcase.description}</p>
-      <div className="leadership-showcase-actions"><a className="leadership-directory-link" href="/leadership">Meet our leadership and team <ArrowUpRight size={15} /></a>{animateCarousel && <div className="leadership-carousel-controls" role="group" aria-label="Browse featured team members"><button type="button" onClick={() => scroll(-1)} aria-label="Previous team members"><ArrowLeft size={17} /></button><button type="button" onClick={() => scroll(1)} aria-label="Next team members"><ArrowRight size={17} /></button></div>}</div>
+      <div className="leadership-showcase-actions"><a className="leadership-directory-link" href="/leadership">Meet our leadership and team <ArrowUpRight size={15} /></a>{featured.length > 0 && <div className="leadership-carousel-controls" role="group" aria-label="Browse featured team members"><button type="button" onClick={() => scroll(-1)} aria-label="Previous team members"><ArrowLeft size={17} /></button><button type="button" onClick={() => scroll(1)} aria-label="Next team members"><ArrowRight size={17} /></button></div>}</div>
     </div>
-    {featured.length ? <div className={`leadership-carousel-viewport${animateCarousel ? '' : ' leadership-carousel-static'}`} ref={viewportRef} role="region" aria-label="Featured EVFC leadership and team members" tabIndex={0}>
-      <div className={`leadership-carousel-track leadership-carousel-${showcase.direction.toLowerCase()}${animateCarousel ? '' : ' leadership-carousel-track-static'}`} style={{ '--leadership-loop-duration': `${duration}s` } as CSSProperties}>
-        <div className="leadership-carousel-group">{featured.map((member) => <LeadershipCard key={member.slug} member={member} />)}</div>
-        <div className="leadership-carousel-group" aria-hidden="true">{featured.map((member) => <LeadershipCard key={`copy-${member.slug}`} member={member} duplicate />)}</div>
+    {featured.length ? <div className="leadership-carousel-viewport" ref={viewportRef} role="region" aria-label="Featured EVFC leadership and team members" tabIndex={0}>
+      <div className={`leadership-carousel-track leadership-carousel-${showcase.direction.toLowerCase()}`} style={{ '--leadership-loop-duration': `${duration * copyRepeats}s` } as CSSProperties}>
+        {[0, 1].map((half) => (
+          <div className="leadership-carousel-group" key={half} aria-hidden={half === 1 ? true : undefined}>
+            {Array.from({ length: copyRepeats }, (_, copy) => featured.map((member) => <LeadershipCard key={`${half}-${copy}-${member.slug}`} member={member} duplicate={half === 1 || copy > 0} />))}
+          </div>
+        ))}
       </div>
     </div> : <p className="leadership-showcase-empty" role="status">Only appointed people with approved profiles will appear here after EVFC confirms and publishes them.</p>}
   </section>;

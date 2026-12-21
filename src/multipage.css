@@ -683,7 +683,7 @@
 .partner-carousel-group { display: flex; flex: 0 0 auto; align-items: stretch; gap: 18px; padding-right: 18px; }
 @keyframes evfc-partners-scroll-left { from { transform: translateX(0); } to { transform: translateX(-50%); } }
 @keyframes evfc-partners-scroll-right { from { transform: translateX(-50%); } to { transform: translateX(0); } }
-.partner-carousel-wrap:hover .partner-carousel-track, .partner-carousel-wrap:focus-within .partner-carousel-track { animation-play-state: paused; }
+.partner-carousel-wrap:focus-within .partner-carousel-track { animation-play-state: paused; }
 .partner-logo-grid { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(218px, 1fr)); gap: 16px; margin: 48px auto 0; }
 .partner-logo-card { display: flex; flex: 0 0 272px; min-height: 182px; flex-direction: column; align-items: center; justify-content: flex-start; gap: 14px; padding: 22px 21px 18px; border: 1px solid rgba(54,77,59,.12); border-radius: 18px; color: var(--forest); background: rgba(255,255,255,.94); box-shadow: 0 10px 28px rgba(27,54,40,.075), inset 0 1px rgba(255,255,255,.95); text-align: center; text-decoration: none; transition: transform .22s ease, box-shadow .22s ease, border-color .22s ease; }
 .partner-logo-card:hover { transform: translateY(-3px); border-color: rgba(179,146,83,.4); box-shadow: 0 16px 36px rgba(27,54,40,.12); }
@@ -738,9 +738,6 @@
   .partner-showcase-preview { padding: 17px 12px; }
   .partner-showcase-preview .partner-logo-grid { padding-inline: 0; }
 }
-@media (hover: none) {
-  .partner-carousel-track { animation-play-state: paused; }
-}
 @media (prefers-reduced-motion: reduce) {
   .partner-carousel-track { animation: none !important; transform: none !important; will-change: auto; }
   .partner-carousel-group[aria-hidden="true"] { display: none; }
@@ -778,7 +775,7 @@
 .leadership-carousel-group { display: flex; flex: 0 0 auto; align-items: stretch; gap: 18px; padding-right: 18px; }
 @keyframes evfc-leadership-scroll-left { from { transform: translateX(0); } to { transform: translateX(-50%); } }
 @keyframes evfc-leadership-scroll-right { from { transform: translateX(-50%); } to { transform: translateX(0); } }
-.leadership-carousel-viewport:hover .leadership-carousel-track, .leadership-carousel-viewport:focus-within .leadership-carousel-track { animation-play-state: paused; }
+.leadership-carousel-viewport:focus-within .leadership-carousel-track { animation-play-state: paused; }
 .leadership-card { display: flex; width: 278px; min-width: 0; flex: 0 0 278px; flex-direction: column; overflow: hidden; border: 1px solid rgba(43,76,58,.12); border-radius: 17px; color: var(--forest); background: rgba(255,255,255,.96); box-shadow: 0 12px 32px rgba(27,54,40,.075), inset 0 1px rgba(255,255,255,.98); }
 .leadership-card-executive { border-color: rgba(184,150,88,.48); box-shadow: 0 14px 34px rgba(42,55,40,.095), 0 0 0 1px rgba(184,150,88,.08); }
 .leadership-card-portrait { position: relative; display: block; height: 276px; overflow: hidden; background: #e9e6da; }
@@ -939,9 +936,6 @@
   .studio-team-socials-head { align-items: flex-start; }
   .leadership-showcase-preview { padding: 17px 12px; }
   .leadership-preview-cards { flex-wrap: wrap; }
-}
-@media (hover: none) {
-  .leadership-carousel-track { animation-play-state: paused; }
 }
 @media (prefers-reduced-motion: reduce) {
   .leadership-carousel-track { animation: none !important; transform: none !important; will-change: auto; }

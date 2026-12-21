@@ -1,4 +1,4 @@
-import { type CSSProperties, FormEvent, type MouseEvent as ReactMouseEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, FormEvent, type MouseEvent as ReactMouseEvent, ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import EvfcLogo from './EvfcLogo';
 import { applyPageSeo } from './seo';
 import { AdminDashboard, DonorPortal } from './Dashboards';
@@ -545,17 +545,23 @@ function CmsHomePage({ page, partnerShowcase, leadership, news, events }: { page
 function PartnerShowcaseSection({ data }: { data: PublicPartnerShowcaseData | null }) {
   const showcase = data?.showcase;
   const carouselRef = useRef<HTMLDivElement>(null);
-  const [animateCarousel, setAnimateCarousel] = useState(false);
+  const [copyRepeats, setCopyRepeats] = useState(1);
   const partners = useMemo(() => (data?.partners || []).filter((partner) => partner.name && partner.logoUrl), [data?.partners]);
-  useEffect(() => {
+  // Seamless loop: repeat the partner set enough times that one half of the
+  // track always fills the viewport, then loop by exactly half the track
+  // width (-50%) so the first partner follows the last with no gap or stop.
+  useLayoutEffect(() => {
     const viewport = carouselRef.current;
     if (!viewport || showcase?.layout !== 'CAROUSEL' || partners.length === 0) {
-      setAnimateCarousel(false);
+      setCopyRepeats(1);
       return;
     }
     const group = viewport.querySelector<HTMLElement>('.partner-carousel-group:not([aria-hidden="true"])');
     if (!group) return;
-    const measure = () => setAnimateCarousel(group.getBoundingClientRect().width > viewport.clientWidth + 1);
+    const measure = () => {
+      const groupWidth = group.getBoundingClientRect().width;
+      if (groupWidth > 0) setCopyRepeats(Math.max(1, Math.min(8, Math.ceil(viewport.clientWidth / groupWidth))));
+    };
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     observer?.observe(viewport);
@@ -573,9 +579,12 @@ function PartnerShowcaseSection({ data }: { data: PublicPartnerShowcaseData | nu
       : showcase.layout === 'GRID'
         ? <div className="partner-logo-grid page-container">{partners.map((partner) => <PartnerLogoCard key={partner.id} partner={partner} />)}</div>
         : <div className="partner-carousel-wrap" ref={carouselRef} role="region" aria-label="EVFC approved partners" tabIndex={0}>
-          <div className={`partner-carousel-track partner-carousel-${showcase.direction.toLowerCase()}${animateCarousel ? '' : ' partner-carousel-static'}`} style={{ '--partner-loop-duration': `${duration}s` } as CSSProperties}>
-            <div className="partner-carousel-group">{partners.map((partner) => <PartnerLogoCard key={partner.id} partner={partner} />)}</div>
-            <div className="partner-carousel-group" aria-hidden="true">{partners.map((partner) => <PartnerLogoCard key={`copy-${partner.id}`} partner={partner} duplicate />)}</div>
+          <div className={`partner-carousel-track partner-carousel-${showcase.direction.toLowerCase()}`} style={{ '--partner-loop-duration': `${duration * copyRepeats}s` } as CSSProperties}>
+            {[0, 1].map((half) => (
+              <div className="partner-carousel-group" key={half} aria-hidden={half === 1 ? true : undefined}>
+                {Array.from({ length: copyRepeats }, (_, copy) => partners.map((partner) => <PartnerLogoCard key={`${half}-${copy}-${partner.id}`} partner={partner} duplicate={half === 1 || copy > 0} />))}
+              </div>
+            ))}
           </div>
         </div>}
   </section>;
