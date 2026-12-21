@@ -342,14 +342,14 @@
 .event-local-time { margin: 4px 0 0; color: #596359; font-size: 10px; line-height: 1.5; }
 .event-card h3 { margin: 8px 0 16px; color: #123c2e; font-family: var(--serif); font-size: 22px; font-weight: 400; line-height: 1.2; }
 .event-card-summary { margin: 8px 0 16px; color: #6d746b; font-size: 11px; line-height: 1.65; }
-.event-card-actions { container-type: inline-size; display: grid; grid-template-columns: auto 1.3fr 1fr 1fr; align-items: center; gap: 6px; gap: clamp(4px, 1.7cqw, 7px); margin-top: 16px; }
-/* Card actions sized to the card: the buttons stretch to fill the card
-   width in proportional columns (Join widest, Donate narrowest) and stay
-   on one line at any card width. The #main-content prefix outranks the
+.event-card-actions { container-type: inline-size; display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 8px; margin-top: 16px; }
+/* Card actions sized to the card: full-size buttons filling a two-column
+   grid across the card width (four-across cards are too narrow for four
+   full-size buttons on one line). The #main-content prefix outranks the
    readability layer (readable-type.css), which otherwise forces 16px
    links. Font sizes scale with the card (cqw) to keep the fit. */
-#main-content .event-card-actions .button { width: 100%; min-height: 44px; padding: 0 8px; padding-inline: .5em; font-size: 10px; font-size: clamp(6.5px, 3.4cqw, 11px); gap: .3em; letter-spacing: .01em; white-space: nowrap; }
-#main-content .event-card-actions .text-link { font-size: 10px; font-size: clamp(7px, 3.55cqw, 11px); gap: .3em; white-space: nowrap; }
+#main-content .event-card-actions .button { width: 100%; min-height: 46px; padding: 0 12px; padding-inline: .7em; font-size: 12px; font-size: clamp(11px, 4.6cqw, 13px); gap: .3em; letter-spacing: .01em; white-space: nowrap; }
+#main-content .event-card-actions .text-link { font-size: 12px; font-size: clamp(11px, 4.6cqw, 13px); gap: .3em; white-space: nowrap; align-self: center; }
 .event-card-actions svg { width: 1.1em; height: 1.1em; flex: 0 0 auto; }
 .event-countdown { border-radius: 10px; text-align: center; }
 .event-card-body .event-countdown { margin-top: auto; }
@@ -391,7 +391,7 @@
   .event-countdown-unit strong { font-size: 18px; }
   .event-countdown-detail .event-countdown-unit { min-width: 52px; }
   .event-countdown-detail .event-countdown-unit strong { font-size: 26px; }
-  #main-content .event-card-actions .button { min-height: 44px; }
+  #main-content .event-card-actions .button { min-height: 46px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .event-card, .event-card-media img { transition: none; }
@@ -408,9 +408,9 @@
 .event-detail-body { max-width: 760px; color: #5c6359; font-size: 11px; line-height: 1.9; white-space: pre-line; }
 .event-detail-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 30px; padding-top: 20px; border-top: 1px solid #e0ddd2; }
 /* Compact single-line detail actions (also beats the readability layer). */
-#main-content .event-detail-footer .button { min-height: 44px; padding: 0 18px; font-size: 11.5px; gap: 8px; white-space: nowrap; }
-#main-content .event-detail-footer .text-link { font-size: 11px; white-space: nowrap; }
-.event-detail-footer svg { width: 13px; height: 13px; flex: 0 0 auto; }
+#main-content .event-detail-footer .button { min-height: 46px; padding: 0 20px; font-size: 13px; gap: 8px; white-space: nowrap; }
+#main-content .event-detail-footer .text-link { font-size: 13px; white-space: nowrap; }
+.event-detail-footer svg { width: 14px; height: 14px; flex: 0 0 auto; }
 .button-outline { background: transparent; color: #35453a; border-color: #c9c5b6; }
 .button-outline:hover { background: #f4f2ea; border-color: #967849; }
 .project-directory { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 18px; margin: 4px 0 30px; }
