@@ -10,6 +10,7 @@ import {
   getAnnouncementBarTheme,
   validateAnnouncementBar,
 } from './announcement-bar';
+import { getVisitorTimeZone, isValidTimeZone, wallTimeToDate, wallTimeValueInTimeZone } from './eventCountdown';
 
 type CmsArea = 'PAGES' | 'MEDIA' | 'POSTS' | 'BRAND' | 'NAVIGATION' | 'SETTINGS' | 'CAMPAIGNS' | 'PARTNERS' | 'LEADERSHIP' | 'IMPACT' | 'EVENTS' | 'GALLERY';
 type StudioGrant = { area: CmsArea; canEdit: boolean; canPublish: boolean };
@@ -22,7 +23,7 @@ type Story = { id: string; slug: string; title: string; excerpt: string; body: s
 type MediaAsset = { id: string; originalName: string; mimeType: string; sizeBytes: number; altText: string | null; isPublic: boolean; createdAt: string; url: string };
 type Partner = { id: string; name: string; description: string | null; websiteUrl: string | null; logoUrl: string | null; sortOrder: number; isEnabled: boolean; showOnHomepage: boolean; status: string; publishedAt: string | null; updatedAt: string; hasUnpublishedChanges?: boolean };
 type PartnerShowcase = { id: string; eyebrow: string; headline: string; description: string; direction: 'LEFT' | 'RIGHT'; speedSeconds: number; layout: 'CAROUSEL' | 'GRID'; status: string; publishedAt: string | null; hasUnpublishedChanges?: boolean };
-type EventRecord = { id: string; slug: string; title: string; summary: string | null; description: string | null; location: string | null; address: string | null; startsAt: string; endsAt: string | null; registrationUrl: string | null; imageUrl: string | null; status: string; publishedAt: string | null; updatedAt: string };
+type EventRecord = { id: string; slug: string; title: string; summary: string | null; description: string | null; location: string | null; address: string | null; startsAt: string; endsAt: string | null; timezone: string; meetingUrl: string | null; registrationUrl: string | null; imageUrl: string | null; featuredOnHomepage: boolean; status: string; scheduledAt: string | null; publishedAt: string | null; updatedAt: string };
 type GalleryImageRecord = { id: string; imageUrl: string; altText: string; caption: string | null; sortOrder: number; consentVerifiedAt: string | null; status: string; publishedAt: string | null; updatedAt: string };
 type ImpactMetric = { id: string; key: string; label: string; value: string; unit: string | null; periodStart: string | null; periodEnd: string | null; sourceReference: string; verifiedAt: string | null; status: string; updatedAt: string };
 type ImpactReport = { id: string; title: string; reportingYear: number; fileUrl: string; status: string; reviewedAt: string | null; publishedAt: string | null; updatedAt: string };
@@ -1143,16 +1144,16 @@ function EventsTab({ events, user, mutate, refresh, setFlash }: { events: EventR
   const setStatus = async (event: EventRecord, status: 'PUBLISHED' | 'DRAFT') => {
     const ok = await mutate(`/api/admin/content/studio/events/${event.id}`, { status }, 'PATCH');
     if (ok) setFlash(status === 'PUBLISHED' ? 'Event published to the events page.' : 'Event removed from the public events page.');
-    else setFlash('The server rejected this change. A published event needs a confirmed location.');
+    else setFlash('The server rejected this change. A published event needs a confirmed location and must not have already ended.');
     refresh();
   };
-  const dateLabel = (iso: string) => new Date(iso).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
-  const timeLabel = (iso: string) => new Date(iso).toLocaleTimeString('en-NG', { timeStyle: 'short', timeZone: 'UTC' });
-  const endLabel = (event: EventRecord) => !event.endsAt ? '' : event.endsAt.slice(0, 10) === event.startsAt.slice(0, 10) ? ` → ${timeLabel(event.endsAt)}` : ` → ${dateLabel(event.endsAt)}`;
+  const dateLabel = (iso: string, timeZone: string) => new Date(iso).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short', timeZone });
+  const timeLabel = (iso: string, timeZone: string) => new Date(iso).toLocaleTimeString('en-NG', { timeStyle: 'short', timeZone });
+  const endLabel = (event: EventRecord) => !event.endsAt ? '' : wallTimeValueInTimeZone(event.endsAt, event.timezone).slice(0, 10) === wallTimeValueInTimeZone(event.startsAt, event.timezone).slice(0, 10) ? ` → ${timeLabel(event.endsAt, event.timezone)}` : ` → ${dateLabel(event.endsAt, event.timezone)}`;
   return (
     <div className="studio-area-content studio-events-area">
       <div className="studio-area-intro">
-        <div><h3>Events Management</h3><p>Publish confirmed dates, venues and registration details only. Every notice must include a location before it can go live.</p></div>
+        <div><h3>Events Management</h3><p>Publish confirmed dates, venues and registration details only. Every notice must include a location before it can go live, and the public countdown is calculated from the date, time and timezone you set here.</p></div>
         <button className="dashboard-button dashboard-button-primary" type="button" onClick={() => setEditor({ event: null })}><Plus size={15} /> Add event</button>
       </div>
       <div className="studio-partner-toolbar"><div><strong>Event records</strong><span>{events.length} total · only published events appear on /events</span></div></div>
@@ -1161,8 +1162,8 @@ function EventsTab({ events, user, mutate, refresh, setFlash }: { events: EventR
           <article className="studio-item" key={event.id}>
             <div className="studio-item-main">
               <div className="studio-item-title"><strong>{event.title}</strong><StudioStatus status={event.status} /></div>
-              <span>{dateLabel(event.startsAt)}{endLabel(event)}{event.location ? ` · ${event.location}` : ' · location TBC'}</span>
-              <small className="studio-draft-note">/events/{event.slug}{event.registrationUrl ? ' · registration link set' : ''}</small>
+              <span>{dateLabel(event.startsAt, event.timezone)}{endLabel(event)} · {event.timezone}{event.location ? ` · ${event.location}` : ' · location TBC'}</span>
+              <small className="studio-draft-note">/events/{event.slug}{event.registrationUrl ? ' · registration link set' : ''}{event.meetingUrl ? ' · online link set' : ''}{event.featuredOnHomepage ? ' · featured on homepage' : ''}{event.scheduledAt ? ` · scheduled ${dateLabel(event.scheduledAt, event.timezone)}` : ''}</small>
             </div>
             <div className="studio-item-actions">
               <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => setEditor({ event })}>Edit</button>
@@ -1174,26 +1175,52 @@ function EventsTab({ events, user, mutate, refresh, setFlash }: { events: EventR
         ))}
         {!events.length && <div className="studio-empty"><FileText size={22} /><strong>No event records yet.</strong><span>Add an event only after the date, venue and access details are confirmed.</span></div>}
       </div>
-      {editor && <EventEditor event={editor.event} onClose={() => setEditor(null)} mutate={mutate} refresh={refresh} setFlash={setFlash} />}
+      {editor && <EventEditor event={editor.event} publishAccess={publishAccess} onClose={() => setEditor(null)} mutate={mutate} refresh={refresh} setFlash={setFlash} />}
     </div>
   );
 }
 
-function EventEditor({ event, onClose, mutate, refresh, setFlash }: { event: EventRecord | null; onClose: () => void; mutate: Props['mutate']; refresh: () => void; setFlash: (message: string) => void }) {
+function EventEditor({ event, publishAccess, onClose, mutate, refresh, setFlash }: { event: EventRecord | null; publishAccess: boolean; onClose: () => void; mutate: Props['mutate']; refresh: () => void; setFlash: (message: string) => void }) {
   const [slug, setSlug] = useState(event?.slug ?? '');
   const [title, setTitle] = useState(event?.title ?? '');
   const [summary, setSummary] = useState(event?.summary ?? '');
   const [description, setDescription] = useState(event?.description ?? '');
   const [location, setLocation] = useState(event?.location ?? '');
   const [address, setAddress] = useState(event?.address ?? '');
-  const [startsAt, setStartsAt] = useState(event?.startsAt.slice(0, 16) ?? '');
-  const [endsAt, setEndsAt] = useState(event?.endsAt?.slice(0, 16) ?? '');
+  const [timezone, setTimezone] = useState(event?.timezone ?? 'Africa/Lagos');
+  const [startsAt, setStartsAt] = useState(event ? wallTimeValueInTimeZone(event.startsAt, event.timezone || 'Africa/Lagos') : '');
+  const [endsAt, setEndsAt] = useState(event?.endsAt ? wallTimeValueInTimeZone(event.endsAt, event.timezone || 'Africa/Lagos') : '');
+  const [meetingUrl, setMeetingUrl] = useState(event?.meetingUrl ?? '');
   const [registrationUrl, setRegistrationUrl] = useState(event?.registrationUrl ?? '');
   const [imageUrl, setImageUrl] = useState(event?.imageUrl ?? '');
+  const [featuredOnHomepage, setFeaturedOnHomepage] = useState(event?.featuredOnHomepage ?? false);
+  const [schedule, setSchedule] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const save = async (publish: boolean) => {
+  const timeZoneOptions = useMemo(() => [...new Set([
+    event?.timezone ?? '', getVisitorTimeZone(), 'Africa/Lagos', 'UTC', 'Africa/Accra', 'Africa/Nairobi',
+    'Africa/Johannesburg', 'Europe/London', 'Europe/Paris', 'America/New_York', 'America/Chicago',
+    'America/Los_Angeles', 'Asia/Dubai', 'Asia/Kolkata', 'Asia/Singapore', 'Australia/Sydney',
+  ])].filter(Boolean), [event?.timezone]);
+  const save = async (mode: 'draft' | 'publish' | 'schedule') => {
     if (busy) return;
+    if (!isValidTimeZone(timezone)) { setError('Choose a valid event timezone.'); return; }
+    const startInstant = wallTimeToDate(startsAt, timezone);
+    const endInstant = endsAt ? wallTimeToDate(endsAt, timezone) : null;
+    if (Number.isNaN(startInstant.getTime()) || (endInstant && Number.isNaN(endInstant.getTime()))) { setError('Enter a valid start date and time.'); return; }
+    if (endInstant && endInstant < startInstant) { setError('The event end time must be after its start time.'); return; }
+    const effectiveEnd = endInstant ?? startInstant;
+    if (mode === 'publish' && !location.trim()) { setError('Add a confirmed location (or “Online”) before publishing this event.'); return; }
+    if (mode === 'publish' && effectiveEnd <= new Date()) { setError('This event has already ended, so it cannot be published as an upcoming event. Choose a future date or save it as a draft.'); return; }
+    let scheduledAt: string | null = null;
+    if (mode === 'schedule') {
+      if (!event) { setError('Save the event as a draft first, then schedule its publication.'); return; }
+      if (!schedule) { setError('Choose a publication date and time to schedule this event.'); return; }
+      const scheduledInstant = new Date(schedule);
+      if (Number.isNaN(scheduledInstant.getTime()) || scheduledInstant <= new Date()) { setError('Choose a publication time in the future.'); return; }
+      if (scheduledInstant >= effectiveEnd) { setError('Schedule publication before the event ends.'); return; }
+      scheduledAt = scheduledInstant.toISOString();
+    }
     setBusy(true);
     setError('');
     const body = {
@@ -1204,40 +1231,49 @@ function EventEditor({ event, onClose, mutate, refresh, setFlash }: { event: Eve
       address: address.trim() || null,
       startsAt,
       endsAt: endsAt || null,
+      timezone,
+      meetingUrl: meetingUrl.trim() || null,
       registrationUrl: registrationUrl.trim() || null,
       imageUrl: imageUrl.trim() || null,
-      ...(publish ? { status: 'PUBLISHED' } : {}),
+      featuredOnHomepage,
+      ...(mode === 'publish' ? { status: 'PUBLISHED' } : {}),
+      ...(mode === 'schedule' ? { status: 'SCHEDULED', scheduledAt } : {}),
     };
     const path = event ? `/api/admin/content/studio/events/${event.id}` : '/api/admin/content/studio/events';
     const ok = await mutate(path, body, event ? 'PATCH' : 'POST');
     setBusy(false);
     if (ok) {
-      setFlash(publish ? 'Event published to the events page.' : event?.status === 'PUBLISHED' ? 'Published event updated on the events page.' : 'Event saved as a draft.');
+      setFlash(mode === 'publish' ? 'Event published to the events page.' : mode === 'schedule' ? 'Event scheduled for publication.' : event?.status === 'PUBLISHED' ? 'Published event updated on the events page.' : 'Event saved as a draft.');
       refresh();
       onClose();
     } else {
-      setError('The server rejected this change. Check the dates, use an https registration link, and add a location before publishing.');
+      setError('The server rejected this change. Check the dates and timezone, use https links, and add a location before publishing. An event that has already ended cannot be published.');
     }
   };
   return (
-    <form className="studio-editor" onSubmit={(event) => { event.preventDefault(); void save(false); }}>
-      <div className="studio-editor-head"><div><span className="dashboard-section-kicker">EVENT</span><h4>{event ? `Edit ${event.title}` : 'New event'}</h4><p>Publication requires a confirmed location. Registration and image links must use https.</p></div><button type="button" className="studio-icon-button" aria-label="Close event editor" onClick={onClose}><X size={17} /></button></div>
+    <form className="studio-editor" onSubmit={(formEvent) => { formEvent.preventDefault(); void save('draft'); }}>
+      <div className="studio-editor-head"><div><span className="dashboard-section-kicker">EVENT</span><h4>{event ? `Edit ${event.title}` : 'New event'}</h4><p>Publication requires a confirmed location. The date, time and timezone below drive the public live countdown. Registration, online and image links must use https.</p></div><button type="button" className="studio-icon-button" aria-label="Close event editor" onClick={onClose}><X size={17} /></button></div>
       <div className="studio-form-grid">
         <label>Title<input value={title} onChange={(e) => setTitle(e.target.value)} minLength={3} maxLength={180} required placeholder="Community health day" /></label>
         <label>URL slug<input value={slug} onChange={(e) => setSlug(e.target.value)} disabled={Boolean(event)} pattern="[a-z0-9]+(-[a-z0-9]+)*" maxLength={120} required placeholder="community-health-day" /><small>{event ? 'Cannot change after creation' : 'Lowercase letters, numbers and hyphens'}</small></label>
+        <label>Event timezone<select value={timezone} onChange={(e) => setTimezone(e.target.value)} required>{timeZoneOptions.map((zone) => <option key={zone} value={zone}>{zone}</option>)}</select><small>Official timezone shown to visitors; times below are in this zone</small></label>
+        <label className="studio-checkbox-label"><input type="checkbox" checked={featuredOnHomepage} onChange={(e) => setFeaturedOnHomepage(e.target.checked)} /> Feature on homepage</label>
         <label>Starts at<input type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} required /></label>
         <label>Ends at<input type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} /></label>
         <label>Location<input value={location} onChange={(e) => setLocation(e.target.value)} maxLength={200} placeholder="Venue name or ‘Online’" /></label>
         <label>Address<input value={address} onChange={(e) => setAddress(e.target.value)} maxLength={300} placeholder="Street, city, access notes" /></label>
         <label className="studio-wide">Short summary<input value={summary} onChange={(e) => setSummary(e.target.value)} maxLength={400} placeholder="One or two lines shown on the events list" /></label>
         <label className="studio-wide">Full description<textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={5} maxLength={6000} placeholder="Schedule, programme, what to bring, accessibility information…" /></label>
+        <label className="studio-wide">Online event link (https)<input value={meetingUrl} onChange={(e) => setMeetingUrl(e.target.value)} maxLength={1000} placeholder="https://… (meeting or livestream link for online events)" /></label>
         <label className="studio-wide">Registration link (https)<input value={registrationUrl} onChange={(e) => setRegistrationUrl(e.target.value)} maxLength={1000} placeholder="https://…" /></label>
         <label className="studio-wide">Banner image URL (https or media)<input value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} maxLength={1000} placeholder="https://… or /api/content/media/…" /></label>
+        {publishAccess && event && event.status !== 'PUBLISHED' && <label>Schedule publication<input type="datetime-local" value={schedule} onChange={(e) => setSchedule(e.target.value)} /><small>Publishes automatically at this time (your local time)</small></label>}
       </div>
       {error && <p className="dashboard-form-error" role="alert">{error}</p>}
       <div className="studio-editor-submit">
-        <button className="dashboard-button dashboard-button-primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save'} <Save size={14} /></button>
-        {(!event || event.status !== 'PUBLISHED') && <button className="dashboard-button dashboard-button-primary" type="button" disabled={busy} onClick={() => void save(true)}><Check size={14} /> Save &amp; publish</button>}
+        <button className="dashboard-button dashboard-button-primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save draft'} <Save size={14} /></button>
+        {publishAccess && (!event || event.status !== 'PUBLISHED') && <button className="dashboard-button dashboard-button-primary" type="button" disabled={busy} onClick={() => void save('publish')}><Check size={14} /> Save &amp; publish</button>}
+        {publishAccess && event && event.status !== 'PUBLISHED' && schedule && <button className="dashboard-button dashboard-button-secondary" type="button" disabled={busy} onClick={() => void save('schedule')}>Schedule publication</button>}
         <button className="dashboard-button dashboard-button-secondary" type="button" onClick={onClose}>Cancel</button>
       </div>
     </form>

@@ -56,9 +56,11 @@ test('public partner records require publication, a live timestamp, visibility, 
   assert.equal(publicPartners[0].logoUrl, approvedLogo);
 });
 
-test('partner URL safeguards permit HTTPS websites and owned CMS media paths only', () => {
+test('partner URL safeguards permit HTTPS websites, owned CMS media and same-origin static images only', () => {
   assert.equal(isSafePartnerLogoUrl(approvedLogo), true);
   assert.equal(isSafePartnerLogoUrl('https://cdn.example.org/evfc-partner.png'), true);
+  assert.equal(isSafePartnerLogoUrl('/images/windels-group-company-logo.png'), true);
+  assert.equal(isSafePartnerLogoUrl('//cdn.example.org/evfc-partner.png'), false);
   assert.equal(isSafePartnerLogoUrl('/api/content/media/short-id'), false);
   assert.equal(isSafePartnerLogoUrl('http://cdn.example.org/logo.png'), false);
   assert.equal(isSafePartnerLogoUrl('https://user:secret@cdn.example.org/logo.png'), false);

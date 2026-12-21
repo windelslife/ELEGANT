@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ArrowUpRight, Linkedin, Mail } from 'lucide-react';
 import { applyPageSeo } from './seo';
 
@@ -24,17 +24,23 @@ const defaultLeadershipCategories: PublicLeadershipCategory[] = [
 export function LeadershipShowcaseSection({ data }: { data: PublicLeadershipData | null }) {
   const showcase = data?.showcase;
   const viewportRef = useRef<HTMLDivElement>(null);
-  const [animateCarousel, setAnimateCarousel] = useState(false);
+  const [copyRepeats, setCopyRepeats] = useState(1);
   const featured = useMemo(() => (data?.members || []).filter((member) => member.featuredOnHomepage && member.portraitUrl), [data?.members]);
-  useEffect(() => {
+  // Seamless loop: repeat the featured set enough times that one half of
+  // the track always fills the viewport, then loop by exactly half the
+  // track width (-50%) so the first member follows the last with no stop.
+  useLayoutEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport || !showcase || featured.length === 0) {
-      setAnimateCarousel(false);
+      setCopyRepeats(1);
       return;
     }
     const group = viewport.querySelector<HTMLElement>('.leadership-carousel-group:not([aria-hidden="true"])');
     if (!group) return;
-    const measure = () => setAnimateCarousel(group.getBoundingClientRect().width > viewport.clientWidth + 1);
+    const measure = () => {
+      const groupWidth = group.getBoundingClientRect().width;
+      if (groupWidth > 0) setCopyRepeats(Math.max(1, Math.min(8, Math.ceil(viewport.clientWidth / groupWidth))));
+    };
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     observer?.observe(viewport);
@@ -53,12 +59,15 @@ export function LeadershipShowcaseSection({ data }: { data: PublicLeadershipData
   return <section className="leadership-showcase" id="home-leadership" aria-labelledby="leadership-showcase-title">
     <div className="leadership-showcase-pattern" aria-hidden="true" />
     <div className="leadership-showcase-heading page-container"><p className="leadership-eyebrow"><span />{showcase.eyebrow}</p><h2 id="leadership-showcase-title">{showcase.headline}</h2><p>{showcase.description}</p>
-      <div className="leadership-showcase-actions"><a className="leadership-directory-link" href="/leadership">Meet our leadership and team <ArrowUpRight size={15} /></a>{animateCarousel && <div className="leadership-carousel-controls" role="group" aria-label="Browse featured team members"><button type="button" onClick={() => scroll(-1)} aria-label="Previous team members"><ArrowLeft size={17} /></button><button type="button" onClick={() => scroll(1)} aria-label="Next team members"><ArrowRight size={17} /></button></div>}</div>
+      <div className="leadership-showcase-actions"><a className="leadership-directory-link" href="/leadership">Meet our leadership and team <ArrowUpRight size={15} /></a>{featured.length > 0 && <div className="leadership-carousel-controls" role="group" aria-label="Browse featured team members"><button type="button" onClick={() => scroll(-1)} aria-label="Previous team members"><ArrowLeft size={17} /></button><button type="button" onClick={() => scroll(1)} aria-label="Next team members"><ArrowRight size={17} /></button></div>}</div>
     </div>
-    {featured.length ? <div className={`leadership-carousel-viewport${animateCarousel ? '' : ' leadership-carousel-static'}`} ref={viewportRef} role="region" aria-label="Featured EVFC leadership and team members" tabIndex={0}>
-      <div className={`leadership-carousel-track leadership-carousel-${showcase.direction.toLowerCase()}${animateCarousel ? '' : ' leadership-carousel-track-static'}`} style={{ '--leadership-loop-duration': `${duration}s` } as CSSProperties}>
-        <div className="leadership-carousel-group">{featured.map((member) => <LeadershipCard key={member.slug} member={member} />)}</div>
-        <div className="leadership-carousel-group" aria-hidden="true">{featured.map((member) => <LeadershipCard key={`copy-${member.slug}`} member={member} duplicate />)}</div>
+    {featured.length ? <div className="leadership-carousel-viewport" ref={viewportRef} role="region" aria-label="Featured EVFC leadership and team members" tabIndex={0}>
+      <div className={`leadership-carousel-track leadership-carousel-${showcase.direction.toLowerCase()}`} style={{ '--leadership-loop-duration': `${duration * copyRepeats}s` } as CSSProperties}>
+        {[0, 1].map((half) => (
+          <div className="leadership-carousel-group" key={half} aria-hidden={half === 1 ? true : undefined}>
+            {Array.from({ length: copyRepeats }, (_, copy) => featured.map((member) => <LeadershipCard key={`${half}-${copy}-${member.slug}`} member={member} duplicate={half === 1 || copy > 0} />))}
+          </div>
+        ))}
       </div>
     </div> : <p className="leadership-showcase-empty" role="status">Only appointed people with approved profiles will appear here after EVFC confirms and publishes them.</p>}
   </section>;
@@ -83,17 +92,32 @@ function LeadershipCard({ member, duplicate = false }: { member: PublicTeamMembe
 export function LeadershipDirectoryPage({ data }: { data: PublicLeadershipData | null }) {
   const members = data?.members || [];
   const categories = data?.categories ?? defaultLeadershipCategories;
-  const directoryCategories = [...categories].sort((left, right) => left.sortOrder - right.sortOrder || left.name.localeCompare(right.name))
-    .map((category) => ({ ...category, members: members.filter((member) => member.category === category.slug) }));
+  const [activeCategory, setActiveCategory] = useState('all');
   useEffect(() => {
     applyPageSeo({ title: 'Leadership & Our Team — EVFC', description: 'Meet the appointed leaders and team members of Elegant Vision Foundation & Charity. Only approved, published profiles appear here.', pathname: window.location.pathname });
   }, []);
+  const categoriesWithMembers = useMemo(() => [...categories]
+    .sort((left, right) => left.sortOrder - right.sortOrder || left.name.localeCompare(right.name))
+    .map((category) => ({ ...category, count: members.filter((member) => member.category === category.slug).length }))
+    .filter((category) => category.count > 0), [categories, members]);
+  const effectiveCategory = activeCategory === 'all' || categoriesWithMembers.some((category) => category.slug === activeCategory) ? activeCategory : 'all';
+  const visibleMembers = effectiveCategory === 'all' ? members : members.filter((member) => member.category === effectiveCategory);
+  const activeCategoryName = categoriesWithMembers.find((category) => category.slug === effectiveCategory)?.name;
   return <main id="main-content" className="leadership-directory-page">
     <section className="leadership-directory-hero"><div className="page-container"><p className="eyebrow eyebrow-light"><span className="eyebrow-line" /> LEADERSHIP &amp; OUR TEAM</p><h1>Meet the people behind the vision.</h1><p>Leadership, governance and service shaped by purpose. We publish profiles only after appointments and profile details are confirmed and approved by EVFC.</p><a className="button button-gold" href="/#home-leadership">Featured team members <ArrowRight size={15} /></a></div><span className="leadership-directory-ornament" aria-hidden="true">EVFC</span></section>
     <div className="leadership-directory-content page-container">
       <div className="leadership-directory-intro"><p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> PEOPLE, PURPOSE &amp; ACCOUNTABILITY</p><h2>A team built around <em>care and responsibility.</em></h2><p>Our structure can include founders, trustees, advisors, executives, department heads, programme leaders, staff and volunteers. A title or category does not appear until someone has actually been appointed and their profile is approved for publication.</p></div>
       {!members.length && <div className="leadership-directory-empty" role="status"><span>EVFC · PEOPLE FIRST</span><h2>Our leadership profiles are being prepared with care.</h2><p>No appointments or profile details have been approved for public display yet. This directory will grow as EVFC verifies its leadership and team information.</p></div>}
-      {directoryCategories.map((category, index) => <section className="leadership-directory-category" id={`leadership-${category.slug}`} key={category.slug} aria-labelledby={`leadership-category-${category.slug}`}><div className="leadership-category-heading"><span>{String(index + 1).padStart(2, '0')}</span><div><p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> {category.description || 'Verified appointments and approved profiles.'}</p><h2 id={`leadership-category-${category.slug}`}>{category.name}</h2></div></div>{category.members.length ? <div className="leadership-profile-grid">{category.members.map((member) => <LeadershipCard key={member.slug} member={member} />)}</div> : <p className="leadership-category-empty">No profiles have been approved for public display in this category yet. EVFC will list a person only after an appointment is confirmed.</p>}</section>)}
+      {members.length > 0 && <>
+        <div className="leadership-filter-bar" role="group" aria-label="Filter team members by category">
+          <button type="button" className={`leadership-filter-chip${effectiveCategory === 'all' ? ' is-active' : ''}`} aria-pressed={effectiveCategory === 'all'} onClick={() => setActiveCategory('all')}>All team members ({members.length})</button>
+          {categoriesWithMembers.map((category) => (
+            <button type="button" key={category.slug} className={`leadership-filter-chip${effectiveCategory === category.slug ? ' is-active' : ''}`} aria-pressed={effectiveCategory === category.slug} onClick={() => setActiveCategory(category.slug)}>{category.name} ({category.count})</button>
+          ))}
+        </div>
+        <p className="leadership-filter-count" role="status">Showing {visibleMembers.length} of {members.length} team members{activeCategoryName ? ` in ${activeCategoryName}` : ''}</p>
+        <div className="leadership-profile-grid">{visibleMembers.map((member) => <LeadershipCard key={member.slug} member={member} />)}</div>
+      </>}
     </div>
   </main>;
 }

@@ -11,7 +11,7 @@ import { cmsPermissionAllows } from './cms-rules.js';
 import { isSafePartnerLogoUrl, isSafePartnerWebsiteUrl, partnerContentSchema, partnerPublicContent, publicPartnerRecords, publicPartnerReferencesMedia, samePublishedPartner, samePublishedShowcase, showcaseContentSchema, showcasePublicContent, type PartnerContent } from './partner-rules.js';
 import { isSafeLinkedInUrl, isSafeSocialLink, isSafeTeamPortraitUrl, leadershipShowcaseContentSchema, leadershipShowcasePublicContent, publicTeamMembers, publicTeamMemberReferencesMedia, samePublishedLeadershipShowcase, samePublishedTeamMember, teamMemberContentSchema, teamMemberPublicContent, type LeadershipShowcaseContent, type LeadershipShowcaseFields, type TeamMemberContent } from './team-rules.js';
 import { impactMetricInputSchema, impactReportInputSchema, isSafeReportFileUrl, publicImpactMetrics, publicImpactReports, todayIsoDate } from './impact-rules.js';
-import { eventInputSchema, eventTimesConflict, isSafeEventImageUrl, isSafeEventUrl, publicEvents } from './event-rules.js';
+import { DEFAULT_EVENT_TIMEZONE, eventHasEnded, eventInputSchema, eventWallTimeToDate, eventTimesConflict, isSafeEventImageUrl, isSafeEventUrl, isValidTimeZone, publicEvents } from './event-rules.js';
 import { galleryImageInputSchema, isSafeGalleryImageUrl, publicGalleryImages } from './gallery-rules.js';
 import { publicProjects } from './project-rules.js';
 import { announcementBarSchema, resolveAnnouncementBar } from './announcement-rules.js';
@@ -820,9 +820,16 @@ adminStudioRouter.delete('/impact/reports/:id', requireTrustedMutation, requireC
   } catch { response.status(503).json({ error: 'IMPACT_REPORT_DELETE_FAILED' }); }
 });
 
-const eventCreateSchema = eventInputSchema;
-const eventUpdateSchema = eventInputSchema.partial().extend({ status: z.nativeEnum(ContentStatus).optional() }).strict().refine((value) => Object.keys(value).length > 0, 'Provide at least one event change.');
+const eventCreateSchema = eventInputSchema.extend({
+  status: z.union([z.literal(ContentStatus.DRAFT), z.literal(ContentStatus.PUBLISHED)]).optional(),
+});
+const eventUpdateSchema = eventInputSchema.partial().extend({
+  status: z.nativeEnum(ContentStatus).optional(),
+  scheduledAt: z.string().datetime({ offset: true }).nullable().optional(),
+}).strict().refine((value) => Object.keys(value).length > 0, 'Provide at least one event change.');
 const eventDateOrNull = (value: string | null | undefined) => (value ? new Date(value) : null);
+/** Admin-entered wall-clock times are stored as absolute instants in the event's official timezone. */
+const eventInstant = (value: string, timeZone: string) => eventWallTimeToDate(value, timeZone);
 
 adminStudioRouter.get('/events', requireCmsAccess(CmsArea.EVENTS), async (_request, response) => {
   const database = getPrisma();
@@ -836,10 +843,20 @@ adminStudioRouter.get('/events', requireCmsAccess(CmsArea.EVENTS), async (_reque
 adminStudioRouter.post('/events', requireTrustedMutation, requireCmsAccess(CmsArea.EVENTS), async (request, response) => {
   const parsed = eventCreateSchema.safeParse(request.body);
   if (!parsed.success) { response.status(400).json({ error: 'INVALID_EVENT' }); return; }
-  if (eventTimesConflict(parsed.data.startsAt, parsed.data.endsAt)) { response.status(400).json({ error: 'EVENT_TIMES_CONFLICT' }); return; }
+  if (parsed.data.timezone && !isValidTimeZone(parsed.data.timezone)) { response.status(400).json({ error: 'EVENT_TIMEZONE_INVALID' }); return; }
+  const timeZone = parsed.data.timezone ?? DEFAULT_EVENT_TIMEZONE;
+  const startsAt = eventInstant(parsed.data.startsAt, timeZone);
+  const endsAt = parsed.data.endsAt ? eventInstant(parsed.data.endsAt, timeZone) : null;
+  if (Number.isNaN(startsAt.getTime()) || (endsAt && Number.isNaN(endsAt.getTime()))) { response.status(400).json({ error: 'INVALID_EVENT' }); return; }
+  if (eventTimesConflict(startsAt, endsAt)) { response.status(400).json({ error: 'EVENT_TIMES_CONFLICT' }); return; }
   if (parsed.data.registrationUrl && !isSafeEventUrl(parsed.data.registrationUrl)) { response.status(400).json({ error: 'EVENT_REGISTRATION_URL_NOT_ALLOWED' }); return; }
+  if (parsed.data.meetingUrl && !isSafeEventUrl(parsed.data.meetingUrl)) { response.status(400).json({ error: 'EVENT_MEETING_URL_NOT_ALLOWED' }); return; }
   if (!isSafeEventImageUrl(parsed.data.imageUrl)) { response.status(400).json({ error: 'EVENT_IMAGE_URL_NOT_ALLOWED' }); return; }
+  const publishRequested = parsed.data.status === ContentStatus.PUBLISHED;
+  if (publishRequested && !parsed.data.location?.trim()) { response.status(400).json({ error: 'EVENT_LOCATION_REQUIRED' }); return; }
+  if (publishRequested && eventHasEnded(startsAt, endsAt)) { response.status(400).json({ error: 'EVENT_ALREADY_ENDED' }); return; }
   const actor = currentAdmin(response)!;
+  if (publishRequested && !canAccessCms(actor, CmsArea.EVENTS, 'publish')) { response.status(403).json({ error: 'INSUFFICIENT_CMS_PERMISSION', area: CmsArea.EVENTS, access: 'publish' }); return; }
   const database = getPrisma();
   if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
   try {
@@ -852,15 +869,19 @@ adminStudioRouter.post('/events', requireTrustedMutation, requireCmsAccess(CmsAr
           description: parsed.data.description ?? null,
           location: parsed.data.location ?? null,
           address: parsed.data.address ?? null,
-          startsAt: new Date(parsed.data.startsAt),
-          endsAt: eventDateOrNull(parsed.data.endsAt),
+          startsAt,
+          endsAt,
+          timezone: timeZone,
+          meetingUrl: parsed.data.meetingUrl ?? null,
           registrationUrl: parsed.data.registrationUrl ?? null,
           imageUrl: parsed.data.imageUrl ?? null,
-          status: ContentStatus.DRAFT,
+          featuredOnHomepage: parsed.data.featuredOnHomepage ?? false,
+          status: publishRequested ? ContentStatus.PUBLISHED : ContentStatus.DRAFT,
+          publishedAt: publishRequested ? new Date() : null,
         },
       });
-      await saveRevision(transaction, 'EVENT', created.id, { slug: created.slug, title: created.title, startsAt: created.startsAt.toISOString(), status: created.status }, actor.id);
-      await recordAudit(transaction, actor.id, 'website.event.created', 'Event', created.id, { slug: created.slug });
+      await saveRevision(transaction, 'EVENT', created.id, { slug: created.slug, title: created.title, startsAt: created.startsAt.toISOString(), timezone: created.timezone, featuredOnHomepage: created.featuredOnHomepage, status: created.status }, actor.id);
+      await recordAudit(transaction, actor.id, publishRequested ? 'website.event.published' : 'website.event.created', 'Event', created.id, { slug: created.slug, status: created.status });
       return created;
     });
     response.status(201).json({ event });
@@ -874,7 +895,9 @@ adminStudioRouter.patch('/events/:id', requireTrustedMutation, requireCmsAccess(
   const id = routeId(request.params.id);
   const parsed = eventUpdateSchema.safeParse(request.body);
   if (!validId(id) || !parsed.success) { response.status(400).json({ error: 'INVALID_EVENT_UPDATE' }); return; }
+  if (parsed.data.timezone !== undefined && !isValidTimeZone(parsed.data.timezone)) { response.status(400).json({ error: 'EVENT_TIMEZONE_INVALID' }); return; }
   if (parsed.data.registrationUrl !== undefined && parsed.data.registrationUrl !== null && !isSafeEventUrl(parsed.data.registrationUrl)) { response.status(400).json({ error: 'EVENT_REGISTRATION_URL_NOT_ALLOWED' }); return; }
+  if (parsed.data.meetingUrl !== undefined && parsed.data.meetingUrl !== null && !isSafeEventUrl(parsed.data.meetingUrl)) { response.status(400).json({ error: 'EVENT_MEETING_URL_NOT_ALLOWED' }); return; }
   if (parsed.data.imageUrl !== undefined && !isSafeEventImageUrl(parsed.data.imageUrl)) { response.status(400).json({ error: 'EVENT_IMAGE_URL_NOT_ALLOWED' }); return; }
   const actor = currentAdmin(response)!;
   if (parsed.data.status !== undefined && !canAccessCms(actor, CmsArea.EVENTS, 'publish')) { response.status(403).json({ error: 'INSUFFICIENT_CMS_PERMISSION', area: CmsArea.EVENTS, access: 'publish' }); return; }
@@ -890,24 +913,43 @@ adminStudioRouter.patch('/events/:id', requireTrustedMutation, requireCmsAccess(
       const nextDescription = parsed.data.description === undefined ? existing.description : parsed.data.description;
       const nextLocation = parsed.data.location === undefined ? existing.location : parsed.data.location;
       const nextAddress = parsed.data.address === undefined ? existing.address : parsed.data.address;
-      const nextStartsAt = parsed.data.startsAt ? new Date(parsed.data.startsAt) : existing.startsAt;
-      const nextEndsAt = parsed.data.endsAt === undefined ? existing.endsAt : eventDateOrNull(parsed.data.endsAt);
+      const nextTimeZone = parsed.data.timezone ?? existing.timezone ?? DEFAULT_EVENT_TIMEZONE;
+      const nextStartsAt = parsed.data.startsAt ? eventInstant(parsed.data.startsAt, nextTimeZone) : existing.startsAt;
+      const nextEndsAt = parsed.data.endsAt === undefined ? existing.endsAt : (parsed.data.endsAt ? eventInstant(parsed.data.endsAt, nextTimeZone) : null);
+      const nextMeetingUrl = parsed.data.meetingUrl === undefined ? existing.meetingUrl : parsed.data.meetingUrl;
       const nextRegistrationUrl = parsed.data.registrationUrl === undefined ? existing.registrationUrl : parsed.data.registrationUrl;
       const nextImageUrl = parsed.data.imageUrl === undefined ? existing.imageUrl : parsed.data.imageUrl;
+      const nextFeaturedOnHomepage = parsed.data.featuredOnHomepage === undefined ? existing.featuredOnHomepage : parsed.data.featuredOnHomepage;
       const status = parsed.data.status ?? existing.status;
       if (eventTimesConflict(nextStartsAt, nextEndsAt)) throw new CmsValidationError('EVENT_TIMES_CONFLICT');
       if (status === ContentStatus.PUBLISHED && !nextLocation?.trim()) throw new CmsValidationError('EVENT_LOCATION_REQUIRED');
+      // A finished event must not be (re)published as upcoming; editing an
+      // already-published event's details stays possible and it moves to
+      // the website's Past events list once its end time has passed.
+      if (status === ContentStatus.PUBLISHED && existing.status !== ContentStatus.PUBLISHED && eventHasEnded(nextStartsAt, nextEndsAt)) {
+        throw new CmsValidationError('EVENT_ALREADY_ENDED');
+      }
+      const nextScheduledAt = parsed.data.scheduledAt === undefined ? existing.scheduledAt : eventDateOrNull(parsed.data.scheduledAt);
+      if (status === ContentStatus.SCHEDULED) {
+        if (existing.status === ContentStatus.PUBLISHED) throw new CmsValidationError('EVENT_ALREADY_PUBLISHED');
+        if (!nextScheduledAt || nextScheduledAt <= new Date()) throw new CmsValidationError('CMS_SCHEDULE_TIME_MUST_BE_FUTURE');
+        // Publication must happen while the event is still upcoming or live.
+        if (eventHasEnded(nextStartsAt, nextEndsAt, nextScheduledAt.getTime())) throw new CmsValidationError('EVENT_SCHEDULE_AFTER_END');
+      }
       const publishedAt = status === ContentStatus.PUBLISHED ? existing.publishedAt ?? new Date() : null;
+      const scheduledAt = status === ContentStatus.SCHEDULED ? nextScheduledAt : null;
       const updated = await transaction.event.update({
         where: { id },
         data: {
           slug: nextSlug, title: nextTitle, summary: nextSummary, description: nextDescription,
           location: nextLocation, address: nextAddress, startsAt: nextStartsAt, endsAt: nextEndsAt,
-          registrationUrl: nextRegistrationUrl, imageUrl: nextImageUrl, status, publishedAt,
+          timezone: nextTimeZone, meetingUrl: nextMeetingUrl,
+          registrationUrl: nextRegistrationUrl, imageUrl: nextImageUrl,
+          featuredOnHomepage: nextFeaturedOnHomepage, status, scheduledAt, publishedAt,
         },
       });
-      await saveRevision(transaction, 'EVENT', id, { slug: updated.slug, title: updated.title, startsAt: updated.startsAt.toISOString(), status: updated.status }, actor.id);
-      await recordAudit(transaction, actor.id, parsed.data.status === ContentStatus.PUBLISHED ? 'website.event.published' : parsed.data.status === ContentStatus.DRAFT ? 'website.event.unpublished' : 'website.event.updated', 'Event', id, { slug: updated.slug, status: updated.status });
+      await saveRevision(transaction, 'EVENT', id, { slug: updated.slug, title: updated.title, startsAt: updated.startsAt.toISOString(), timezone: updated.timezone, featuredOnHomepage: updated.featuredOnHomepage, status: updated.status, scheduledAt: updated.scheduledAt?.toISOString() ?? null }, actor.id);
+      await recordAudit(transaction, actor.id, parsed.data.status === ContentStatus.PUBLISHED ? 'website.event.published' : parsed.data.status === ContentStatus.SCHEDULED ? 'website.event.scheduled' : parsed.data.status === ContentStatus.DRAFT ? 'website.event.unpublished' : 'website.event.updated', 'Event', id, { slug: updated.slug, status: updated.status, scheduledAt: updated.scheduledAt?.toISOString() ?? null });
       return updated;
     });
     if (!event) { response.status(404).json({ error: 'EVENT_NOT_FOUND' }); return; }
@@ -2089,7 +2131,7 @@ publicStudioRouter.get('/events', async (_request, response) => {
   try {
     const events = await database.event.findMany({
       where: { status: ContentStatus.PUBLISHED },
-      select: { slug: true, title: true, summary: true, description: true, location: true, address: true, startsAt: true, endsAt: true, registrationUrl: true, imageUrl: true, publishedAt: true, status: true },
+      select: { slug: true, title: true, summary: true, description: true, location: true, address: true, startsAt: true, endsAt: true, timezone: true, meetingUrl: true, featuredOnHomepage: true, registrationUrl: true, imageUrl: true, publishedAt: true, status: true },
     });
     response.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     response.json({ events: publicEvents(events) });
@@ -2260,6 +2302,24 @@ export async function publishDueWebsiteContent(now = new Date()) {
       await publishMediaReferences(transaction, current.imageUrl);
       await saveRevision(transaction, 'POST', current.id, postSnapshot({ ...current, categoryName: current.category?.name ?? null, status: ContentStatus.PUBLISHED, scheduledAt: null, publishedSlug: current.slug, publishedSnapshot: publishedSnapshot as Prisma.JsonValue }), null);
       await recordAudit(transaction, null, 'website.post.scheduled_published', 'CmsPost', current.id, { slug: current.slug });
+    }).catch(() => undefined);
+  }
+  const dueEvents = await database.event.findMany({ where: { scheduledAt: { lte: now }, status: ContentStatus.SCHEDULED }, select: { id: true } }).catch(() => []);
+  for (const item of dueEvents) {
+    await database.$transaction(async (transaction) => {
+      const current = await transaction.event.findUnique({ where: { id: item.id } });
+      if (!current || !current.scheduledAt || current.scheduledAt > now || current.status !== ContentStatus.SCHEDULED) return;
+      // Never publish a notice whose event has already ended; return it to drafts instead.
+      const expired = eventHasEnded(current.startsAt, current.endsAt, now.getTime());
+      const claimed = await transaction.event.updateMany({
+        where: { id: item.id, scheduledAt: { lte: now }, status: ContentStatus.SCHEDULED },
+        data: expired
+          ? { scheduledAt: null, status: ContentStatus.DRAFT }
+          : { scheduledAt: null, status: ContentStatus.PUBLISHED, publishedAt: now },
+      });
+      if (claimed.count !== 1) return;
+      await saveRevision(transaction, 'EVENT', current.id, { slug: current.slug, title: current.title, startsAt: current.startsAt.toISOString(), timezone: current.timezone, featuredOnHomepage: current.featuredOnHomepage, status: expired ? ContentStatus.DRAFT : ContentStatus.PUBLISHED, scheduledAt: null }, null);
+      await recordAudit(transaction, null, expired ? 'website.event.schedule_missed' : 'website.event.scheduled_published', 'Event', current.id, { slug: current.slug });
     }).catch(() => undefined);
   }
 }

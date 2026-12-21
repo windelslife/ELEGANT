@@ -51,6 +51,8 @@ export type PublishedTeamRecord = {
 export function isSafeTeamPortraitUrl(value: string | null | undefined) {
   if (!value) return true;
   if (/^\/api\/content\/media\/[a-z0-9]{20,32}$/i.test(value)) return true;
+  // Same-origin static image shipped with the site (e.g. /images/founder.jpg).
+  if (/^\/(?!\/)[a-z0-9\-._~%\/]+\.(jpe?g|png|webp|gif|avif)(\?[a-z0-9\-._~%&=+]*)?$/i.test(value) && !value.includes('..')) return true;
   try {
     const url = new URL(value);
     return url.protocol === 'https:' && !url.username && !url.password;
