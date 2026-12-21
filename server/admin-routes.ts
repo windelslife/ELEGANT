@@ -742,7 +742,7 @@ adminRouter.get('/volunteers', requirePermission('volunteers:manage'), async (_r
   const database = getPrisma();
   if (!database) { response.status(503).json({ error: 'ADMIN_SERVICE_UNAVAILABLE' }); return; }
   try {
-    const applications = await database.volunteerApplication.findMany({ orderBy: { createdAt: 'desc' }, take: 100, select: { id: true, fullName: true, email: true, phone: true, location: true, interestArea: true, availability: true, status: true, createdAt: true } });
+    const applications = await database.volunteerApplication.findMany({ orderBy: { createdAt: 'desc' }, take: 100, select: { id: true, fullName: true, email: true, phone: true, location: true, country: true, interestArea: true, skills: true, experience: true, motivation: true, availability: true, status: true, createdAt: true } });
     response.json({ applications });
   } catch {
     response.status(503).json({ error: 'VOLUNTEER_DATA_UNAVAILABLE' });

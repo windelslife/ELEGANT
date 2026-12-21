@@ -287,11 +287,11 @@ export const faqItems: FaqItem[] = [
     category: 'contact',
     question: 'How can I contact EVFC?',
     answer:
-      'You can email us at ngo@elegantcharity.org or call 0904 883 9038. You can also send a message using the form on our Contact page or from the Contact menu in the site header, which let you include your name, subject and message so the EVFC team can review and respond.',
+      'You can email us at ngo@elegantcharity.org or call +234 904 883 9038. You can also send a message using the form on our Contact page or from the Contact menu in the site header, which let you include your name, subject and message so the EVFC team can review and respond.',
     links: [
       { label: 'Contact page', href: '/contact' },
       { label: 'Email EVFC', href: 'mailto:ngo@elegantcharity.org' },
-      { label: 'Call 0904 883 9038', href: 'tel:+2349048839038' },
+      { label: 'Call +234 904 883 9038', href: 'tel:+2349048839038' },
     ],
   },
   {
@@ -299,7 +299,7 @@ export const faqItems: FaqItem[] = [
     category: 'contact',
     question: 'Where is EVFC’s office, and what are your opening hours?',
     answer:
-      'Our office address is 4C46+V7X, Tai Solarin Ave, Gwarinpa Estate, Abuja 900108, Federal Capital Territory. An interactive map and a link to open directions in Google Maps are on our Contact page. Specific opening hours are not published on this website, so please call 0904 883 9038 or email ngo@elegantcharity.org to confirm arrangements before visiting.',
+      'Our office address is 4C46+V7X, Tai Solarin Ave, Gwarinpa Estate, Abuja 900108, Federal Capital Territory. An interactive map and a link to open directions in Google Maps are on our Contact page. Specific opening hours are not published on this website, so please call +234 904 883 9038 or email ngo@elegantcharity.org to confirm arrangements before visiting.',
     links: [
       { label: 'Map & contact details', href: '/contact' },
     ],

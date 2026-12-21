@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { supportedCurrencyCodes } from './env.js';
-import { applyEnabledCurrencies, currencyMeta, currencySettingsSchema, defaultCountryMap, fallbackCurrencySettings, normalizeCurrencySettings, resolveCountryCurrency } from './currency-rules.js';
+import { applyEnabledCurrencies, currencyMeta, currencySettingsSchema, defaultCountryMap, fallbackCurrencySettings, normalizeCurrencySettings, resolveCountryCode, resolveCountryCurrency } from './currency-rules.js';
 import { convertMinorUnits, rateBetween, type RateSnapshot } from './exchange-rates.js';
 import { chooseDefaultProvider, providerCurrenciesFor, providerMeta } from './gateway-rules.js';
 import { donationRequestSchema } from './validation.js';
@@ -70,19 +70,36 @@ test('normalizeCurrencySettings survives garbage and returns working defaults', 
   assert.deepEqual(normalizeCurrencySettings(null).enabled, [...supportedCurrencyCodes]);
   const broken = normalizeCurrencySettings({ enabled: ['NOPE'], default: 42, countryMap: 'x' });
   assert.deepEqual(broken.enabled, [...supportedCurrencyCodes]);
-  assert.equal(broken.default, 'NGN');
+  assert.equal(broken.default, 'USD');
+  assert.equal(broken.fallback, 'USD');
   const partial = normalizeCurrencySettings({ enabled: ['NGN', 'KES'], default: 'KES', reporting: 'USD', countryMap: { KE: 'KES' }, regions: {} });
   assert.deepEqual(partial.enabled, ['NGN', 'KES']);
   assert.equal(partial.default, 'KES');
 });
 
-test('country resolution uses the editable map', () => {
+test('country resolution uses the editable map and covers supported local currencies and Eurozone', () => {
   const settings = { countryMap: defaultCountryMap };
+  assert.equal(resolveCountryCurrency('ng', settings), 'NGN');
   assert.equal(resolveCountryCurrency('ke', settings), 'KES');
   assert.equal(resolveCountryCurrency('GH', settings), 'GHS');
   assert.equal(resolveCountryCurrency('ZA', settings), 'ZAR');
+  assert.equal(resolveCountryCurrency('GB', settings), 'GBP');
+  assert.equal(resolveCountryCurrency('FR', settings), 'EUR');
+  assert.equal(resolveCountryCurrency('HR', settings), 'EUR');
   assert.equal(resolveCountryCurrency('JP', settings), null);
   assert.equal(resolveCountryCurrency(null, settings), null);
+});
+
+test('country detection only accepts normalized two-letter country codes from trusted proxy headers', () => {
+  assert.equal(resolveCountryCode({ 'cf-ipcountry': 'ng' }), 'NG');
+  assert.equal(resolveCountryCode({ 'x-vercel-ip-country': 'GB' }), 'GB');
+  assert.equal(resolveCountryCode({ 'cloudfront-viewer-country': 'FR' }), 'FR');
+  assert.equal(resolveCountryCode({ 'cf-ipcountry': 'NG', 'x-vercel-ip-country': 'GB' }, 'VERCEL'), 'GB');
+  assert.equal(resolveCountryCode({ 'cf-ipcountry': 'NG' }, 'VERCEL'), null);
+  assert.equal(resolveCountryCode({ 'cf-ipcountry': 'XX' }), null);
+  assert.equal(resolveCountryCode({ 'cf-ipcountry': 'NG,US' }), null);
+  assert.equal(resolveCountryCode({ 'x-country-code': 'NG' }), null);
+  assert.equal(resolveCountryCode({}), null);
 });
 
 const snapshot: RateSnapshot = {

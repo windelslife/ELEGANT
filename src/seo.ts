@@ -29,7 +29,7 @@ function upsertLink(rel: string, href: string) {
 }
 
 /** Route-aware technical SEO and entity signals for the client-rendered site. */
-export function applyPageSeo({ title, description, pathname }: { title: string; description: string; pathname: string }) {
+export function applyPageSeo({ title, description, pathname, image }: { title: string; description: string; pathname: string; image?: string }) {
   const cleanPath = pathname === '/' ? '/' : pathname.replace(/\/+$/, '');
   const canonical = new URL(cleanPath, window.location.origin).href;
   const noindex = privateOrTransientPaths.has(cleanPath) || title === 'Page not found — EVFC';
@@ -41,9 +41,9 @@ export function applyPageSeo({ title, description, pathname }: { title: string; 
   upsertMeta('meta[property="og:url"]', { property: 'og:url' }, canonical);
   upsertMeta('meta[property="og:title"]', { property: 'og:title' }, title);
   upsertMeta('meta[property="og:description"]', { property: 'og:description' }, description || DEFAULT_DESCRIPTION);
-  upsertMeta('meta[property="og:image"]', { property: 'og:image' }, new URL('/media/evfc-volunteers-outreach.jpg', window.location.origin).href);
+  upsertMeta('meta[property="og:image"]', { property: 'og:image' }, new URL(image || '/media/evfc-volunteers-outreach.jpg', window.location.origin).href);
   upsertMeta('meta[name="twitter:card"]', { name: 'twitter:card' }, 'summary_large_image');
-  upsertMeta('meta[name="twitter:image"]', { name: 'twitter:image' }, new URL('/media/evfc-volunteers-outreach.jpg', window.location.origin).href);
+  upsertMeta('meta[name="twitter:image"]', { name: 'twitter:image' }, new URL(image || '/media/evfc-volunteers-outreach.jpg', window.location.origin).href);
   upsertMeta('meta[name="twitter:title"]', { name: 'twitter:title' }, title);
   upsertMeta('meta[name="twitter:description"]', { name: 'twitter:description' }, description || DEFAULT_DESCRIPTION);
   upsertLink('canonical', canonical);
@@ -92,6 +92,17 @@ export function applyPageSeo({ title, description, pathname }: { title: string; 
         inLanguage: 'en',
       },
   ];
+  if (cleanPath.startsWith('/voices-for-humanity/')) {
+    graph.push({
+      '@type': 'Article',
+      headline: title,
+      description: description || DEFAULT_DESCRIPTION,
+      image: new URL(image || '/media/evfc-volunteers-outreach.jpg', window.location.origin).href,
+      mainEntityOfPage: canonical,
+      publisher: { '@id': organizationId },
+      inLanguage: 'en',
+    });
+  }
   // Only publish FAQPage markup for the maintained /faq page, matching the visible FAQ entries.
   if (cleanPath === '/faq') {
     graph.push({

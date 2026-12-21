@@ -1,4 +1,11 @@
 .justice-section { padding-top: 48px; }
+.editorial-image { max-width: 1000px; margin: 0 auto 48px; overflow: hidden; background: #e9e6dc; }
+.editorial-image img { width: 100%; height: clamp(230px, 36vw, 430px); display: block; object-fit: cover; }
+.editorial-image figcaption { padding: 10px 14px 11px; color: #647066; font-size: 10px; line-height: 1.55; }
+.editorial-image figcaption a { color: #806b42; text-underline-offset: 2px; }
+.courage-editorial-image img { object-position: center 44%; }
+.justice-editorial-image img { object-position: center 43%; }
+@media (max-width: 700px) { .editorial-image { margin-bottom: 34px; } .editorial-image img { height: 250px; } .editorial-image figcaption { padding: 9px 11px; font-size: 9px; } }
 .justice-related-link { display: flex; justify-content: space-between; align-items: center; gap: 25px; margin: 45px 0 30px; padding: 25px 27px; border: 1px solid #deddd2; background: #f1efe7; }
 .justice-related-kicker { color: #806b42; font-size: 8px; font-weight: 700; letter-spacing: .12em; }
 .justice-related-link h2 { margin: 9px 0 5px; color: #33443a; font-family: var(--serif); font-size: 28px; font-weight: 400; line-height: 1.1; }

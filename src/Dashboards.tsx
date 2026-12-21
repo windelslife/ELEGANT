@@ -20,7 +20,7 @@ type Donation = { id: string; reference: string; status: string; provider?: stri
 type GatewayInfo = { id: string; label: string; blurb: string; state: string; mode: string | null; configured: boolean; enabled: boolean; currencies: string[]; recurring: boolean; checkoutHosts: string[]; webhookPath: string; counts: { succeeded: number; pending: number; failed: number; refunded: number } };
 type WebhookEventRow = { provider: string; eventType: string; eventId: string; processedAt: string };
 type Campaign = { id: string; slug: string; title: string; summary: string; description: string; status: string; targetAmountMinor: string | null; targetCurrency: string | null; startsAt: string | null; endsAt: string | null; donationCount: number; updateCount: number; updatedAt: string };
-type Volunteer = { id: string; fullName: string; email: string; phone: string | null; location: string | null; interestArea: string; availability: string | null; status: string; createdAt: string };
+type Volunteer = { id: string; fullName: string; email: string; phone: string | null; location: string | null; country: string | null; interestArea: string; skills: string | null; experience: string | null; motivation: string | null; availability: string | null; status: string; createdAt: string };
 type Story = { id: string; slug: string; title: string; excerpt: string; body: string; imageUrl: string | null; imageAlt: string | null; status: string; factsVerifiedAt: string | null; consentVerifiedAt: string | null; publishedAt: string | null; updatedAt: string };
 type StaffUser = { id: string; email: string; fullName: string; role: AdminRole; disabledAt: string | null; lastLoginAt: string | null; mustChangePassword: boolean; mfaEnabled: boolean; createdAt: string };
 type AuditEvent = { id: string; action: string; entityType: string; entityId: string | null; createdAt: string; actor: { email: string; fullName: string; role: AdminRole } | null };
@@ -919,7 +919,7 @@ function toDateTimeLocal(value: string | null) {
 
 function VolunteersPanel({ applications, mutate }: { applications: Volunteer[]; mutate: (path: string, body: unknown, method?: string) => Promise<boolean> }) {
   const update = async (application: Volunteer, status: string) => { await mutate(`/api/admin/volunteers/${application.id}/status`, { status }, 'PATCH'); };
-  return <section className="dashboard-panel"><PanelHeading title="Volunteer applications" subtitle="Personal details are visible only to roles assigned volunteer review access." /><div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Applicant</th><th>Interest</th><th>Location</th><th>Received</th><th>Status</th><th>Update</th></tr></thead><tbody>{applications.length ? applications.map((application) => <tr key={application.id}><td><strong>{application.fullName}</strong><small className="dashboard-cell-sub">{application.email}{application.phone ? ` · ${application.phone}` : ''}</small></td><td>{application.interestArea}</td><td>{application.location || '—'}</td><td>{formatDate(application.createdAt)}</td><td><StatusBadge status={application.status} /></td><td><select aria-label={`Update ${application.fullName} application`} value={application.status} onChange={(event) => void update(application, event.target.value)}>{inquiryStatuses.map((status) => <option key={status}>{status}</option>)}</select></td></tr>) : <tr><td colSpan={6} className="dashboard-table-empty">No volunteer applications are stored.</td></tr>}</tbody></table></div></section>;
+  return <section className="dashboard-panel"><PanelHeading title="Volunteer applications" subtitle="Personal details are visible only to roles assigned volunteer review access." /><div className="dashboard-table-wrap"><table className="dashboard-table"><thead><tr><th>Applicant</th><th>Interest</th><th>Location</th><th>Application details</th><th>Received</th><th>Status</th><th>Update</th></tr></thead><tbody>{applications.length ? applications.map((application) => <tr key={application.id}><td><strong>{application.fullName}</strong><small className="dashboard-cell-sub">{application.email}{application.phone ? ` · ${application.phone}` : ''}</small></td><td>{application.interestArea}</td><td>{[application.location, application.country].filter(Boolean).join(', ') || '—'}</td><td><details><summary>Read application</summary><div className="dashboard-volunteer-detail"><strong>Availability</strong><p>{application.availability || 'Not provided'}</p><strong>Skills</strong><p>{application.skills || 'Not provided'}</p><strong>Experience</strong><p>{application.experience || 'Not provided'}</p><strong>Motivation</strong><p>{application.motivation || 'Not provided'}</p></div></details></td><td>{formatDate(application.createdAt)}</td><td><StatusBadge status={application.status} /></td><td><select aria-label={`Update ${application.fullName} application`} value={application.status} onChange={(event) => void update(application, event.target.value)}>{inquiryStatuses.map((status) => <option key={status}>{status}</option>)}</select></td></tr>) : <tr><td colSpan={7} className="dashboard-table-empty">No volunteer applications are stored.</td></tr>}</tbody></table></div></section>;
 }
 
 function InquiriesPanel({ contact, partnerships, reviews, mutate }: { contact: ContactInquiryRow[]; partnerships: PartnershipInquiryRow[]; reviews: ReviewRow[]; mutate: (path: string, body: unknown, method?: string) => Promise<boolean> }) {
@@ -1063,7 +1063,7 @@ function ProjectsPanel({ projects, mutate }: { projects: AdminProjectRow[]; muta
   </div>;
 }
 
-type CurrencySettingsDoc = { enabled: string[]; default: string; reporting: string; countryMap: Record<string, string>; regions: Record<string, string[]> };
+type CurrencySettingsDoc = { enabled: string[]; default: string; reporting: string; autoDetect: boolean; geoProvider: string; fallback: string; countryMap: Record<string, string>; regions: Record<string, string[]> };
 type CurrencyAdminData = {
   settings: CurrencySettingsDoc;
   supported: { code: string; name: string; symbol: string; country: string; region: string; minorDigits: number }[];
@@ -1167,6 +1167,13 @@ function CurrencyPanel({ data, mutate }: { data: CurrencyAdminData; mutate: (pat
   const [report, setReport] = useState<DonationReport | null>(null);
   const [reportBusy, setReportBusy] = useState(false);
   const [reportError, setReportError] = useState('');
+  const [detectionStatus, setDetectionStatus] = useState('Checking country-detection headers…');
+  useEffect(() => {
+    fetch('/api/payments/location', { cache: 'no-store' })
+      .then((response) => response.ok ? response.json() as Promise<{ status: string; country: string | null; provider: string }> : Promise.reject())
+      .then((status) => setDetectionStatus(status.status === 'available' ? `Country detection ready (${status.provider}${status.country ? ` · ${status.country}` : ''}).` : status.status === 'disabled' ? 'Automatic country detection is disabled.' : `No country header received from ${status.provider}; visitors use the configured fallback.`))
+      .catch(() => setDetectionStatus('Detection status is unavailable. Check the hosting proxy country header configuration.'));
+  }, []);
   const byCode = Object.fromEntries(data.supported.map((code) => [code.code, code]));
   const rateOf = (code: string) => code === data.rates?.base ? 1 : data.rates?.rates[code] ?? null;
 
@@ -1175,7 +1182,7 @@ function CurrencyPanel({ data, mutate }: { data: CurrencyAdminData; mutate: (pat
     if (!enabled.length) return current;
     const countryMap = Object.fromEntries(Object.entries(current.countryMap).filter(([, value]) => enabled.includes(value)));
     const regions = Object.fromEntries(Object.entries(current.regions).map(([name, codes]) => [name, codes.filter((value) => enabled.includes(value))]));
-    return { ...current, enabled, countryMap, regions, default: enabled.includes(current.default) ? current.default : enabled[0] };
+    return { ...current, enabled, countryMap, regions, default: enabled.includes(current.default) ? current.default : enabled[0], fallback: enabled.includes(current.fallback) ? current.fallback : enabled.includes('USD') ? 'USD' : enabled[0] };
   });
   const updateCountry = (oldCode: string, newCode: string, currency: string) => setSettings((current) => {
     const entries = Object.entries(current.countryMap).filter(([key]) => key !== oldCode);
@@ -1253,7 +1260,11 @@ function CurrencyPanel({ data, mutate }: { data: CurrencyAdminData; mutate: (pat
       <div className="dashboard-form-grid">
         <label>Default donation currency<select value={settings.default} onChange={(event) => setSettings((current) => ({ ...current, default: event.target.value }))}>{settings.enabled.map((code) => <option key={code} value={code}>{code} · {byCode[code]?.name ?? code}</option>)}</select></label>
         <label>Reporting currency<select value={settings.reporting} onChange={(event) => setSettings((current) => ({ ...current, reporting: event.target.value }))}>{data.supported.map((code) => <option key={code.code} value={code.code}>{code.code} · {code.name}</option>)}</select></label>
+        <label>Unsupported / undetected country fallback<select value={settings.fallback} onChange={(event) => setSettings((current) => ({ ...current, fallback: event.target.value }))}>{settings.enabled.map((code) => <option key={code} value={code}>{code} · {byCode[code]?.name ?? code}</option>)}</select></label>
+        <label className="dashboard-currency-detection-toggle"><input type="checkbox" checked={settings.autoDetect} onChange={(event) => setSettings((current) => ({ ...current, autoDetect: event.target.checked }))} /> Automatically detect donor country</label>
+        <label>Geolocation provider<select value={settings.geoProvider} onChange={(event) => setSettings((current) => ({ ...current, geoProvider: event.target.value }))}><option value="AUTO">Auto-detect trusted edge</option><option value="CLOUDFLARE">Cloudflare country header</option><option value="VERCEL">Vercel country header</option><option value="CLOUDFRONT">Amazon CloudFront country header</option></select></label>
       </div>
+      <p className="dashboard-help-text">Detection status: {detectionStatus} Country-only headers are read from the trusted hosting proxy; ensure it overwrites incoming values. EVFC does not store precise location or IP data.</p>
     </section>
 
     <section className="dashboard-panel">

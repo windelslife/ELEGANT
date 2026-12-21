@@ -18,6 +18,10 @@
     "prisma:migrate:dev": "prisma migrate dev",
     "prisma:migrate:deploy": "prisma migrate deploy",
     "admin:bootstrap": "tsx server/bootstrap-super-admin.ts",
+    "seed:voices": "tsx scripts/seed-humanitarian-topics.ts",
+    "preseed:voices": "npm run prisma:generate",
+    "seed:programmes": "tsx scripts/seed-humanitarian-programmes.ts",
+    "preseed:programmes": "npm run prisma:generate",
     "preview": "vite preview --host 0.0.0.0"
   },
   "dependencies": {

@@ -117,7 +117,7 @@ export function ContactMapPanel({
           </div>
           <p>{OFFICE_ADDRESS}</p>
           <span className="contact-map-channels">
-            <a href="tel:+2349048839038" className="contact-map-channel-link">0904 883 9038</a>
+            <a href="tel:+2349048839038" className="contact-map-channel-link">+234 904 883 9038</a>
             {' · '}
             <a href="mailto:ngo@elegantcharity.org" className="contact-map-channel-link">ngo@elegantcharity.org</a>
           </span>

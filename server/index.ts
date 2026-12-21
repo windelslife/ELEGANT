@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { DonationFrequency, DonationStatus, PaymentProvider } from '@prisma/client';
 import { getPrisma } from './db.js';
 import { getPaystackSettings, supportedCurrencyCodes } from './env.js';
-import { currencyMeta, normalizeCurrencySettings } from './currency-rules.js';
+import { currencyMeta, normalizeCurrencySettings, resolveCountryCode } from './currency-rules.js';
 import { loadExchangeRateSnapshot, refreshExchangeRates, snapshotDonationReporting } from './exchange-rates.js';
 import { verifyPaystackTransaction } from './paystack.js';
 import { sha256Hex, toMinorUnits, verifyPaystackSignature } from './payment-helpers.js';
@@ -39,7 +39,8 @@ app.use(helmet({
     directives: {
       ...helmet.contentSecurityPolicy.getDefaultDirectives(),
       'img-src': ["'self'", 'data:', 'https:'],
-      'frame-src': ["'self'", 'https://www.youtube-nocookie.com', 'https://player.vimeo.com', 'https://www.google.com', 'https://maps.google.com'],
+      'media-src': ["'self'", 'https:'],
+      'frame-src': ["'self'", 'https://www.youtube-nocookie.com', 'https://player.vimeo.com', 'https://www.google.com', 'https://maps.google.com', 'https://www.instagram.com'],
     },
   },
 }));
@@ -58,10 +59,34 @@ app.get('/api/health', async (_request, response) => {
   }
 });
 
+app.get('/api/payments/location', async (request, response) => {
+  const database = getPrisma();
+  let currencySettings = normalizeCurrencySettings(null);
+  if (database) {
+    try {
+      const record = await database.siteSetting.findUnique({ where: { key: 'currency.settings' } });
+      if (record) currencySettings = normalizeCurrencySettings(typeof record.value === 'string' ? JSON.parse(record.value) : record.value);
+    } catch { /* use privacy-safe defaults */ }
+  }
+  // Country-only headers should be set/overwritten by the trusted ingress proxy; no IP or location is stored.
+  const country = resolveCountryCode({
+    'cf-ipcountry': request.get('cf-ipcountry'),
+    'x-vercel-ip-country': request.get('x-vercel-ip-country'),
+    'cloudfront-viewer-country': request.get('cloudfront-viewer-country'),
+  }, currencySettings.geoProvider);
+  response.setHeader('Cache-Control', 'private, no-store');
+  response.json({
+    country: currencySettings.autoDetect ? country : null,
+    detectionEnabled: currencySettings.autoDetect,
+    provider: currencySettings.geoProvider,
+    status: !currencySettings.autoDetect ? 'disabled' : country ? 'available' : 'country-header-unavailable',
+  });
+});
+
 app.get('/api/payments/config', async (_request, response) => {
   const database = getPrisma();
   if (!database) {
-    response.json({ paymentsEnabled: false, provider: null, supportedCurrencies: [], recurringEnabled: false, providers: [] });
+    response.json({ paymentsEnabled: false, provider: null, supportedCurrencies: [], recurringEnabled: false, autoDetectCountry: true, fallbackCurrency: 'USD', providers: [] });
     return;
   }
   try {
@@ -84,6 +109,8 @@ app.get('/api/payments/config', async (_request, response) => {
       supportedCurrencies,
       recurringEnabled: usable.some((provider) => provider.recurring),
       defaultCurrency,
+      fallbackCurrency: currencySettings.fallback,
+      autoDetectCountry: currencySettings.autoDetect,
       countryMap: currencySettings.countryMap,
       currencyMeta: supportedCurrencyCodes.map((code) => currencyMeta[code]),
       exchangeRate: exchangeRate ? { base: exchangeRate.base, rates: exchangeRate.rates, fetchedAt: exchangeRate.fetchedAt } : null,
