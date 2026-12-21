@@ -1989,6 +1989,13 @@ function FundraisePage() {
 /** External links open safely in a new tab; internal site links (such as demo registrations to /contact) navigate in place. */
 const eventActionLinkProps = (url: string) => (/^https?:\/\//i.test(url) ? { target: '_blank', rel: 'noopener noreferrer' } : {});
 
+/**
+ * Meeting links open in a new tab on the live site, but in the same tab when
+ * the site is embedded in an iframe (such as the Arena preview), where
+ * popup/new-tab navigation can be blocked and the click appears dead.
+ */
+const meetingLinkProps = (url: string) => (/^https?:\/\//i.test(url) && (typeof window === 'undefined' || window.self === window.top) ? { target: '_blank', rel: 'noopener noreferrer' } : {});
+
 function EventCard({ event, now }: { event: PublicEvent; now: number }) {
   const status = getEventDisplayStatus(event, now);
   const timeZone = eventTimeZone(event);
@@ -2016,7 +2023,7 @@ function EventCard({ event, now }: { event: PublicEvent; now: number }) {
         <EventCountdown event={event} now={now} />
         <div className="event-card-actions">
           <a className="text-link" href={`/events/${event.slug}`}>Learn More <ArrowUpRight size={14} /></a>
-          {status !== 'ENDED' && event.meetingUrl && <a className="button button-outline" href={event.meetingUrl} {...eventActionLinkProps(event.meetingUrl)}><Globe2 size={14} /> Join Online Event</a>}
+          {status !== 'ENDED' && event.meetingUrl && <a className="button button-outline" href={event.meetingUrl} {...meetingLinkProps(event.meetingUrl)}><Globe2 size={14} /> Join Online Event</a>}
           {status !== 'ENDED' && event.registrationUrl && <a className="button button-dark" href={event.registrationUrl} {...eventActionLinkProps(event.registrationUrl)}>{registerLabel} <ArrowUpRight size={14} /></a>}
         </div>
       </div>
@@ -2075,14 +2082,14 @@ function EventDetailPage({ event }: { event: PublicEvent }) {
             {visitorZone !== timeZone && <div><span>YOUR LOCAL TIME</span><strong>{formatEventStartInZone(event.startsAt, visitorZone)}</strong></div>}
             <div><span>LOCATION</span><strong>{event.location || 'To be confirmed'}</strong></div>
             {event.address && <div><span>ADDRESS &amp; ACCESS</span><strong>{event.address}</strong></div>}
-            {status !== 'ENDED' && event.meetingUrl && <div><span>ONLINE EVENT</span><strong><a href={event.meetingUrl} {...eventActionLinkProps(event.meetingUrl)}><Globe2 size={13} /> Join the online event</a></strong></div>}
+            {status !== 'ENDED' && event.meetingUrl && <div><span>ONLINE EVENT</span><strong><a href={event.meetingUrl} {...meetingLinkProps(event.meetingUrl)}><Globe2 size={13} /> Join the online event</a></strong></div>}
             {status !== 'ENDED' && event.registrationUrl && <div><span>REGISTRATION</span><strong><a href={event.registrationUrl} {...eventActionLinkProps(event.registrationUrl)}>{registerLabel === 'Join Event' ? 'Join this event' : 'Register for this event'} <ArrowUpRight size={13} /></a></strong></div>}
           </div>
           <EventCountdown event={event} now={now} variant="detail" />
           {event.description && <div className="event-detail-body">{event.description}</div>}
           <div className="event-detail-footer">
             <a className="text-link" href="/events"><ArrowRight size={14} /> Back to all events</a>
-            {status !== 'ENDED' && event.meetingUrl && <a className="button button-outline" href={event.meetingUrl} {...eventActionLinkProps(event.meetingUrl)}><Globe2 size={14} /> Join Online Event</a>}
+            {status !== 'ENDED' && event.meetingUrl && <a className="button button-outline" href={event.meetingUrl} {...meetingLinkProps(event.meetingUrl)}><Globe2 size={14} /> Join Online Event</a>}
             {status !== 'ENDED' && event.registrationUrl && <a className="button button-dark" href={event.registrationUrl} {...eventActionLinkProps(event.registrationUrl)}>{registerLabel} <ArrowUpRight size={14} /></a>}
           </div>
         </div>

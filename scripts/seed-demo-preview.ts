@@ -158,7 +158,8 @@ const leadershipShowcase = {
 };
 
 // Demo links must actually work when clicked: registrations route to the
-// site's own contact page, and online joins open Google Meet (demo landing).
+// site's own contact page, and online joins open a real Jitsi meeting room for that event (no account needed;
+// the generic meet.google.com homepage only shows a sign-in/marketing page).
 const demoEvents = [
   {
     slug: 'community-health-outreach-day', title: 'Community Health Outreach Day',
@@ -186,7 +187,7 @@ const demoEvents = [
     description: 'A supportive online session on goal-setting, study habits and building confidence. The meeting link opens shortly before we begin.',
     location: 'Online', address: null,
     startsAt: at(5 * HOUR), endsAt: at(7 * HOUR), timezone: 'Africa/Lagos',
-    meetingUrl: 'https://meet.google.com/', registrationUrl: null,
+    meetingUrl: 'https://meet.jit.si/EVFCYouthMentorshipCircle', registrationUrl: null,
     imageUrl: 'https://images.unsplash.com/photo-1529156069898-49953e39b3ac?auto=format&fit=crop&w=1200&q=80',
     featuredOnHomepage: false,
   },
@@ -196,7 +197,7 @@ const demoEvents = [
     description: 'Volunteer coordination briefing for upcoming outreach activities. Please join a few minutes early and keep your microphone muted until the questions segment.',
     location: 'Online', address: null,
     startsAt: at(-1 * HOUR), endsAt: at(2 * HOUR), timezone: 'Africa/Lagos',
-    meetingUrl: 'https://meet.google.com/', registrationUrl: null,
+    meetingUrl: 'https://meet.jit.si/EVFCVolunteerBriefing', registrationUrl: null,
     imageUrl: 'https://images.unsplash.com/photo-1559027615-cd4628902d4a?auto=format&fit=crop&w=1200&q=80',
     featuredOnHomepage: false,
   },
