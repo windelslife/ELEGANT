@@ -157,6 +157,8 @@ const leadershipShowcase = {
   speedSeconds: 32,
 };
 
+// Demo links must actually work when clicked: registrations route to the
+// site's own contact page, and online joins open Google Meet (demo landing).
 const demoEvents = [
   {
     slug: 'community-health-outreach-day', title: 'Community Health Outreach Day',
@@ -164,7 +166,7 @@ const demoEvents = [
     description: 'Join EVFC clinicians and volunteers for a day of free checks and practical health guidance. All ages are welcome — please arrive early to register at the welcome desk.',
     location: 'EVFC Community Hall', address: '12 Independence Road, Kano',
     startsAt: at(2 * 24 * HOUR + 3 * HOUR), endsAt: at(2 * 24 * HOUR + 6 * HOUR), timezone: 'Africa/Lagos',
-    meetingUrl: null, registrationUrl: 'https://forms.example.org/community-health-outreach',
+    meetingUrl: null, registrationUrl: '/contact',
     imageUrl: 'https://images.unsplash.com/photo-1576091160399-112ba8d25d1d?auto=format&fit=crop&w=1200&q=80',
     featuredOnHomepage: true,
   },
@@ -174,7 +176,7 @@ const demoEvents = [
     description: 'Our family support volunteers make scheduled home visits to registered families, offering companionship, practical help and a listening ear. New volunteers are welcome — training is provided before your first visit.',
     location: 'Kano (home visits)', address: 'Visit addresses are shared with registered families after confirmation',
     startsAt: at(6 * 24 * HOUR + 2 * HOUR), endsAt: at(6 * 24 * HOUR + 5 * HOUR), timezone: 'Africa/Lagos',
-    meetingUrl: null, registrationUrl: 'https://forms.example.org/family-support-visits',
+    meetingUrl: null, registrationUrl: '/contact',
     imageUrl: 'https://images.unsplash.com/photo-1593113598332-cd288d649433?auto=format&fit=crop&w=1200&q=80',
     featuredOnHomepage: false,
   },
@@ -184,7 +186,7 @@ const demoEvents = [
     description: 'A supportive online session on goal-setting, study habits and building confidence. The meeting link opens shortly before we begin.',
     location: 'Online', address: null,
     startsAt: at(5 * HOUR), endsAt: at(7 * HOUR), timezone: 'Africa/Lagos',
-    meetingUrl: 'https://meet.example.org/evfc-youth-mentorship', registrationUrl: null,
+    meetingUrl: 'https://meet.google.com/', registrationUrl: null,
     imageUrl: 'https://images.unsplash.com/photo-1529156069898-49953e39b3ac?auto=format&fit=crop&w=1200&q=80',
     featuredOnHomepage: false,
   },
@@ -194,7 +196,7 @@ const demoEvents = [
     description: 'Volunteer coordination briefing for upcoming outreach activities. Please join a few minutes early and keep your microphone muted until the questions segment.',
     location: 'Online', address: null,
     startsAt: at(-1 * HOUR), endsAt: at(2 * HOUR), timezone: 'Africa/Lagos',
-    meetingUrl: 'https://meet.example.org/evfc-volunteer-briefing', registrationUrl: null,
+    meetingUrl: 'https://meet.google.com/', registrationUrl: null,
     imageUrl: 'https://images.unsplash.com/photo-1559027615-cd4628902d4a?auto=format&fit=crop&w=1200&q=80',
     featuredOnHomepage: false,
   },
