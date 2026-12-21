@@ -2025,7 +2025,7 @@ function EventCard({ event, now }: { event: PublicEvent; now: number }) {
           <a className="text-link" href={`/events/${event.slug}`}>View Event</a>
           {status !== 'ENDED' && event.meetingUrl && <a className="button button-outline" href={event.meetingUrl} {...meetingLinkProps(event.meetingUrl)}>Join Online Event</a>}
           {status !== 'ENDED' && event.registrationUrl && <a className="button button-dark" href={event.registrationUrl} {...eventActionLinkProps(event.registrationUrl)}>{registerLabel}</a>}
-          {status !== 'ENDED' && <a className="button button-gold" href="/donate">Donate</a>}
+          {status !== 'ENDED' && <a className="button button-gold" href="/donate">Donate to Support</a>}
         </div>
       </div>
     </article>
