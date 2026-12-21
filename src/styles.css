@@ -156,6 +156,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .select-wrap > svg { position: absolute; top: 50%; right: 13px; transform: translateY(-50%); color: #788178; pointer-events: none; }
 .currency-select-wrap select { min-height: 35px; min-width: 190px; padding-left: 11px; font-size: 9px; }
 .currency-rate-note { display: block; margin-top: 6px; color: #777f74; font-size: 8px; line-height: 1.6; letter-spacing: .02em; }
+.currency-auto-reset { flex-basis: 100%; margin: 5px 0 0 auto; padding: 0; border: 0; background: transparent; color: #365842; font: inherit; font-size: 10px; text-align: right; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .amount-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 0 0 17px; }
 .amount-option { min-height: 39px; border: 1px solid #e5e3da; background: #fffefa; color: #566157; font-size: 10px; font-weight: 600; cursor: pointer; transition: all .2s ease; }
 .amount-option:hover { border-color: #bda36f; }
@@ -2328,17 +2329,17 @@ html[data-a11y-reduce-motion='true'] *::after {
 /* Dotted world map interactive banner (EVFC forest + champagne gold palette) */
 .world-map-banner {
   position: relative;
-  background: linear-gradient(135deg, #E4CA88 0%, #D6B56D 52%, #C9A55A 100%);
+  background: #F8F5EE;
   color: #123C2E;
-  border-top: 1px solid rgba(18, 60, 46, 0.14);
-  border-bottom: 1px solid rgba(18, 60, 46, 0.16);
+  border-top: 1px solid rgba(18, 60, 46, 0.10);
+  border-bottom: 1px solid rgba(18, 60, 46, 0.10);
   overflow: hidden;
-  padding: clamp(56px, 7vw, 88px) 0;
+  padding: clamp(48px, 6vw, 76px) 0;
 }
 .world-map-inner {
   display: grid;
-  grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.32fr);
-  gap: clamp(32px, 5vw, 64px);
+  grid-template-columns: minmax(0, 0.72fr) minmax(0, 1.5fr);
+  gap: clamp(28px, 4vw, 52px);
   align-items: center;
 }
 .world-map-copy {
@@ -2352,7 +2353,7 @@ html[data-a11y-reduce-motion='true'] *::after {
   display: inline-flex;
   align-items: center;
   padding: 7px 18px;
-  border-radius: 6px;
+  border-radius: 999px;
   background: #123C2E;
   color: #E8D092;
   font-size: 0.78rem;
@@ -2400,15 +2401,49 @@ html[data-a11y-reduce-motion='true'] *::after {
 .world-map-stage {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 0;
+  padding: 16px 18px 12px;
+  border: 1px solid rgba(255,255,255,.12);
+  border-radius: 14px;
+  background: #123C2E;
+  box-shadow: 0 22px 55px rgba(18, 60, 46, .20);
+  overflow: hidden;
+}
+.world-map-map-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: rgba(255,255,255,.8);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .12em;
 }
 .world-map-canvas {
   position: relative;
   width: 100%;
-  max-width: 580px;
-  margin-left: auto;
+  max-width: none;
+  margin: 0;
   aspect-ratio: 2 / 1;
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  background-color: #123C2E;
+  background-image: none;
 }
+.world-map-pan-layer {
+  position: absolute;
+  left: -20%;
+  top: -20%;
+  width: 140%;
+  height: 140%;
+  transition: transform .32s cubic-bezier(.16, 1, .3, 1);
+  will-change: transform;
+}
+.world-map-canvas.is-dragging { cursor: grabbing; }
+.world-map-canvas.is-dragging .world-map-pan-layer { transition: none; }
 .world-map-image {
   position: absolute;
   inset: 0;
@@ -2417,11 +2452,57 @@ html[data-a11y-reduce-motion='true'] *::after {
   object-fit: contain;
   pointer-events: none;
   user-select: none;
+  opacity: .72;
 }
+.world-map-country-label {
+  position: absolute;
+  z-index: 2;
+  transform: translate(-50%, -50%);
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  line-height: 1;
+  cursor: pointer;
+  color: rgba(248,245,238,.76);
+  font-size: clamp(6px, .62vw, 9px);
+  font-weight: 500;
+  letter-spacing: .025em;
+  text-shadow: 0 1px 5px rgba(0,0,0,.9);
+  white-space: nowrap;
+  pointer-events: auto;
+  transition: color .16s ease, text-shadow .16s ease;
+}
+.world-map-hover-bubble {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border: 2px solid rgba(255,255,255,.86);
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: #D6B56D;
+  color: #123C2E;
+  box-shadow: 0 4px 18px rgba(0,0,0,.26), 0 0 0 7px rgba(214,181,109,.18);
+  transition: left .32s ease, top .32s ease;
+  font-size: 11px;
+  font-weight: 800;
+  pointer-events: none;
+}
+.world-map-country-label:focus-visible { outline: 1px dashed #D6B56D; outline-offset: 3px; border-radius: 2px; }
 @keyframes world-map-pulse {
-  0% { transform: translate(-50%, -50%) scale(0.9); opacity: 0.7; }
-  70% { transform: translate(-50%, -50%) scale(1.7); opacity: 0; }
-  100% { transform: translate(-50%, -50%) scale(1.7); opacity: 0; }
+  0% { transform: translate(-50%, -50%) scale(0.9); opacity: 0.58; }
+  72% { transform: translate(-50%, -50%) scale(1.75); opacity: 0; }
+  100% { transform: translate(-50%, -50%) scale(1.75); opacity: 0; }
+}
+@keyframes world-map-beep-ring {
+  0% { transform: scale(.72); opacity: .72; }
+  75% { transform: scale(1.55); opacity: 0; }
+  100% { transform: scale(1.55); opacity: 0; }
 }
 .world-map-pin {
   position: absolute;
@@ -2441,22 +2522,32 @@ html[data-a11y-reduce-motion='true'] *::after {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 36px;
-  height: 36px;
-  border-radius: 999px;
-  background: rgba(18, 60, 46, 0.28);
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  background: rgba(214, 181, 109, 0.34);
   transform: translate(-50%, -50%);
-  animation: world-map-pulse 2.2s ease-out infinite;
+  animation: world-map-pulse 2s ease-out infinite;
   pointer-events: none;
 }
+.world-map-pin-halo::before,
+.world-map-pin-halo::after {
+  content: '';
+  position: absolute;
+  inset: -10px;
+  border: 2px solid rgba(214,181,109,.72);
+  border-radius: inherit;
+  animation: world-map-beep-ring 2s ease-out infinite;
+}
+.world-map-pin-halo::after { animation-delay: 1s; }
 .world-map-pin-core {
   position: relative;
   width: 26px;
   height: 26px;
   border-radius: 999px;
-  background: #123C2E;
-  color: #E8D092;
-  border: 2px solid #F8F5EE;
+  background: #D6B56D;
+  color: #123C2E;
+  border: 2px solid #FFFFFF;
   box-shadow: 0 4px 12px rgba(10, 29, 23, 0.28);
   display: inline-flex;
   align-items: center;
@@ -2464,15 +2555,21 @@ html[data-a11y-reduce-motion='true'] *::after {
   transition: transform .16s ease, background .16s ease, color .16s ease;
 }
 .world-map-pin.is-primary .world-map-pin-core {
-  width: 32px;
-  height: 32px;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  flex: 0 0 44px;
   border-color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: .04em;
+  box-shadow: 0 5px 20px rgba(0,0,0,.34), 0 0 0 5px rgba(214,181,109,.24);
 }
 .world-map-pin:hover .world-map-pin-core,
 .world-map-pin.is-active .world-map-pin-core {
   transform: scale(1.18);
-  background: #0C2A20;
-  color: #FFFFFF;
+  background: #E6CA8A;
+  color: #123C2E;
 }
 .world-map-pin:focus-visible {
   outline: 3px solid #123C2E;
@@ -2534,7 +2631,7 @@ html[data-a11y-reduce-motion='true'] *::after {
   margin: 0;
   text-align: right;
   font-size: 0.74rem;
-  color: rgba(18, 60, 46, 0.78);
+  color: rgba(255, 255, 255, 0.62);
 }
 .world-map-tooltip-mobile {
   display: none;
@@ -2557,12 +2654,14 @@ html[data-a11y-reduce-motion='true'] *::after {
     height: 22px;
   }
   .world-map-pin.is-primary .world-map-pin-core {
-    width: 26px;
-    height: 26px;
+    width: 42px;
+    height: 42px;
+    flex-basis: 42px;
+    font-size: 9px;
   }
   .world-map-pin-halo {
-    width: 30px;
-    height: 30px;
+    width: 60px;
+    height: 60px;
   }
   .world-map-tooltip-desktop {
     display: none;
@@ -2578,7 +2677,9 @@ html[data-a11y-reduce-motion='true'] *::after {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .world-map-pin-halo {
+  .world-map-pin-halo,
+  .world-map-pin-halo::before,
+  .world-map-pin-halo::after {
     animation: none;
   }
   .world-map-tooltip {

@@ -159,7 +159,7 @@ export function FaqPage() {
                 <p>Our team can point you to the right information.</p>
                 <ul>
                   <li><a href="mailto:ngo@elegantcharity.org"><Mail size={16} aria-hidden="true" /> ngo@elegantcharity.org</a></li>
-                  <li><a href="tel:+2349048839038"><Phone size={16} aria-hidden="true" /> 0904 883 9038</a></li>
+                  <li><a href="tel:+2349048839038"><Phone size={16} aria-hidden="true" /> +234 904 883 9038</a></li>
                 </ul>
               </div>
             </aside>
@@ -269,7 +269,7 @@ export function FaqPage() {
             <div className="faq-contact-card">
               <span className="faq-contact-icon" aria-hidden="true"><Phone size={20} /></span>
               <span className="faq-contact-card-kicker">CALL US</span>
-              <a className="faq-contact-value" href="tel:+2349048839038">0904 883 9038</a>
+              <a className="faq-contact-value" href="tel:+2349048839038">+234 904 883 9038</a>
               <span className="faq-contact-note">Speak with our team by phone</span>
             </div>
             <div className="faq-contact-card">

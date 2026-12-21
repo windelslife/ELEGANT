@@ -61,6 +61,9 @@ const postFieldsSchema = z.object({
   body: z.string().trim().min(1).max(30_000),
   imageUrl: safeUrlSchema,
   imageAlt: z.string().trim().max(300).nullable().optional(),
+  videoUrl: safeUrlSchema,
+  sortOrder: z.number().int().min(0).max(10000).optional(),
+  showOnHomepage: z.boolean().optional(),
   categoryId: z.string().trim().min(20).max(32).nullable().optional(),
   metaTitle: z.string().trim().max(180).nullable().optional(),
   metaDescription: z.string().trim().max(320).nullable().optional(),
@@ -219,9 +222,9 @@ function pageSnapshot(page: { slug: string; title: string; content: Prisma.JsonV
   return { slug: page.slug, title: page.title, content: page.content, metaTitle: page.metaTitle, metaDescription: page.metaDescription, status: page.status, scheduledAt: page.scheduledAt?.toISOString() ?? null, wasPublished: page.status === ContentStatus.PUBLISHED && samePublishedPage(publishedPage) };
 }
 
-function postSnapshot(post: { slug: string; title: string; excerpt: string; body: string; imageUrl: string | null; imageAlt: string | null; categoryId: string | null; categoryName?: string | null; metaTitle: string | null; metaDescription: string | null; status: ContentStatus; scheduledAt: Date | null; publishedSlug?: string | null; publishedSnapshot?: Prisma.JsonValue | null }) {
+function postSnapshot(post: { slug: string; title: string; excerpt: string; body: string; imageUrl: string | null; imageAlt: string | null; videoUrl: string | null; sortOrder: number; showOnHomepage: boolean; categoryId: string | null; categoryName?: string | null; metaTitle: string | null; metaDescription: string | null; status: ContentStatus; scheduledAt: Date | null; publishedSlug?: string | null; publishedSnapshot?: Prisma.JsonValue | null }) {
   const publishedPost = { ...post, publishedSlug: post.publishedSlug ?? null, publishedSnapshot: post.publishedSnapshot ?? null };
-  return { slug: post.slug, title: post.title, excerpt: post.excerpt, body: post.body, imageUrl: post.imageUrl, imageAlt: post.imageAlt, categoryId: post.categoryId, categoryName: post.categoryName ?? null, metaTitle: post.metaTitle, metaDescription: post.metaDescription, status: post.status, scheduledAt: post.scheduledAt?.toISOString() ?? null, wasPublished: post.status === ContentStatus.PUBLISHED && samePublishedPost(publishedPost) };
+  return { slug: post.slug, title: post.title, excerpt: post.excerpt, body: post.body, imageUrl: post.imageUrl, imageAlt: post.imageAlt, videoUrl: post.videoUrl, sortOrder: post.sortOrder, showOnHomepage: post.showOnHomepage, categoryId: post.categoryId, categoryName: post.categoryName ?? null, metaTitle: post.metaTitle, metaDescription: post.metaDescription, status: post.status, scheduledAt: post.scheduledAt?.toISOString() ?? null, wasPublished: post.status === ContentStatus.PUBLISHED && samePublishedPost(publishedPost) };
 }
 
 async function saveRevision(transaction: Prisma.TransactionClient, entityType: string, entityId: string, snapshot: unknown, actorId: string | null) {
@@ -240,11 +243,11 @@ function samePublishedPage(page: { slug: string; title: string; content: Prisma.
   return JSON.stringify({ slug: live.slug, title: live.title, content: live.content, metaTitle: live.metaTitle ?? null, metaDescription: live.metaDescription ?? null }) === JSON.stringify(working);
 }
 
-function samePublishedPost(post: { slug: string; title: string; excerpt: string; body: string; imageUrl: string | null; imageAlt: string | null; categoryId: string | null; metaTitle: string | null; metaDescription: string | null; publishedSlug: string | null; publishedSnapshot: Prisma.JsonValue | null }) {
+function samePublishedPost(post: { slug: string; title: string; excerpt: string; body: string; imageUrl: string | null; imageAlt: string | null; videoUrl: string | null; sortOrder: number; showOnHomepage: boolean; categoryId: string | null; metaTitle: string | null; metaDescription: string | null; publishedSlug: string | null; publishedSnapshot: Prisma.JsonValue | null }) {
   if (!post.publishedSlug || !post.publishedSnapshot || typeof post.publishedSnapshot !== 'object' || Array.isArray(post.publishedSnapshot)) return false;
   const live = post.publishedSnapshot as Record<string, unknown>;
-  const working = { slug: post.slug, title: post.title, excerpt: post.excerpt, body: post.body, imageUrl: post.imageUrl, imageAlt: post.imageAlt, categoryId: post.categoryId, metaTitle: post.metaTitle, metaDescription: post.metaDescription };
-  return JSON.stringify({ slug: live.slug, title: live.title, excerpt: live.excerpt, body: live.body, imageUrl: live.imageUrl ?? null, imageAlt: live.imageAlt ?? null, categoryId: live.categoryId ?? null, metaTitle: live.metaTitle ?? null, metaDescription: live.metaDescription ?? null }) === JSON.stringify(working);
+  const working = { slug: post.slug, title: post.title, excerpt: post.excerpt, body: post.body, imageUrl: post.imageUrl, imageAlt: post.imageAlt, videoUrl: post.videoUrl, sortOrder: post.sortOrder, showOnHomepage: post.showOnHomepage, categoryId: post.categoryId, metaTitle: post.metaTitle, metaDescription: post.metaDescription };
+  return JSON.stringify({ slug: live.slug, title: live.title, excerpt: live.excerpt, body: live.body, imageUrl: live.imageUrl ?? null, imageAlt: live.imageAlt ?? null, videoUrl: live.videoUrl ?? null, sortOrder: live.sortOrder ?? 0, showOnHomepage: live.showOnHomepage ?? false, categoryId: live.categoryId ?? null, metaTitle: live.metaTitle ?? null, metaDescription: live.metaDescription ?? null }) === JSON.stringify(working);
 }
 
 type PartnerRecord = PartnerContent & { id: string; status: ContentStatus; publishedSnapshot: Prisma.JsonValue | null; publishedAt: Date | null };
@@ -335,6 +338,7 @@ function partnerReferencesMedia(partner: { logoUrl: string | null; publishedSnap
 function isSafeAssetUrl(value: string | null | undefined) {
   if (!value) return true;
   if (/^\/api\/content\/media\/[a-z0-9]{20,32}$/i.test(value)) return true;
+  if (/^\/(?:media|images)\/[a-z0-9][a-z0-9._-]{0,120}\.(?:jpg|jpeg|png|webp|svg|mp4|webm)$/i.test(value)) return true;
   try { const url = new URL(value); return url.protocol === 'https:' && !url.username && !url.password; } catch { return false; }
 }
 
@@ -1619,7 +1623,7 @@ adminStudioRouter.get('/posts', requireCmsAccess(CmsArea.POSTS), async (_request
 
 adminStudioRouter.post('/posts', requireTrustedMutation, requireCmsAccess(CmsArea.POSTS), async (request, response) => {
   const parsed = postFieldsSchema.safeParse(request.body);
-  if (!parsed.success || (parsed.data.imageUrl && !isSafeAssetUrl(parsed.data.imageUrl))) { response.status(400).json({ error: 'INVALID_CMS_POST' }); return; }
+  if (!parsed.success || (parsed.data.imageUrl && !isSafeAssetUrl(parsed.data.imageUrl)) || (parsed.data.videoUrl && !isSafeAssetUrl(parsed.data.videoUrl))) { response.status(400).json({ error: 'INVALID_CMS_POST' }); return; }
   const database = getPrisma();
   if (!database) { response.status(503).json({ error: 'CMS_SERVICE_UNAVAILABLE' }); return; }
   const actor = currentAdmin(response)!;
@@ -1644,7 +1648,7 @@ adminStudioRouter.post('/posts', requireTrustedMutation, requireCmsAccess(CmsAre
 adminStudioRouter.patch('/posts/:id', requireTrustedMutation, requireCmsAccess(CmsArea.POSTS), async (request, response) => {
   const id = routeId(request.params.id);
   const parsed = postUpdateSchema.safeParse(request.body);
-  if (!validId(id) || !parsed.success || (parsed.data.imageUrl && !isSafeAssetUrl(parsed.data.imageUrl))) { response.status(400).json({ error: 'INVALID_CMS_POST_UPDATE' }); return; }
+  if (!validId(id) || !parsed.success || (parsed.data.imageUrl && !isSafeAssetUrl(parsed.data.imageUrl)) || (parsed.data.videoUrl && !isSafeAssetUrl(parsed.data.videoUrl))) { response.status(400).json({ error: 'INVALID_CMS_POST_UPDATE' }); return; }
   const actor = currentAdmin(response)!;
   if (parsed.data.status !== undefined && !canAccessCms(actor, CmsArea.POSTS, 'publish')) { response.status(403).json({ error: 'INSUFFICIENT_CMS_PERMISSION', area: CmsArea.POSTS, access: 'publish' }); return; }
   const database = getPrisma();
@@ -2194,7 +2198,7 @@ publicStudioRouter.get('/posts/:slug', async (request, response) => {
   const database = getPrisma();
   if (!database) { response.status(404).end(); return; }
   try {
-    const post = await database.cmsPost.findFirst({ where: { status: ContentStatus.PUBLISHED, publishedAt: { not: null, lte: new Date() }, OR: [{ publishedSlug: slug }, { publishedSlug: null, slug }] }, select: { slug: true, publishedSlug: true, publishedSnapshot: true, title: true, excerpt: true, body: true, imageUrl: true, imageAlt: true, metaTitle: true, metaDescription: true, publishedAt: true } });
+    const post = await database.cmsPost.findFirst({ where: { status: ContentStatus.PUBLISHED, publishedAt: { not: null, lte: new Date() }, OR: [{ publishedSlug: slug }, { publishedSlug: null, slug }] }, select: { slug: true, publishedSlug: true, publishedSnapshot: true, title: true, excerpt: true, body: true, imageUrl: true, imageAlt: true, videoUrl: true, sortOrder: true, showOnHomepage: true, metaTitle: true, metaDescription: true, publishedAt: true } });
     if (!post) { response.status(404).end(); return; }
     const snapshot = post.publishedSnapshot && typeof post.publishedSnapshot === 'object' && !Array.isArray(post.publishedSnapshot) ? post.publishedSnapshot as Record<string, unknown> : null;
     response.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
@@ -2205,6 +2209,9 @@ publicStudioRouter.get('/posts/:slug', async (request, response) => {
       body: typeof snapshot?.body === 'string' ? snapshot.body : post.body,
       imageUrl: typeof snapshot?.imageUrl === 'string' ? snapshot.imageUrl : post.imageUrl,
       imageAlt: typeof snapshot?.imageAlt === 'string' ? snapshot.imageAlt : post.imageAlt,
+      videoUrl: typeof snapshot?.videoUrl === 'string' ? snapshot.videoUrl : post.videoUrl,
+      sortOrder: typeof snapshot?.sortOrder === 'number' ? snapshot.sortOrder : post.sortOrder,
+      showOnHomepage: typeof snapshot?.showOnHomepage === 'boolean' ? snapshot.showOnHomepage : post.showOnHomepage,
       categoryName: typeof snapshot?.categoryName === 'string' ? snapshot.categoryName : null,
       metaTitle: typeof snapshot?.metaTitle === 'string' ? snapshot.metaTitle : post.metaTitle,
       metaDescription: typeof snapshot?.metaDescription === 'string' ? snapshot.metaDescription : post.metaDescription,

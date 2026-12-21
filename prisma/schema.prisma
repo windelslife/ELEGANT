@@ -168,8 +168,11 @@ model VolunteerApplication {
   email        String        @db.VarChar(254)
   phone        String?       @db.VarChar(32)
   location     String?       @db.VarChar(160)
+  country      String?       @db.VarChar(100)
   interestArea String        @db.VarChar(100)
-  skills       String?       @db.Text
+  skills        String?       @db.Text
+  experience   String?       @db.Text
+  motivation   String?       @db.Text
   availability String?       @db.VarChar(160)
   consentAt    DateTime
   status       InquiryStatus @default(RECEIVED)
@@ -422,6 +425,9 @@ model CmsPost {
   body            String        @db.Text
   imageUrl        String?       @db.VarChar(1000)
   imageAlt        String?       @db.VarChar(300)
+  videoUrl        String?       @db.VarChar(1000)
+  sortOrder       Int           @default(0)
+  showOnHomepage  Boolean       @default(false)
   categoryId      String?
   status          ContentStatus @default(DRAFT)
   metaTitle       String?       @db.VarChar(180)

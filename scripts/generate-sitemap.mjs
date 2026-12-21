@@ -19,7 +19,11 @@ try {
 const routes = [
   '/', '/about', '/mission', '/what-we-do', '/donate', '/impact', '/standing-for-justice',
   '/projects', '/campaigns', '/stories', '/a-call-for-courage', '/volunteer', '/partners',
-  '/leadership', '/fundraise', '/events', '/news', '/gallery', '/faq', '/reviews', '/contact', '/privacy',
+  '/leadership', '/fundraise', '/events', '/news', '/voices-for-humanity', '/voices-for-humanity/a-voice-for-the-voiceless',
+  '/voices-for-humanity/dignity-is-every-humans-right', '/voices-for-humanity/when-humanity-rises', '/voices-for-humanity/the-right-to-dream',
+  '/voices-for-humanity/hope-has-no-borders', '/voices-for-humanity/a-light-in-the-darkness', '/voices-for-humanity/the-power-of-compassion',
+  '/voices-for-humanity/her-voice-her-future', '/voices-for-humanity/rebuilding-lives-restoring-hope', '/voices-for-humanity/one-humanity-one-heart',
+  '/voices-for-humanity/breaking-the-chains-of-poverty', '/voices-for-humanity/no-child-left-behind', '/gallery', '/faq', '/reviews', '/contact', '/privacy',
   '/safeguarding', '/donation-policy',
 ];
 const urls = routes.map((path) => `  <url><loc>${origin}${path}</loc></url>`).join('\n');

@@ -41,17 +41,19 @@ test('accepts an empty honeypot field but rejects unknown extra keys', () => {
   assert.equal(contactInquirySchema.safeParse({ ...validContact, website: '   ' }).success, true);
 });
 
-test('validates volunteer inquiries with interest area and optional contact fields', () => {
+test('validates complete volunteer applications and rejects invalid or missing required details', () => {
   const base = {
-    fullName: 'Chinedu Okafor',
-    email: 'chinedu@example.org',
-    interestArea: 'Education & child development',
-    consent: true,
+    fullName: 'Chinedu Okafor', email: 'chinedu@example.org', phone: '+234 801 234 5678',
+    location: 'Abuja', country: 'Nigeria', interestArea: 'Education Support', skills: 'Teaching',
+    experience: 'Two years supporting learners', motivation: 'I want to support inclusive learning.', availability: 'Weekends', consent: true,
   };
   assert.equal(volunteerInquirySchema.safeParse(base).success, true);
-  assert.equal(volunteerInquirySchema.safeParse({ ...base, phone: '+234 801 234 5678', location: 'Kano', skills: 'Teaching', availability: 'Weekends' }).success, true);
+  assert.equal(volunteerInquirySchema.safeParse({ ...base, experience: '' }).success, true);
   assert.equal(volunteerInquirySchema.safeParse({ ...base, phone: 'call-me-maybe' }).success, false);
   assert.equal(volunteerInquirySchema.safeParse({ ...base, interestArea: '' }).success, false);
+  assert.equal(volunteerInquirySchema.safeParse({ ...base, interestArea: 'Other' }).success, false);
+  assert.equal(volunteerInquirySchema.safeParse({ ...base, country: '' }).success, false);
+  assert.equal(volunteerInquirySchema.safeParse({ ...base, motivation: 'short' }).success, false);
 });
 
 test('validates partnership inquiries with organisation details and consent', () => {

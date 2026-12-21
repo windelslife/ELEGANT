@@ -25,7 +25,8 @@ export const currencyMeta: Record<string, CurrencyMeta> = {
 
 export const defaultCountryMap: Record<string, SupportedCurrency> = {
   NG: 'NGN', KE: 'KES', GH: 'GHS', ZA: 'ZAR', US: 'USD', GB: 'GBP', CA: 'CAD',
-  IE: 'EUR', FR: 'EUR', DE: 'EUR', ES: 'EUR', IT: 'EUR', NL: 'EUR',
+  AT: 'EUR', BE: 'EUR', BG: 'EUR', CY: 'EUR', EE: 'EUR', FI: 'EUR', FR: 'EUR', DE: 'EUR', GR: 'EUR', HR: 'EUR',
+  IE: 'EUR', IT: 'EUR', LV: 'EUR', LT: 'EUR', LU: 'EUR', MT: 'EUR', NL: 'EUR', PT: 'EUR', SK: 'EUR', SI: 'EUR', ES: 'EUR',
 };
 
 export const defaultRegions: Record<string, SupportedCurrency[]> = {
@@ -42,11 +43,17 @@ export const currencySettingsSchema = z.object({
   enabled: z.array(supportedEnum).min(1, 'At least one currency must stay enabled.'),
   default: supportedEnum,
   reporting: supportedEnum,
+  autoDetect: z.boolean().default(true),
+  geoProvider: z.enum(['AUTO', 'CLOUDFLARE', 'VERCEL', 'CLOUDFRONT']).default('AUTO'),
+  fallback: supportedEnum.default('USD'),
   countryMap: z.record(z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, 'Country codes are two letters.'), supportedEnum),
   regions: z.record(z.string().trim().min(1).max(40), z.array(supportedEnum)),
 }).strict().superRefine((value, context) => {
   if (!value.enabled.includes(value.default)) {
     context.addIssue({ code: 'custom', path: ['default'], message: 'The default currency must be one of the enabled currencies.' });
+  }
+  if (!value.enabled.includes(value.fallback)) {
+    context.addIssue({ code: 'custom', path: ['fallback'], message: 'The fallback currency must be one of the enabled currencies.' });
   }
   for (const [country, code] of Object.entries(value.countryMap)) {
     if (!value.enabled.includes(code)) {
@@ -66,8 +73,11 @@ export type CurrencySettings = z.infer<typeof currencySettingsSchema>;
 
 export const fallbackCurrencySettings: CurrencySettings = {
   enabled: [...supportedCurrencyCodes],
-  default: 'NGN',
+  default: 'USD',
   reporting: 'USD',
+  autoDetect: true,
+  geoProvider: 'AUTO',
+  fallback: 'USD',
   countryMap: { ...defaultCountryMap },
   regions: Object.fromEntries(Object.entries(defaultRegions).map(([region, codes]) => [region, [...codes]])),
 };
@@ -81,6 +91,9 @@ export function normalizeCurrencySettings(value: unknown): CurrencySettings {
     enabled: Array.isArray(partial.enabled) ? partial.enabled : fallbackCurrencySettings.enabled,
     default: typeof partial.default === 'string' ? partial.default : fallbackCurrencySettings.default,
     reporting: typeof partial.reporting === 'string' ? partial.reporting : fallbackCurrencySettings.reporting,
+    autoDetect: typeof partial.autoDetect === 'boolean' ? partial.autoDetect : fallbackCurrencySettings.autoDetect,
+    geoProvider: typeof partial.geoProvider === 'string' ? partial.geoProvider : fallbackCurrencySettings.geoProvider,
+    fallback: typeof partial.fallback === 'string' ? partial.fallback : Array.isArray(partial.enabled) && partial.enabled.includes('USD') ? 'USD' : typeof partial.default === 'string' ? partial.default : fallbackCurrencySettings.fallback,
     countryMap: typeof partial.countryMap === 'object' && partial.countryMap !== null ? partial.countryMap : fallbackCurrencySettings.countryMap,
     regions: typeof partial.regions === 'object' && partial.regions !== null ? partial.regions : fallbackCurrencySettings.regions,
   };
@@ -92,6 +105,21 @@ export function normalizeCurrencySettings(value: unknown): CurrencySettings {
 export function applyEnabledCurrencies(currencies: string[], enabled: string[]): string[] {
   const allowed = new Set(enabled);
   return currencies.filter((code) => allowed.has(code));
+}
+
+/** Extracts a privacy-safe ISO country code from trusted ingress headers. */
+export function resolveCountryCode(headers: Record<string, string | undefined>, provider: 'AUTO' | 'CLOUDFLARE' | 'VERCEL' | 'CLOUDFRONT' = 'AUTO'): string | null {
+  const sources = {
+    CLOUDFLARE: ['cf-ipcountry'],
+    VERCEL: ['x-vercel-ip-country'],
+    CLOUDFRONT: ['cloudfront-viewer-country'],
+    AUTO: ['cf-ipcountry', 'x-vercel-ip-country', 'cloudfront-viewer-country'],
+  }[provider];
+  for (const key of sources) {
+    const country = headers[key]?.trim().toUpperCase();
+    if (country && /^[A-Z]{2}$/.test(country) && country !== 'XX') return country;
+  }
+  return null;
 }
 
 /** Resolves a donor country code to a currency using the editable country map. */

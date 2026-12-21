@@ -52,7 +52,7 @@ type PageLink = { label: string; href: string };
 type PublicCmsSection = { type?: 'text' | 'image' | 'video' | 'cta' | 'columns'; heading?: string; body?: string; imageUrl?: string | null; imageAlt?: string | null; videoUrl?: string | null; linkLabel?: string | null; href?: string | null; items?: { heading: string; body: string }[] };
 type PublicCmsPage = { slug: string; title: string; content: { introduction?: string; sections?: PublicCmsSection[] }; metaTitle: string | null; metaDescription: string | null; publishedAt?: string | null };
 type PublicCmsStory = { slug: string; title: string; excerpt: string; body: string; imageUrl: string | null; imageAlt: string | null; publishedAt: string | null };
-type PublicCmsPost = { slug: string; title: string; excerpt: string; body: string; imageUrl: string | null; imageAlt: string | null; categoryName: string | null; publishedAt: string | null; metaTitle: string | null; metaDescription: string | null };
+type PublicCmsPost = { slug: string; title: string; excerpt: string; body: string; imageUrl: string | null; imageAlt: string | null; videoUrl?: string | null; sortOrder?: number; showOnHomepage?: boolean; categoryName: string | null; publishedAt: string | null; metaTitle: string | null; metaDescription: string | null };
 type PublicCampaign = { slug: string; title: string; summary: string; description: string; targetAmountMinor: string | null; targetCurrency: string | null; startsAt: string | null; endsAt: string | null; publishedAt: string | null };
 type PublicPartner = { id: string; name: string; description: string | null; websiteUrl: string | null; logoUrl: string; sortOrder: number };
 type PublicPartnerShowcase = { eyebrow: string; headline: string; description: string; direction: 'LEFT' | 'RIGHT'; speedSeconds: number; layout: 'CAROUSEL' | 'GRID' };
@@ -96,28 +96,31 @@ type PaymentConfig = {
   paymentsEnabled: boolean;
   supportedCurrencies: Currency[];
   recurringEnabled: boolean;
-  providers?: PaymentProviderOption[];
+  autoDetectCountry?: boolean;
+  fallbackCurrency?: Currency;
+  countryMap?: Record<string, Currency>;
   defaultCurrency?: Currency;
-  countryMap?: Record<string, string>;
+  providers?: PaymentProviderOption[];
   exchangeRate?: { base: string; rates: Record<string, number>; fetchedAt: string } | null;
 };
 
-/** Best-effort local currency from timezone/language against the server's country map. */
-function suggestLocalCurrency(config: PaymentConfig): Currency | null {
-  const timezoneCountry: Record<string, string> = {
-    'Africa/Lagos': 'NG', 'Africa/Nairobi': 'KE', 'Africa/Accra': 'GH', 'Africa/Johannesburg': 'ZA',
-    'Europe/London': 'GB', 'America/Toronto': 'CA', 'America/New_York': 'US', 'America/Chicago': 'US',
-    'America/Denver': 'US', 'America/Los_Angeles': 'US',
-  };
-  let timezone: string | undefined;
-  try { timezone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { timezone = undefined; }
-  const languageRegion = /[-_]([A-Za-z]{2})$/.exec(navigator.language ?? '')?.[1]?.toUpperCase();
-  const candidates = [timezone ? timezoneCountry[timezone] : undefined, languageRegion];
-  for (const country of candidates) {
-    if (!country) continue;
-    const mapped = config.countryMap?.[country];
-    if (mapped && (config.supportedCurrencies as string[]).includes(mapped)) return mapped as Currency;
-  }
+/** Resolves only a country code supplied by the server-side country detection endpoint. */
+function suggestLocalCurrency(config: PaymentConfig, country: string | null): Currency | null {
+  if (!country) return null;
+  const mapped = config.countryMap?.[country.trim().toUpperCase()];
+  return mapped && config.supportedCurrencies.includes(mapped) ? mapped : null;
+}
+
+const donationCurrencyPreferenceKey = 'evfc-donation-currency-v1';
+function readDonationCurrencyPreference(): { currency: Currency; manual: boolean } | null {
+  try {
+    const saved = sessionStorage.getItem(donationCurrencyPreferenceKey);
+    if (!saved) return null;
+    const parsed = JSON.parse(saved) as { currency?: string; manual?: boolean };
+    if ((donationCurrencyOptions as { code: string }[]).some((item) => item.code === parsed.currency) && parsed.manual) {
+      return { currency: parsed.currency as Currency, manual: true };
+    }
+  } catch { /* session storage is optional */ }
   return null;
 }
 
@@ -141,7 +144,7 @@ function TopMissionBar({ message }: { message?: string }) {
   return (
     <div className="announcement-bar announcement-bar-top">
       <div className="announcement-inner">
-        <span><Sparkles size={14} strokeWidth={1.8} /> {message || 'A vision of hope. A mission of change.'}</span>
+        <span><Sparkles size={14} strokeWidth={1.8} /> {message || 'Humanity. Dignity. Hope. · Together, We Can Change Lives.'}</span>
         <span className="announcement-location"><Globe2 size={13} strokeWidth={1.8} /> Nigeria-focused · Guided by dignity</span>
       </div>
     </div>
@@ -228,9 +231,10 @@ function NavGroup({ title, links, onNavigate, open, onToggle }: {
 }
 
 const defaultMainNavigation: PublicNavGroup[] = [
-  { title: 'About', links: [{ label: 'About EVFC', href: '/about' }, { label: 'Mission & vision', href: '/mission' }, { label: 'Leadership & team', href: '/leadership' }, { label: 'Contact', href: '/contact' }, { label: 'FAQ', href: '/faq' }] },
-  { title: 'Our work', links: [{ label: 'What we do', href: '/what-we-do' }, { label: 'Projects', href: '/projects' }, { label: 'Campaigns', href: '/campaigns' }, { label: 'Our impact', href: '/impact' }, { label: 'Standing for justice', href: '/standing-for-justice' }, { label: 'Gallery', href: '/gallery' }] },
-  { title: 'Stories', links: [{ label: 'Stories of hope', href: '/stories' }, { label: 'Reviews', href: '/reviews' }, { label: 'A Call for Courage', href: '/a-call-for-courage' }, { label: 'News & articles', href: '/news' }, { label: 'Events', href: '/events' }] },
+  { title: 'About', links: [{ label: 'About EVFC', href: '/about' }, { label: 'Mission & vision', href: '/mission' }, { label: 'Leadership & team', href: '/leadership' }, { label: 'Accountability & policies', href: '/accountability' }, { label: 'Contact', href: '/contact' }, { label: 'FAQ', href: '/faq' }] },
+  { title: 'Our work', links: [{ label: 'Our humanitarian programmes', href: '/what-we-do' }, { label: 'Projects', href: '/projects' }, { label: 'Campaigns', href: '/campaigns' }, { label: 'Where your money goes', href: '/impact' }, { label: 'Our commitment to accountability', href: '/impact' }, { label: 'Standing for justice', href: '/standing-for-justice' }, { label: 'Gallery', href: '/gallery' }] },
+  { title: 'Our voices', links: [{ label: 'Our Voices for Humanity', href: '/voices-for-humanity' }, { label: 'A Call for Courage', href: '/a-call-for-courage' }, { label: 'Standing for Justice', href: '/standing-for-justice' }] },
+  { title: 'Stories', links: [{ label: 'Stories of hope', href: '/stories' }, { label: 'Reviews', href: '/reviews' }, { label: 'News & articles', href: '/news' }, { label: 'Events', href: '/events' }] },
   { title: 'Get involved', links: [{ label: 'Volunteer', href: '/volunteer' }, { label: 'Become a partner', href: '/partners' }, { label: 'Fundraise for EVFC', href: '/fundraise' }] },
 ];
 
@@ -240,7 +244,9 @@ function SiteHeader({ navigation = defaultMainNavigation }: { navigation?: Publi
   const [openNavGroup, setOpenNavGroup] = useState<string | null>(null);
   const navRef = useRef<HTMLElement | null>(null);
   const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
-  const hasHomeLink = navigation.some((group) => group.title.trim().toLowerCase() === 'home' || (group.links.length === 1 && group.links[0].href === '/'));
+  const voicesNavigation: PublicNavGroup = { title: 'Our voices', links: [{ label: 'Our Voices for Humanity', href: '/voices-for-humanity' }, { label: 'A Call for Courage', href: '/a-call-for-courage' }, { label: 'Standing for Justice', href: '/standing-for-justice' }] };
+  const effectiveNavigation = navigation.some((group) => group.links.some((link) => link.href === '/voices-for-humanity')) ? navigation : [...navigation, voicesNavigation];
+  const hasHomeLink = effectiveNavigation.some((group) => group.title.trim().toLowerCase() === 'home' || (group.links.length === 1 && group.links[0].href === '/'));
   const toggleNavGroup = (title: string) => setOpenNavGroup((current) => current === title ? null : title);
   const closeMenu = () => {
     setMobileMenuOpen(false);
@@ -291,7 +297,7 @@ function SiteHeader({ navigation = defaultMainNavigation }: { navigation?: Publi
               Home
             </a>
           )}
-          {navigation.map((group) => <NavGroup key={group.title} title={group.title} open={openNavGroup === group.title} onToggle={toggleNavGroup} onNavigate={closeMenu} links={group.links} />)}
+          {effectiveNavigation.map((group) => <NavGroup key={group.title} title={group.title} open={openNavGroup === group.title} onToggle={toggleNavGroup} onNavigate={closeMenu} links={group.links} />)}
           <ContactDropdown
             open={openNavGroup === '__contact__'}
             onOpenChange={(isOpen) => setOpenNavGroup((current) => isOpen ? '__contact__' : current === '__contact__' ? null : current)}
@@ -300,7 +306,6 @@ function SiteHeader({ navigation = defaultMainNavigation }: { navigation?: Publi
           <a className="mobile-nav-donate" href="/donate" onClick={closeMenu}>Make a gift <ArrowUpRight size={15} /></a>
         </nav>
         <div className="header-actions">
-          <span className="language-chip" aria-label="Current language: English">EN <ChevronDown size={13} /></span>
           <a className="button button-dark header-donate" href="/donate" aria-haspopup="dialog">Donate <ArrowUpRight size={15} /></a>
           <button className="menu-toggle" type="button" aria-label={mobileMenuOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={mobileMenuOpen} onClick={toggleMobileMenu}>
             {mobileMenuOpen ? <X size={21} /> : <Menu size={21} />}
@@ -312,7 +317,7 @@ function SiteHeader({ navigation = defaultMainNavigation }: { navigation?: Publi
 }
 
 const defaultFooterNavigation: PublicNavGroup[] = [
-  { title: 'ABOUT & ACCOUNTABILITY', links: [{ label: 'About EVFC', href: '/about' }, { label: 'Mission & vision', href: '/mission' }, { label: 'Leadership & team', href: '/leadership' }, { label: 'Our impact', href: '/impact' }, { label: 'Contact us', href: '/contact' }, { label: 'FAQ', href: '/faq' }, { label: 'Safeguarding', href: '/safeguarding' }, { label: 'Privacy policy', href: '/privacy' }] },
+  { title: 'ABOUT & ACCOUNTABILITY', links: [{ label: 'About EVFC', href: '/about' }, { label: 'Mission & vision', href: '/mission' }, { label: 'Leadership & team', href: '/leadership' }, { label: 'Our impact', href: '/impact' }, { label: 'Accountability & policies', href: '/accountability' }, { label: 'Contact us', href: '/contact' }, { label: 'FAQ', href: '/faq' }, { label: 'Safeguarding', href: '/safeguarding' }, { label: 'Privacy policy', href: '/privacy' }] },
   { title: 'OUR WORK', links: [{ label: 'What we do', href: '/what-we-do' }, { label: 'Projects', href: '/projects' }, { label: 'Campaigns', href: '/campaigns' }, { label: 'Standing for Justice', href: '/standing-for-justice' }, { label: 'Stories', href: '/stories' }, { label: 'Reviews', href: '/reviews' }, { label: 'News & articles', href: '/news' }, { label: 'Gallery', href: '/gallery' }] },
   { title: 'TAKE PART', links: [{ label: 'Donate', href: '/donate' }, { label: 'Volunteer', href: '/volunteer' }, { label: 'Become a partner', href: '/partners' }, { label: 'Fundraise for EVFC', href: '/fundraise' }, { label: 'Events', href: '/events' }, { label: 'Donation policy', href: '/donation-policy' }, { label: 'Donor portal', href: '/donor' }] },
 ];
@@ -344,7 +349,7 @@ function SiteFooter({ contactEmail, footerGroups = defaultFooterNavigation, tagl
               4C46+V7X, Tai Solarin Ave, Gwarinpa Estate, Abuja 900108, FCT
             </p>
             <p className="footer-contact-direct">
-              <a href="tel:+2349048839038">0904 883 9038</a>
+              <a href="tel:+2349048839038">+234 904 883 9038</a>
               <br />
               <a href={`mailto:${contactEmail || 'ngo@elegantcharity.org'}`}>{contactEmail || 'ngo@elegantcharity.org'}</a>
             </p>
@@ -365,10 +370,12 @@ function SiteShell({ children }: { children: ReactNode }) {
   const leadershipSlug = pathname.startsWith('/leadership/') ? pathname.slice('/leadership/'.length) : '';
   const isEventsRoute = pathname === '/events' || pathname.startsWith('/events/');
   const eventSlug = pathname.startsWith('/events/') ? pathname.slice('/events/'.length) : '';
+  const voiceArticleSlug = pathname.startsWith('/voices-for-humanity/') ? pathname.slice('/voices-for-humanity/'.length) : '';
   const [cmsPage, setCmsPage] = useState<PublicCmsPage | null>(null);
   const [cmsStories, setCmsStories] = useState<PublicCmsStory[]>([]);
   const [cmsPosts, setCmsPosts] = useState<PublicCmsPost[]>([]);
   const [cmsArticle, setCmsArticle] = useState<PublicCmsPost | null>(null);
+  const [cmsArticleLoaded, setCmsArticleLoaded] = useState(false);
   const [cmsCampaigns, setCmsCampaigns] = useState<PublicCampaign[]>([]);
   const [partnerShowcase, setPartnerShowcase] = useState<PublicPartnerShowcaseData | null>(null);
   const [impactData, setImpactData] = useState<PublicImpactData | null>(null);
@@ -434,18 +441,18 @@ function SiteShell({ children }: { children: ReactNode }) {
           .then((payload) => { if (active && payload) setCmsStories(payload.stories || []); })
           .catch(() => undefined)
         : Promise.resolve();
-      const postsRequest = pathname === '/news' || pathname === '/' || pathname === '/home'
+      const postsRequest = pathname === '/news' || pathname === '/' || pathname === '/home' || pathname === '/voices-for-humanity' || Boolean(voiceArticleSlug)
         ? fetch('/api/content/posts', { cache: 'no-store' })
           .then((response) => response.ok ? response.json() as Promise<{ posts: PublicCmsPost[] }> : null)
           .then((payload) => { if (active && payload) setCmsPosts(payload.posts || []); })
           .catch(() => undefined)
         : Promise.resolve();
-      const postSlug = pathname.startsWith('/news/') ? pathname.slice('/news/'.length) : '';
+      const postSlug = pathname.startsWith('/news/') ? pathname.slice('/news/'.length) : voiceArticleSlug;
       const articleRequest = postSlug
         ? fetch(`/api/content/posts/${encodeURIComponent(postSlug)}`, { cache: 'no-store' })
           .then((response) => response.ok ? response.json() as Promise<{ post: PublicCmsPost }> : null)
-          .then((payload) => { if (active && payload?.post) setCmsArticle(payload.post); })
-          .catch(() => undefined)
+          .then((payload) => { if (active) { setCmsArticle(payload?.post || null); setCmsArticleLoaded(true); } })
+          .catch(() => { if (active) setCmsArticleLoaded(true); })
         : Promise.resolve();
       const campaignsRequest = pathname === '/campaigns'
         ? fetch('/api/content/campaigns', { cache: 'no-store' })
@@ -471,7 +478,7 @@ function SiteShell({ children }: { children: ReactNode }) {
           .then((payload) => { if (active && payload) setImpactData(payload); })
           .catch(() => undefined)
         : Promise.resolve();
-      const eventsRequest = pathname === '/events'
+      const eventsRequest = pathname === '/' || pathname === '/events'
         ? fetch('/api/content/events', { cache: 'no-store' })
           .then((response) => response.ok ? response.json() as Promise<{ events: PublicEvent[] }> : null)
           .then((payload) => { if (active && payload) setEventsData(payload.events || []); })
@@ -507,7 +514,7 @@ function SiteShell({ children }: { children: ReactNode }) {
       <AnnouncementBar bar={settings.announcementBar} />
       <SiteHeader navigation={settings.navigation?.main || defaultMainNavigation} />
       <TopMissionBar message={settings.announcement} />
-      {cmsPage ? pathname === '/' ? <CmsHomePage page={cmsPage} partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} /> : <CmsPublicPage page={cmsPage} /> : cmsArticle ? <CmsPostArticle post={cmsArticle} /> : pathname === '/stories' && cmsStories.length ? <CmsStoriesPage stories={cmsStories} /> : pathname === '/campaigns' && cmsCampaigns.length ? <CmsCampaignsPage campaigns={cmsCampaigns} /> : pathname === '/news' && cmsPosts.length ? <CmsPostsPage posts={cmsPosts} /> : pathname === '/' ? <HomePage partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} onOpenDonate={openDonateModal} /> : pathname === '/leadership' ? <LeadershipDirectoryPage data={leadershipData} /> : pathname === '/impact' ? <ImpactPage impact={impactData} /> : pathname === '/events' ? <EventsPage events={eventsData} /> : pathname.startsWith('/events/') ? eventDetailLoaded ? eventDetail ? <EventDetailPage event={eventDetail} /> : <EventNotFound /> : <EventDetailLoading /> : pathname === '/gallery' ? <GalleryPage images={galleryData} /> : pathname.startsWith('/leadership/') ? leadershipProfileLoaded ? leadershipMember ? <LeadershipProfilePage member={leadershipMember} /> : <LeadershipNotFound /> : <LeadershipProfileLoading /> : children}
+      {pathname === '/voices-for-humanity' ? <VoicesDirectoryPage posts={cmsPosts} /> : voiceArticleSlug ? cmsArticleLoaded ? cmsArticle && cmsArticle.categoryName === 'Our Voices for Humanity' ? <CmsPostArticle post={cmsArticle} relatedPosts={cmsPosts} editorial /> : <VoicesNotFound /> : <VoicesLoading /> : cmsPage ? pathname === '/' ? <CmsHomePage page={cmsPage} partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} events={eventsData} /> : <CmsPublicPage page={cmsPage} /> : cmsArticle ? <CmsPostArticle post={cmsArticle} relatedPosts={cmsPosts} /> : pathname === '/stories' && cmsStories.length ? <CmsStoriesPage stories={cmsStories} /> : pathname === '/campaigns' && cmsCampaigns.length ? <CmsCampaignsPage campaigns={cmsCampaigns} /> : pathname === '/news' && cmsPosts.some((post) => post.categoryName !== humanitarianCategoryName) ? <CmsPostsPage posts={cmsPosts} /> : pathname === '/' ? <HomePage partnerShowcase={partnerShowcase} leadership={leadershipData} news={cmsPosts} events={eventsData} onOpenDonate={openDonateModal} /> : pathname === '/leadership' ? <LeadershipDirectoryPage data={leadershipData} /> : pathname === '/impact' ? <ImpactPage impact={impactData} /> : pathname === '/accountability' ? <AccountabilityPage /> : pathname === '/events' ? <EventsPage events={eventsData} /> : pathname.startsWith('/events/') ? eventDetailLoaded ? eventDetail ? <EventDetailPage event={eventDetail} /> : <EventNotFound /> : <EventDetailLoading /> : pathname === '/gallery' ? <GalleryPage images={galleryData} /> : pathname.startsWith('/leadership/') ? leadershipProfileLoaded ? leadershipMember ? <LeadershipProfilePage member={leadershipMember} /> : <LeadershipNotFound /> : <LeadershipProfileLoading /> : children}
       <SiteFooter contactEmail={settings.contactEmail} footerGroups={settings.navigation?.footer || defaultFooterNavigation} tagline={settings.brand?.tagline} newsletter={{ kicker: settings.newsletterKicker, title: settings.newsletterTitle, description: settings.newsletterDescription, consent: settings.newsletterConsent }} />
       <DonateModal open={donateModalOpen} initialAmount={donateModalAmount} onClose={() => setDonateModalOpen(false)} />
       <AccessibilityWidget />
@@ -515,13 +522,13 @@ function SiteShell({ children }: { children: ReactNode }) {
   );
 }
 
-function CmsHomePage({ page, partnerShowcase, leadership, news }: { page: PublicCmsPage; partnerShowcase: PublicPartnerShowcaseData | null; leadership: PublicLeadershipData | null; news: PublicCmsPost[] }) {
+function CmsHomePage({ page, partnerShowcase, leadership, news, events }: { page: PublicCmsPage; partnerShowcase: PublicPartnerShowcaseData | null; leadership: PublicLeadershipData | null; news: PublicCmsPost[]; events: PublicEvent[] | null }) {
   const title = page.title || 'Hope. Dignity. A better tomorrow.';
   const introduction = page.content.introduction?.trim() || 'We focus on dignity, wellbeing and opportunity for children, families and communities in Nigeria.';
   useEffect(() => {
     applyPageSeo({ title: page.metaTitle || `${page.title} — EVFC`, description: page.metaDescription || introduction, pathname: window.location.pathname });
   }, [introduction, page]);
-  return <main id="main-content" className="cms-home-page"><section className="cms-home-hero"><div className="page-container"><p className="eyebrow eyebrow-light"><span className="eyebrow-line" /> ELEGANT VISION FOUNDATION &amp; CHARITY</p><h1>{title}</h1><p>{introduction}</p><div className="hero-actions"><a className="button button-gold" href="/donate">Be part of the change <ArrowUpRight size={16} /></a><a className="button button-outline-light" href="/about">Discover EVFC <ArrowRight size={15} /></a></div></div></section><section className="page-section"><div className="page-container cms-public-content">{page.content.sections?.map((section, index) => <CmsSection key={`${page.slug}-${index}`} section={section} fallbackTitle={page.title} />)}</div></section><PartnerShowcaseSection data={partnerShowcase} /><LeadershipShowcaseSection data={leadership} /><HomepageNewsSection posts={news} /></main>;
+  return <main id="main-content" className="cms-home-page"><section className="cms-home-hero"><div className="page-container"><p className="eyebrow eyebrow-light"><span className="eyebrow-line" /> ELEGANT VISION FOUNDATION &amp; CHARITY</p><h1>{title}</h1><p>{introduction}</p><div className="hero-actions"><a className="button button-gold" href="/donate">Be part of the change <ArrowUpRight size={16} /></a><a className="button button-outline-light" href="/about">Discover EVFC <ArrowRight size={15} /></a></div></div></section><section className="page-section"><div className="page-container cms-public-content">{page.content.sections?.map((section, index) => <CmsSection key={`${page.slug}-${index}`} section={section} fallbackTitle={page.title} />)}</div></section><PartnerShowcaseSection data={partnerShowcase} /><LeadershipShowcaseSection data={leadership} /><HomepageVoicesSection posts={news} /><HomepageEventsSection events={events} /><HomepageNewsSection posts={news} /><InstagramUpdatesSection /></main>;
 }
 
 function PartnerShowcaseSection({ data }: { data: PublicPartnerShowcaseData | null }) {
@@ -611,23 +618,67 @@ function getCmsEmbedUrl(value: string) {
 }
 
 function CmsPostsPage({ posts }: { posts: PublicCmsPost[] }) {
+  const articles = posts.filter((post) => post.categoryName !== 'Our Voices for Humanity');
   useEffect(() => { applyPageSeo({ title: 'News & Articles — EVFC', description: 'Read verified news and updates from Elegant Vision Foundation & Charity.', pathname: window.location.pathname }); }, []);
-  return <main id="main-content" className="inner-page cms-public-page"><PageHero kicker="NEWS &amp; ARTICLES" crumb="News" title={<>Updates with <em>purpose.</em></>} description="Read verified news and updates from Elegant Vision Foundation & Charity." /><section className="page-section"><div className="page-container cms-news-grid">{posts.map((post) => <article className="cms-news-card" key={post.slug}>{post.imageUrl && <a href={`/news/${post.slug}`}><img src={post.imageUrl} alt={post.imageAlt || ''} loading="lazy" referrerPolicy="no-referrer" /></a>}<div><span className="proposal-label proposal-label-green">{post.categoryName || 'EVFC UPDATE'}</span><h2><a href={`/news/${post.slug}`}>{post.title}</a></h2><p className="cms-news-excerpt">{post.excerpt}</p><a className="text-link" href={`/news/${post.slug}`}>Read article <ArrowRight size={14} /></a></div></article>)}</div></section></main>;
+  return <main id="main-content" className="inner-page cms-public-page"><PageHero kicker="NEWS &amp; ARTICLES" crumb="News" title={<>Updates with <em>purpose.</em></>} description="Read verified news and updates from Elegant Vision Foundation & Charity." /><section className="page-section"><div className="page-container cms-news-grid">{articles.map((post) => <article className="cms-news-card" key={post.slug}>{post.imageUrl && <a href={`/news/${post.slug}`}><img src={post.imageUrl} alt={post.imageAlt || ''} loading="lazy" referrerPolicy="no-referrer" /></a>}<div><span className="proposal-label proposal-label-green">{post.categoryName || 'EVFC UPDATE'}</span><h2><a href={`/news/${post.slug}`}>{post.title}</a></h2><p className="cms-news-excerpt">{post.excerpt}</p><a className="text-link" href={`/news/${post.slug}`}>Read article <ArrowRight size={14} /></a></div></article>)}</div></section></main>;
+}
+
+const humanitarianCategoryName = 'Our Voices for Humanity';
+const humanitarianDescription = 'Stories, principles, and movements that inspire us to stand for a better world.';
+function humanitarianPosts(posts: PublicCmsPost[]) {
+  return posts.filter((post) => post.categoryName === humanitarianCategoryName).sort((left, right) => (left.sortOrder ?? 0) - (right.sortOrder ?? 0));
+}
+
+function HumanitarianTopicCard({ post }: { post: PublicCmsPost }) {
+  return <article className="voices-topic-card"><a className="voices-topic-image" href={`/voices-for-humanity/${encodeURIComponent(post.slug)}`} aria-label={`Read ${post.title}`}><img src={post.imageUrl || '/media/evfc-volunteers-outreach.jpg'} alt={post.imageAlt || ''} loading="lazy" decoding="async" /><span>READ THE VOICE <ArrowUpRight size={14} /></span></a><div className="voices-topic-copy"><span className="voices-topic-label">OUR VOICES FOR HUMANITY</span><h3><a href={`/voices-for-humanity/${encodeURIComponent(post.slug)}`}>{post.title}</a></h3><p>{post.excerpt}</p><a className="text-link" href={`/voices-for-humanity/${encodeURIComponent(post.slug)}`}>Read more <ArrowRight size={14} /></a></div></article>;
+}
+
+function HomepageVoicesSection({ posts }: { posts: PublicCmsPost[] }) {
+  const featured = humanitarianPosts(posts).filter((post) => post.showOnHomepage).slice(0, 4);
+  return <section className="home-voices-section section-pad" aria-labelledby="home-voices-title"><div className="page-container"><div className="home-voices-heading"><div><p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> OUR VOICES FOR HUMANITY</p><h2 id="home-voices-title">Giving a Voice to Humanity.<br /><em>Inspiring a World of Hope.</em></h2><p>{humanitarianDescription}</p></div><a className="text-link" href="/voices-for-humanity">Explore all voices <ArrowUpRight size={15} /></a></div>{featured.length ? <div className="voices-card-grid">{featured.map((post) => <HumanitarianTopicCard key={post.slug} post={post} />)}</div> : <div className="voices-home-empty"><p>At Elegant Vision Foundation &amp; Charity, we believe every human life has value, every voice deserves to be heard, and every act of compassion has the power to change the world. Through our voices, actions, and commitment, we stand for justice, dignity, equality, and a future where no one is forgotten.</p><a className="button button-dark" href="/voices-for-humanity">Explore All Voices <ArrowRight size={15} /></a></div>}{featured.length > 0 && <a className="button button-dark voices-explore-button" href="/voices-for-humanity">Explore All Voices <ArrowRight size={15} /></a>}</div></section>;
+}
+
+function VoicesDirectoryPage({ posts }: { posts: PublicCmsPost[] }) {
+  const topics = humanitarianPosts(posts);
+  useEffect(() => { applyPageSeo({ title: 'Our Voices for Humanity — EVFC', description: 'Giving a Voice to Humanity. Inspiring a World of Hope. Explore EVFC’s humanitarian principles and editorial topics.', pathname: window.location.pathname }); }, []);
+  return <main id="main-content" className="inner-page voices-directory-page"><PageHero kicker="OUR VOICES FOR HUMANITY" crumb="Our Voices for Humanity" title={<>Giving a Voice to Humanity.<br /><em>Inspiring a World of Hope.</em></>} description="At Elegant Vision Foundation & Charity, we believe every human life has value, every voice deserves to be heard, and every act of compassion has the power to change the world. Through our voices, actions, and commitment, we stand for justice, dignity, equality, and a future where no one is forgotten." /><section className="page-section"><div className="page-container"><div className="voices-directory-intro"><p>Stories, principles, and movements that inspire us to stand for a better world.</p><span>HUMANITY · COMPASSION · DIGNITY · HOPE</span></div>{topics.length ? <div className="voices-card-grid voices-directory-grid">{topics.map((post) => <HumanitarianTopicCard key={post.slug} post={post} />)}</div> : <div className="empty-state-panel voices-editorial-empty"><span className="proposal-label proposal-label-green">EDITORIAL TOPICS</span><h2>Our voices are being prepared.</h2><p>Published humanitarian topics will appear here. EVFC’s editorial team manages drafts, images and publication through Website Studio.</p><a className="button button-dark" href="/contact">Contact EVFC <ArrowRight size={15} /></a></div>}<div className="voices-directory-cta"><h2>Be part of a more compassionate world.</h2><p>Support dignity, opportunity and thoughtful community action.</p><a className="button button-gold" href="/donate">Support EVFC <ArrowUpRight size={15} /></a></div></div></section></main>;
+}
+
+function VoicesLoading() {
+  return <main id="main-content" className="inner-page"><PageHero kicker="OUR VOICES FOR HUMANITY" crumb="Loading topic" title={<>A voice for <em>humanity.</em></>} description="Loading this EVFC editorial topic." /><section className="page-section"><div className="page-container" role="status">Loading the published topic…</div></section></main>;
+}
+
+function VoicesNotFound() {
+  return <main id="main-content" className="inner-page"><PageHero kicker="OUR VOICES FOR HUMANITY" crumb="Topic not found" title={<>This voice is not <em>available yet.</em></>} description="The topic may be unpublished or the address may have changed. Browse the published voices below." /><section className="page-section"><div className="page-container"><a className="button button-dark" href="/voices-for-humanity">Explore all voices <ArrowRight size={15} /></a></div></section></main>;
 }
 
 function HomepageNewsSection({ posts }: { posts: PublicCmsPost[] }) {
-  const latest = posts.slice(0, 3);
+  const latest = posts.filter((post) => post.categoryName !== 'Our Voices for Humanity').slice(0, 3);
   return <section className="home-news-section section-pad" aria-labelledby="home-news-title"><div className="page-container"><div className="home-news-heading"><div><p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> NEWS &amp; UPDATES</p><h2 id="home-news-title">News with <em>purpose.</em></h2><p>Verified updates from Elegant Vision Foundation &amp; Charity.</p></div><a className="text-link" href="/news">All news &amp; articles <ArrowRight size={15} /></a></div>{latest.length ? <div className="home-news-grid">{latest.map((post) => <article className="home-news-card" key={post.slug}>{post.imageUrl && <a className="home-news-image" href={`/news/${encodeURIComponent(post.slug)}`} tabIndex={-1} aria-hidden="true"><img src={post.imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /></a>}<div className="home-news-card-copy"><span className="home-news-kicker">{post.categoryName || 'EVFC UPDATE'}{post.publishedAt ? ` · ${new Intl.DateTimeFormat('en-NG', { dateStyle: 'medium' }).format(new Date(post.publishedAt))}` : ''}</span><h3><a href={`/news/${encodeURIComponent(post.slug)}`}>{post.title}</a></h3><p>{post.excerpt}</p><a className="text-link" href={`/news/${encodeURIComponent(post.slug)}`}>Read update <ArrowRight size={14} /></a></div></article>)}</div> : <div className="home-news-empty" role="status"><span>UPDATES ARE BEING PREPARED</span><p>No approved news articles have been published yet. Verified EVFC updates will appear here once ready.</p><a href="/news">Visit News &amp; Articles <ArrowRight size={14} /></a></div>}</div></section>;
 }
 
-function CmsPostArticle({ post }: { post: PublicCmsPost }) {
-  const description = post.metaDescription || post.excerpt;
-  useEffect(() => {
-    applyPageSeo({ title: post.metaTitle || `${post.title} — EVFC`, description, pathname: window.location.pathname });
-  }, [description, post]);
-  return <main id="main-content" className="inner-page cms-public-page"><PageHero kicker={post.categoryName || 'EVFC NEWS'} crumb="News article" title={post.title} description={post.excerpt} /><section className="page-section"><article className="page-container cms-news-article">{post.imageUrl && <img src={post.imageUrl} alt={post.imageAlt || ''} loading="lazy" referrerPolicy="no-referrer" />}<div className="cms-news-article-meta"><span>{post.categoryName || 'EVFC UPDATE'}</span>{post.publishedAt && <time dateTime={post.publishedAt}>{new Intl.DateTimeFormat('en-NG', { dateStyle: 'long' }).format(new Date(post.publishedAt))}</time>}</div>{post.body.split(/\n+/).map((paragraph, index) => paragraph.trim() ? <p key={index}>{paragraph.trim()}</p> : null)}<a className="text-link" href="/news"><ArrowLeft size={14} /> Back to News &amp; Articles</a></article></section></main>;
+const instagramHighlights = [
+  { id: 'DMx4j8TNbPA', title: 'Strategic meeting · skills development initiative', date: '31 July 2025' },
+  { id: 'DK5xaWVqw33', title: 'Community outreach · Lifting Each Other', date: '15 June 2025' },
+  { id: 'DKP6FIRNtds', title: 'Learning and community visit · Jikwoyi Dagbana', date: '29 May 2025' },
+];
+
+function InstagramUpdatesSection() {
+  return <section className="instagram-updates-section section-pad" aria-labelledby="instagram-updates-title"><div className="page-container"><div className="instagram-updates-heading"><div><p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> EVFC COMMUNITY UPDATES</p><h2 id="instagram-updates-title">From our <em>Instagram.</em></h2><p>Public posts from EVFC’s official account, embedded directly from Instagram.</p></div><a className="text-link" href="https://www.instagram.com/elegant.charity/" target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Follow @elegant.charity <ArrowUpRight size={15} /></a></div><div className="instagram-updates-grid">{instagramHighlights.map((item) => <article className="instagram-update-card" key={item.id}><iframe src={`https://www.instagram.com/p/${item.id}/embed/`} title={`Instagram post: ${item.title}`} loading="lazy" referrerPolicy="no-referrer" allow="encrypted-media; picture-in-picture; web-share" allowFullScreen /><div className="instagram-update-footer"><span><strong>{item.title}</strong><small>{item.date} · Official EVFC post</small></span><a href={`https://www.instagram.com/p/${item.id}/`} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" aria-label={`Open Instagram post: ${item.title}`}><ArrowUpRight size={15} /></a></div></article>)}</div><p className="instagram-privacy-note">Instagram content is served by Instagram when the embeds load. If an embed is unavailable, use the link above to view EVFC’s official profile.</p></div></section>;
 }
 
+function CmsPostArticle({ post, relatedPosts = [], editorial = false }: { post: PublicCmsPost; relatedPosts?: PublicCmsPost[]; editorial?: boolean }) {
+  const description = post.metaDescription || post.excerpt;
+  useEffect(() => {
+    applyPageSeo({ title: post.metaTitle || `${post.title} — EVFC`, description, pathname: window.location.pathname, image: post.imageUrl || undefined });
+  }, [description, post]);
+  if (editorial) {
+    const related = relatedPosts.filter((item) => item.categoryName === 'Our Voices for Humanity' && item.slug !== post.slug).slice(0, 3);
+    const shareText = encodeURIComponent(`${post.title} — ${window.location.href}`);
+    return <main id="main-content" className="inner-page voices-editorial-page"><PageHero kicker="OUR VOICES FOR HUMANITY" crumb="Our Voices for Humanity" title={post.title} description={post.excerpt} /><section className="page-section"><div className="page-container"><article className="voices-editorial-article">{(post.imageUrl || post.videoUrl) && <figure className="voices-editorial-image">{post.imageUrl && <img src={post.imageUrl} alt={post.imageAlt || ''} loading="lazy" decoding="async" />}{post.videoUrl && <video controls preload="metadata" aria-label={`Video for ${post.title}`}><source src={post.videoUrl} /></video>}{post.imageUrl && <figcaption>Illustrative image · EVFC</figcaption>}</figure>}<div className="voices-editorial-copy"><p className="voices-mission-kicker">OUR MISSION</p><blockquote>{post.body.split(/\n+/).find((paragraph) => paragraph.trim()) || post.excerpt}</blockquote>{post.body.split(/\n+/).slice(1).map((paragraph, index) => paragraph.trim() ? <p key={index}>{paragraph.trim()}</p> : null)}<div className="voices-article-actions"><div className="voices-topic-ctas"><a className="button button-gold" href="/donate">Support EVFC <ArrowRight size={15} /></a><a className="text-link" href="/campaigns">Explore campaigns <ArrowUpRight size={14} /></a></div><div className="voices-share-links" aria-label="Share this topic"><span>SHARE THIS VOICE</span><a href={`https://wa.me/?text=${shareText}`} target="_blank" rel="noopener noreferrer">WhatsApp</a><a href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(window.location.href)}`} target="_blank" rel="noopener noreferrer">Facebook</a><a href={`mailto:?subject=${encodeURIComponent(post.title)}&body=${shareText}`}>Email</a></div></div></div></article>{related.length > 0 && <section className="voices-related" aria-labelledby="voices-related-title"><div className="section-heading"><div><p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> CONTINUE EXPLORING</p><h2 id="voices-related-title">Related <em>voices.</em></h2></div><a className="text-link" href="/voices-for-humanity">Explore all voices <ArrowRight size={15} /></a></div><div className="voices-card-grid">{related.map((item) => <HumanitarianTopicCard key={item.slug} post={item} />)}</div></section>}</div></section></main>;
+  }
+  return <main id="main-content" className="inner-page cms-public-page"><PageHero kicker={post.categoryName || 'EVFC NEWS'} crumb="News article" title={post.title} description={post.excerpt} /><section className="page-section"><article className="page-container cms-news-article">{post.imageUrl && <img src={post.imageUrl} alt={post.imageAlt || ''} loading="lazy" referrerPolicy="no-referrer" />}<div className="cms-news-article-meta"><span>{post.categoryName || 'EVFC UPDATE'}</span>{post.publishedAt && <time dateTime={post.publishedAt}>{new Intl.DateTimeFormat('en-NG', { dateStyle: 'long' }).format(new Date(post.publishedAt))}</time>}</div>{post.body.split(/\n+/).map((paragraph, index) => paragraph.trim() ? <p key={index}>{paragraph.trim()}</p> : null)}<a className="text-link" href="/news"><ArrowLeft size={14} /> Back to News &amp; Articles</a></article></section></main>;
+}
 function CmsStoriesPage({ stories }: { stories: PublicCmsStory[] }) {
   return <main id="main-content" className="inner-page cms-public-page"><PageHero kicker="STORIES FROM OUR COMMUNITY" crumb="Stories" title={<>Stories, shared with <em>care.</em></>} description="We share stories with accuracy, informed consent and respect for each person’s agency, privacy and dignity." /><section className="page-section"><div className="page-container cms-story-grid">{stories.map((story) => <article className="cms-story-card" key={story.slug}>{story.imageUrl && <img src={story.imageUrl} alt={story.imageAlt || ''} loading="lazy" referrerPolicy="no-referrer" />}<div><span className="proposal-label proposal-label-green">EVFC STORY</span><h2>{story.title}</h2><p className="cms-story-excerpt">{story.excerpt}</p>{story.body.split(/\n+/).map((paragraph, index) => paragraph.trim() ? <p key={`${story.slug}-${index}`}>{paragraph.trim()}</p> : null)}</div></article>)}</div></section></main>;
 }
@@ -676,10 +727,12 @@ function providerLogoClass(providerId: string) {
 }
 
 function DonationForm({ compact = false }: { compact?: boolean }) {
+  const savedCurrencyPreference = readDonationCurrencyPreference();
+  const initialCurrency = savedCurrencyPreference?.currency ?? 'USD';
   const [frequency, setFrequency] = useState<Frequency>('once');
-  const [currency, setCurrency] = useState<Currency>('NGN');
-  const currencyTouchedRef = useRef(false);
-  const [selectedAmount, setSelectedAmount] = useState<number | null>(10000);
+  const [currency, setCurrency] = useState<Currency>(initialCurrency);
+  const currencyTouchedRef = useRef(Boolean(savedCurrencyPreference?.manual));
+  const [selectedAmount, setSelectedAmount] = useState<number | null>(suggestedAmounts[initialCurrency][1]);
   const [customAmount, setCustomAmount] = useState('');
   const [cause, setCause] = useState('General support');
   const [anonymous, setAnonymous] = useState(false);
@@ -700,17 +753,36 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
         if (!response.ok) throw new Error('PAYMENT_STATUS_UNAVAILABLE');
         return await response.json() as PaymentConfig;
       })
-      .then((config) => {
+      .then(async (config) => {
         if (!active) return;
         setPaymentConfig(config);
-        // Suggest the donor's local currency (or the Super Admin default) until they choose manually.
-        if (!currencyTouchedRef.current && config.paymentsEnabled) {
-          const suggestion = suggestLocalCurrency(config)
-            ?? (config.defaultCurrency && config.supportedCurrencies.includes(config.defaultCurrency) ? config.defaultCurrency : null);
-          if (suggestion && config.supportedCurrencies.includes(suggestion)) {
-            setCurrency(suggestion);
-            setSelectedAmount(suggestedAmounts[suggestion][1]);
-          }
+        if (currencyTouchedRef.current) {
+          if (config.paymentsEnabled && !config.supportedCurrencies.includes(currency)) setNotice(`${currency} is not currently available through an eligible payment gateway. Choose an available currency to continue.`);
+          return;
+        }
+        if (!config.paymentsEnabled) return;
+        let country: string | null = null;
+        if (config.autoDetectCountry) {
+          try {
+            const locationResponse = await fetch('/api/payments/location', { cache: 'no-store' });
+            if (locationResponse.ok) {
+              const location = await locationResponse.json() as { country?: string | null };
+              country = location.country ?? null;
+            }
+          } catch { /* detection failure uses the configured USD fallback */ }
+        }
+        if (!active || currencyTouchedRef.current) return;
+        const eligible = (code: Currency) => config.supportedCurrencies.includes(code)
+          && (config.providers ?? []).some((provider) => ['SANDBOX', 'LIVE'].includes(provider.state) && provider.currencies.includes(code));
+        const detected = config.autoDetectCountry ? suggestLocalCurrency(config, country) : config.defaultCurrency ?? null;
+        const fallback = config.fallbackCurrency ?? 'USD';
+        const suggestion = detected && eligible(detected) ? detected : eligible(fallback) ? fallback : null;
+        if (suggestion) {
+          setCurrency(suggestion);
+          setSelectedAmount(suggestedAmounts[suggestion][1]);
+        } else {
+          setCurrency(fallback);
+          setNotice(`${fallback} is the configured fallback, but no available gateway can accept it. Choose an available currency before continuing.`);
         }
       })
       .catch(() => { if (active) setPaymentConfig({ paymentsEnabled: false, supportedCurrencies: [], recurringEnabled: false, providers: [] }); });
@@ -768,8 +840,8 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
         return;
       }
       const currentProvider = config.providers?.find((provider) => provider.id === effectiveProvider);
-      if (!currentProvider || !['SANDBOX', 'LIVE'].includes(currentProvider.state)) {
-        setNotice('The selected payment method is not available. No gift or contact information has been submitted.');
+      if (!currentProvider || !['SANDBOX', 'LIVE'].includes(currentProvider.state) || !currentProvider.currencies.includes(currency)) {
+        setNotice('The selected payment method is not available for this currency. No gift or contact information has been submitted.');
         return;
       }
       const designation = cause.startsWith('Education') ? 'education' : cause.startsWith('Health') ? 'health' : cause.startsWith('Community') || cause.startsWith('Women') ? 'community' : 'general';
@@ -803,7 +875,32 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
       setIsSubmitting(false);
     }
   };
-  const changeCurrency = (value: Currency) => { currencyTouchedRef.current = true; setCurrency(value); setSelectedAmount(suggestedAmounts[value][1]); setCustomAmount(''); setNotice(''); };
+  const changeCurrency = (value: Currency) => {
+    currencyTouchedRef.current = true;
+    try { sessionStorage.setItem(donationCurrencyPreferenceKey, JSON.stringify({ currency: value, manual: true })); } catch { /* optional */ }
+    setCurrency(value); setSelectedAmount(suggestedAmounts[value][1]); setCustomAmount(''); setNotice('');
+  };
+  const returnToAutomaticCurrency = async () => {
+    currencyTouchedRef.current = false;
+    try { sessionStorage.removeItem(donationCurrencyPreferenceKey); } catch { /* optional */ }
+    const config = paymentConfig;
+    if (!config) return;
+    let country: string | null = null;
+    if (config.autoDetectCountry) {
+      try {
+        const response = await fetch('/api/payments/location', { cache: 'no-store' });
+        if (response.ok) country = ((await response.json()) as { country?: string | null }).country ?? null;
+      } catch { /* use configured fallback */ }
+    }
+    if (currencyTouchedRef.current) return;
+    const eligible = (code: Currency) => config.supportedCurrencies.includes(code)
+      && (config.providers ?? []).some((provider) => ['SANDBOX', 'LIVE'].includes(provider.state) && provider.currencies.includes(code));
+    const detected = config.autoDetectCountry ? suggestLocalCurrency(config, country) : config.defaultCurrency ?? null;
+    const fallback = config.fallbackCurrency ?? 'USD';
+    const next = detected && eligible(detected) ? detected : eligible(fallback) ? fallback : null;
+    if (next) { setCurrency(next); setSelectedAmount(suggestedAmounts[next][1]); setCustomAmount(''); setNotice(''); }
+    else { setCurrency(fallback); setNotice(`${fallback} is the configured fallback, but no available gateway can accept it. Choose an available currency before continuing.`); }
+  };
 
   return (
     <>
@@ -814,7 +911,7 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
             <button type="button" className={frequency === 'once' ? 'selected' : ''} aria-pressed={frequency === 'once'} onClick={() => setFrequency('once')}>One-time</button>
             <button type="button" className={frequency === 'monthly' ? 'selected' : ''} aria-pressed={frequency === 'monthly'} disabled={!paymentConfig?.recurringEnabled} onClick={() => setFrequency('monthly')}>Monthly <span className="frequency-spark">{paymentConfig?.recurringEnabled ? '✳' : 'Not available'}</span></button>
           </div>
-          <div className="donation-field-row"><label className="field-label" htmlFor={compact ? 'home-currency' : 'page-currency'}>Currency</label><div className="select-wrap currency-select-wrap"><select id={compact ? 'home-currency' : 'page-currency'} value={currency} onChange={(event) => changeCurrency(event.target.value as Currency)}>{donationCurrencyOptions.filter((option) => paymentConfig?.paymentsEnabled !== true || paymentConfig.supportedCurrencies.includes(option.code)).map((option) => <option key={option.code} value={option.code}>{option.label}</option>)}</select><ChevronDown size={15} aria-hidden="true" /></div>{paymentConfig?.exchangeRate && paymentConfig.exchangeRate.base !== currency && paymentConfig.exchangeRate.rates[currency] ? <small className="currency-rate-note" role="status">Indicative rate: 1 {paymentConfig.exchangeRate.base} = {new Intl.NumberFormat(currencyLocales[currency], { maximumFractionDigits: 2 }).format(paymentConfig.exchangeRate.rates[currency])} {currency} · updated {new Date(paymentConfig.exchangeRate.fetchedAt).toLocaleDateString()}</small> : null}</div>
+          <div className="donation-field-row"><label className="field-label" htmlFor={compact ? 'home-currency' : 'page-currency'}>Currency</label><div className="select-wrap currency-select-wrap"><select id={compact ? 'home-currency' : 'page-currency'} value={currency} onChange={(event) => changeCurrency(event.target.value as Currency)}>{donationCurrencyOptions.filter((option) => option.code === currency || paymentConfig?.paymentsEnabled !== true || paymentConfig.supportedCurrencies.includes(option.code)).map((option) => <option key={option.code} value={option.code}>{option.label}</option>)}</select><ChevronDown size={15} aria-hidden="true" /></div>{currencyTouchedRef.current && <button className="currency-auto-reset" type="button" onClick={() => void returnToAutomaticCurrency()}>Use automatically detected currency</button>}{paymentConfig?.exchangeRate && paymentConfig.exchangeRate.base !== currency && paymentConfig.exchangeRate.rates[currency] ? <small className="currency-rate-note" role="status">Indicative rate: 1 {paymentConfig.exchangeRate.base} = {new Intl.NumberFormat(currencyLocales[currency], { maximumFractionDigits: 2 }).format(paymentConfig.exchangeRate.rates[currency])} {currency} · updated {new Date(paymentConfig.exchangeRate.fetchedAt).toLocaleDateString()}</small> : null}</div>
           {paymentReadyForCurrency && availableProviders.length > 0 && (
             <fieldset className="provider-picker">
               <legend className="field-label">Payment method</legend>
@@ -879,8 +976,8 @@ function DonationForm({ compact = false }: { compact?: boolean }) {
 const causeAreas = [
   {
     slug: 'education',
-    title: 'Education & child development',
-    short: 'A focus on learning and development for children and young people facing barriers to education.',
+    title: 'Education for Every Child',
+    short: 'Educational assistance, supplies, scholarships, learning resources, infrastructure and digital learning opportunities for children facing barriers.',
     icon: BookOpen,
     image: 'https://images.unsplash.com/photo-1509062522246-3755977927d7?auto=format&fit=crop&w=1100&q=85',
     homeImage: '/media/priority-education.jpg',
@@ -889,8 +986,8 @@ const causeAreas = [
   },
   {
     slug: 'health',
-    title: 'Health awareness & access',
-    short: 'A focus on health awareness and more equitable access to appropriate, quality services.',
+    title: 'Healthcare and Human Wellbeing',
+    short: 'Community health outreach, medical assistance, health education and preventive initiatives, subject to qualified providers and confirmed activities.',
     icon: Heart,
     image: 'https://images.unsplash.com/photo-1509099836639-18ba1795216d?auto=format&fit=crop&w=1100&q=85',
     homeImage: '/media/priority-health.jpg',
@@ -899,8 +996,8 @@ const causeAreas = [
   },
   {
     slug: 'women-youth-empowerment',
-    title: 'Women & youth empowerment',
-    short: 'A focus on skills, agency and economic opportunity for women and young people.',
+    title: 'Women and Girls Empowerment',
+    short: 'A commitment to girls’ education, skills development, leadership, entrepreneurship and equal opportunity.',
     icon: UsersRound,
     homeImage: '/media/priority-women-youth.jpg',
     homeImageAlt: 'Group of women and volunteers in blue volunteer shirts standing together outdoors',
@@ -908,13 +1005,33 @@ const causeAreas = [
   },
   {
     slug: 'social-support',
-    title: 'Social support & community wellbeing',
-    short: 'A focus on practical, dignified support and stronger wellbeing for families and communities.',
+    title: 'Dignity and Care for Vulnerable People',
+    short: 'A commitment to inclusion, protection and essential assistance for older people, persons with disabilities and marginalized communities.',
     icon: HandHeart,
     image: 'https://images.unsplash.com/photo-1559027615-cd4628902d4a?auto=format&fit=crop&w=1100&q=85',
     homeImage: '/media/priority-social-support.jpg',
     homeImageAlt: 'Volunteers in blue volunteer shirts with children gathered at the back of a vehicle',
     homeImagePosition: '62% 30%',
+  },
+  {
+    slug: 'food-for-humanity', title: 'Food for Humanity',
+    short: 'A commitment to food distribution, hunger relief, emergency food assistance and community nutrition initiatives.',
+    icon: HandHeart, homeImage: '/media/priority-social-support.jpg', homeImageAlt: 'Community members and volunteers gathered together', homeImagePosition: 'center',
+  },
+  {
+    slug: 'youth-empowerment', title: 'Youth Empowerment and Opportunity',
+    short: 'A commitment to vocational learning, mentorship, digital skills, entrepreneurship and youth leadership.',
+    icon: UsersRound, homeImage: '/media/priority-women-youth.jpg', homeImageAlt: 'Young people and community members gathered outdoors', homeImagePosition: 'center',
+  },
+  {
+    slug: 'emergency-relief', title: 'Emergency Relief and Humanitarian Response',
+    short: 'A commitment to responsible crisis response, essential supplies, displacement support and community recovery.',
+    icon: ShieldCheck, homeImage: '/media/priority-social-support.jpg', homeImageAlt: 'Community members and volunteers gathered together', homeImagePosition: 'center',
+  },
+  {
+    slug: 'clean-water-community-development', title: 'Clean Water and Community Development',
+    short: 'A commitment to safe drinking water, sanitation, sustainable infrastructure and community-led development.',
+    icon: Globe2, homeImage: '/media/priority-education.jpg', homeImageAlt: 'Community members gathered in an outdoor setting', homeImagePosition: 'center',
   },
 ];
 
@@ -941,7 +1058,7 @@ function StatusNote({ children, tone = 'light' }: { children: ReactNode; tone?: 
   return <div className={`status-note status-note-${tone}`}><span><CircleHelp size={17} /></span><p>{children}</p></div>;
 }
 
-function HomePage({ partnerShowcase = null, leadership = null, news = [], onOpenDonate }: { partnerShowcase?: PublicPartnerShowcaseData | null; leadership?: PublicLeadershipData | null; news?: PublicCmsPost[]; onOpenDonate?: (preset?: number | 'other') => void }) {
+function HomePage({ partnerShowcase = null, leadership = null, news = [], events = null, onOpenDonate }: { partnerShowcase?: PublicPartnerShowcaseData | null; leadership?: PublicLeadershipData | null; news?: PublicCmsPost[]; events?: PublicEvent[] | null; onOpenDonate?: (preset?: number | 'other') => void }) {
   return (
     <main id="main-content" className="home-page">
       <section className="hero" aria-labelledby="hero-title">
@@ -1024,7 +1141,7 @@ function HomePage({ partnerShowcase = null, leadership = null, news = [], onOpen
         </div>
       </section>
 
-      <section className="focus-section section-pad"><div className="section-heading page-container"><div><p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> OUR PRIORITIES</p><h2>What we do starts with <em>people and opportunity.</em></h2></div><p className="section-heading-copy">Our strategic priorities bring together education, health, women and youth empowerment, and social support. We will share programme details and results when they are confirmed and reviewed.</p></div><div className="focus-grid page-container">{causeAreas.map((cause, index) => { const Icon = cause.icon; return <article className={`focus-card${index === 0 ? ' focus-card-large' : ''}`} key={cause.slug}><img src={cause.homeImage} alt={cause.homeImageAlt} style={{ objectPosition: cause.homeImagePosition }} loading="lazy" decoding="async" /><div className="focus-card-overlay" /><div className="focus-card-top"><span>PRIORITY 0{index + 1}</span><span className="focus-icon"><Icon size={18} /></span></div><div className="focus-card-content"><span className="proposal-label">STRATEGIC PRIORITY</span><h3>{cause.title}</h3><p>{cause.short}</p><a href={`/causes/${cause.slug}`}>Read about this priority <ArrowUpRight size={15} /></a></div></article>; })}</div><div className="focus-disclaimer page-container"><span className="disclaimer-mark"><CircleHelp size={16} /></span><p><strong>Our commitment to clear reporting:</strong> These priorities guide our direction. We will publish programme scope, partners, budgets and results once each has been confirmed and approved for public reporting. <a href="/what-we-do">Explore all our priorities <ArrowRight size={13} /></a></p></div></section>
+      <section className="focus-section section-pad" id="humanitarian-programmes"><div className="section-heading page-container"><div><p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> OUR HUMANITARIAN PROGRAMMES</p><h2>Humanity. Dignity. <em>Hope.</em></h2></div><p className="section-heading-copy">Our strategic priorities bring together education, health, women and youth empowerment, and social support. We will share programme details and results when they are confirmed and reviewed.</p></div><div className="focus-grid page-container">{causeAreas.map((cause, index) => { const Icon = cause.icon; return <article className={`focus-card${index === 0 ? ' focus-card-large' : ''}`} key={cause.slug}><img src={cause.homeImage} alt={cause.homeImageAlt} style={{ objectPosition: cause.homeImagePosition }} loading="lazy" decoding="async" /><div className="focus-card-overlay" /><div className="focus-card-top"><span>PRIORITY 0{index + 1}</span><span className="focus-icon"><Icon size={18} /></span></div><div className="focus-card-content"><span className="proposal-label">STRATEGIC PRIORITY</span><h3>{cause.title}</h3><p>{cause.short}</p><a href={`/causes/${cause.slug}`}>Read about this priority <ArrowUpRight size={15} /></a></div></article>; })}</div><div className="focus-disclaimer page-container"><span className="disclaimer-mark"><CircleHelp size={16} /></span><p><strong>Our commitment to clear reporting:</strong> These priorities guide our direction. We will publish programme scope, partners, budgets and results once each has been confirmed and approved for public reporting. <a href="/what-we-do">Explore all our priorities <ArrowRight size={13} /></a></p></div></section>
 
       {/* The Giving Impact — live verified statistics */}
       <ImpactSection />
@@ -1064,7 +1181,10 @@ function HomePage({ partnerShowcase = null, leadership = null, news = [], onOpen
 
 
 
+      <HomepageEventsSection events={events} />
+      <HomepageVoicesSection posts={news} />
       <HomepageNewsSection posts={news} />
+      <InstagramUpdatesSection />
 
       <section className="together-section"><div className="together-inner page-container"><div className="together-heading"><div><p className="eyebrow eyebrow-light"><span className="eyebrow-line" /> A BETTER TOMORROW, TOGETHER</p><h2>There is room for <em>every kind of care.</em></h2></div><a href="/fundraise" className="together-explore">See all ways to take part <ArrowRight size={15} /></a></div><div className="involvement-options"><article className="involvement-card"><span className="involvement-icon"><HandHeart size={22} /></span><div><span className="involvement-kicker">LEND YOUR TIME</span><h3>Volunteer</h3><p>Bring your time, skills and perspective to a purpose-led community.</p><a className="involvement-link" href="/volunteer">Explore volunteering <ArrowUpRight size={15} /></a></div></article><article className="involvement-card"><span className="involvement-icon"><Building2 size={22} /></span><div><span className="involvement-kicker">WORK WITH US</span><h3>Partner</h3><p>Explore the possibility of building thoughtful, lasting change together.</p><a className="involvement-link" href="/partners">Explore partnership <ArrowUpRight size={15} /></a></div></article></div><div className="together-bottom"><span>For those who believe a little care can change a lot.</span><a href="/donate">Make a gift <ArrowUpRight size={16} /></a></div></div></section>
       <WorldMapSection />
@@ -1073,10 +1193,30 @@ function HomePage({ partnerShowcase = null, leadership = null, news = [], onOpen
   );
 }
 
+function HomepageEventsSection({ events }: { events: PublicEvent[] | null }) {
+  const upcoming = (events || [])
+    .filter((event) => Date.parse(event.endsAt ?? event.startsAt) >= Date.now())
+    .sort((left, right) => Date.parse(left.startsAt) - Date.parse(right.startsAt))
+    .slice(0, 2);
+  return (
+    <section className="homepage-events-section section-pad" aria-labelledby="homepage-events-title">
+      <div className="page-container">
+        <div className="section-heading homepage-events-heading">
+          <div><p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> GATHER WITH EVFC</p><h2 id="homepage-events-title">Upcoming <em>events.</em></h2></div>
+          <a className="text-link" href="/events">View all events <ArrowUpRight size={15} /></a>
+        </div>
+        {upcoming.length
+          ? <div className="event-list">{upcoming.map((event) => <EventCard key={event.slug} event={event} />)}</div>
+          : <div className="homepage-events-empty"><span><CalendarDays size={20} /></span><p>Confirmed event dates and details will be shared here as they are announced.</p><a href="/events">Visit the events page <ArrowRight size={14} /></a></div>}
+      </div>
+    </section>
+  );
+}
+
 function DirectoryLinks() {
   const cards = [
     { title: 'Projects & campaigns', body: 'Explore EVFC priorities and check for published campaigns.', href: '/projects', icon: Heart },
-    { title: 'News & events', body: 'Read verified updates and find confirmed events from EVFC.', href: '/news', icon: CalendarDays },
+    { title: 'Upcoming events', body: 'Find confirmed event dates, venues and registration details from EVFC.', href: '/events', icon: CalendarDays },
     { title: 'Gallery', body: 'View illustrative photography and our standards for consent and context.', href: '/gallery', icon: Sparkles },
     { title: 'Contact EVFC', body: 'Find our official contact channels as they are published.', href: '/contact', icon: Mail },
   ];
@@ -1266,7 +1406,11 @@ function CauseDetailPage({ slug }: { slug: string }) {
       evidence: 'This page does not represent current casework or distributions. We will publish results only when they are supported by appropriate, consented records.',
     },
   };
-  const detail = details[cause.slug];
+  const detail = details[cause.slug] || {
+    statement: `EVFC’s ${cause.title.toLowerCase()} programme is a strategic commitment, not a claim that services are currently operating. We aim to develop responsible, community-informed approaches that uphold dignity.`,
+    delivery: 'Specific projects, eligibility, locations, timelines and delivery partners will be published only after they have been confirmed and approved.',
+    evidence: 'No programme progress or outcome figures are currently claimed here. Future reporting will be based on verified records and reviewed before publication.',
+  };
   return (
     <main id="main-content" className="inner-page cause-detail-page">
       <PageHero
@@ -1290,7 +1434,8 @@ function CauseDetailPage({ slug }: { slug: string }) {
             <article><span>02 / DELIVERY &amp; ACCESS</span><h3>How this priority becomes action</h3><p>{detail.delivery}</p></article>
             <article><span>03 / EVIDENCE &amp; ACCOUNTABILITY</span><h3>How we will report progress</h3><p>{detail.evidence}</p></article>
           </div>
-          <div className="cause-detail-actions"><a className="button button-dark" href="/what-we-do">Back to our priorities <ArrowLeft size={16} /></a><a className="text-link" href="/about">About EVFC <ArrowUpRight size={15} /></a></div>
+          <div className="cause-detail-grid cause-programme-details"><article><span>PROGRAMME OBJECTIVES</span><h3>Our intended focus</h3><p>{cause.short} Any objectives, budgets and delivery plans for a specific project will be published after review and approval.</p></article><article><span>PEOPLE &amp; ACTIVITIES</span><h3>Beneficiaries and activities</h3><p>Activities are designed around the needs of intended communities. No active project, location or beneficiary group is represented as confirmed on this page; project details will be added when verified.</p></article><article><span>PROJECTS &amp; CAMPAIGNS</span><h3>Current work</h3><p>No current project or campaign is listed for this programme yet. We will link approved projects and related campaigns here when available.</p></article></div>
+          <div className="cause-detail-actions"><a className="button button-dark" href="/donate">Support EVFC <Heart size={16} /></a><a className="text-link" href="/volunteer">Explore volunteering <ArrowUpRight size={15} /></a><a className="text-link" href="/what-we-do">All programmes <ArrowLeft size={15} /></a></div>
           <StatusNote>This page describes EVFC’s strategic direction; it is not a service directory or an active appeal. Availability, eligibility and referral details will be published when a specific programme is confirmed.</StatusNote>
         </div>
       </section>
@@ -1329,6 +1474,20 @@ function DonatePage() {
 }
 const impactDateFormat = new Intl.DateTimeFormat('en-NG', { dateStyle: 'medium', timeZone: 'UTC' });
 const impactDateLabel = (iso: string | null) => (iso ? impactDateFormat.format(new Date(`${iso}T00:00:00Z`)) : '');
+
+function AccountabilityPage() {
+  const commitments = [
+    ['Governance and leadership', 'Governance structure and approved leadership information will be published here when confirmed.'],
+    ['Financial statements and annual reports', 'Only reports reviewed and approved for publication will be listed in the financial transparency centre.'],
+    ['Donation policy', 'Donation terms and any restrictions will be published in an approved policy before they are represented as official.'],
+    ['Privacy and data protection', 'Information about personal-data handling is available through our privacy notice.'],
+    ['Safeguarding and child protection', 'Safeguarding procedures and child-protection policy are not yet published on this page.'],
+    ['Anti-fraud and conflict of interest', 'Approved anti-fraud and conflict-of-interest policies will be made available here.'],
+    ['Whistleblowing and complaints', 'Formal reporting channels and complaint procedures will be published when verified and operational.'],
+    ['Registration and official records', 'No registration number or certification is asserted here. Official organization details will be published only after verification.'],
+  ];
+  return <main id="main-content" className="inner-page accountability-page"><PageHero kicker="OUR COMMITMENT TO ACCOUNTABILITY" crumb="Accountability" title={<>Trust through <em>openness.</em></>} description="We aim to be clear about what is confirmed, what is still being prepared, and how to contact EVFC with questions. We will not present unpublished policies, financial records or credentials as established facts." /><section className="page-section"><div className="page-container"><PageIntro kicker="PUBLIC INFORMATION" title={<>Clear commitments. <em>Honest status.</em></>}><p>Public accountability information belongs here. Items marked as pending are not yet published as approved documents. The financial and impact reporting page lists verified figures and reports when available.</p></PageIntro><div className="transparency-library">{commitments.map(([title, description]) => <article key={title}><span className="library-icon"><ShieldCheck size={18} /></span><div><h3>{title}</h3><p>{description}</p></div><span className="pending-tag-dark">PENDING PUBLICATION</span></article>)}</div><div className="cause-detail-actions"><a className="button button-dark" href="/impact">Financial transparency &amp; reports <ArrowRight size={16} /></a><a className="text-link" href="/contact">Ask EVFC a question <ArrowUpRight size={15} /></a></div><StatusNote>Only documents formally approved and published by EVFC should be treated as official policy. For immediate safeguarding or service concerns, use the contact details on our contact page.</StatusNote></div></section></main>;
+}
 
 function ImpactPage({ impact = null }: { impact?: PublicImpactData | null }) {
   const metrics = impact?.metrics || [];
@@ -1559,6 +1718,10 @@ function CouragePage() {
             <span className="courage-opening-mark">EVFC<br />/ VOICE</span>
             <p>At EVFC, we believe care is not a private virtue alone; it is a shared responsibility. When hardship, exclusion or injustice touches one person, its effects can reach families and communities.</p>
           </div>
+          <figure className="editorial-image courage-editorial-image">
+            <img src="/images/courage-nigeria-community.jpg" alt="A group of children laughing and playing together in a Nigerian village" loading="lazy" />
+            <figcaption>Children sharing a joyful moment in a Nigerian community. <a href="https://www.pexels.com/search/nigerian%20kids/" target="_blank" rel="noopener noreferrer">Photo via Pexels</a></figcaption>
+          </figure>
           <div className="courage-reading-layout">
             <aside className="courage-rail">
               <span className="courage-rail-kicker">THE HEART OF OUR MESSAGE</span>
@@ -1568,17 +1731,22 @@ function CouragePage() {
             </aside>
             <article className="courage-article">
               <p className="courage-article-kicker">COURAGE · UNITY · LOVE</p>
-              <p>We live in a world of extraordinary connection and persistent inequality. Across languages, cultures and beliefs, people share a need for safety, belonging and the chance to build a future.</p>
-              <p>We believe no one should be treated as invisible. Where people are excluded or harmed, silence can allow that harm to continue. Courage begins in everyday choices: listening without judgement, speaking against injustice and offering practical support.</p>
-              <h2>Unity without <em>erasing difference.</em></h2>
-              <p>Unity is not uniformity. It does not ask people to set aside their culture, identity or convictions. It asks us to meet difference with respect and to defend the dignity of every person.</p>
-              <p>Children often show us how connection can begin—with curiosity, play and openness. As adults, communities and institutions, we have a responsibility to nurture that openness through the choices we make and the systems we shape.</p>
-              <blockquote className="courage-pullquote">“The world needs people with the <em>courage to care</em> — and the commitment to act.”</blockquote>
-              <h2>Make care <em>visible.</em></h2>
-              <p>We call on individuals, community leaders, public institutions, businesses and civil society to build relationships across boundaries, challenge practices that deepen exclusion and turn shared values into practical action.</p>
-              <p>Courage without empathy can become harsh; care without fairness can fall short. We need both: compassion that honours people’s agency and commitment that sustains change.</p>
-              <p>Start close to home. Notice who is being left out. Listen to people affected by a decision. Offer support in ways that respect their wishes. Use your influence to challenge unfairness and widen opportunity.</p>
-              <p>At EVFC, we believe that when we care for one another, we strengthen the whole community. The time to choose courage, unity and love is now.</p>
+              <p>There has never been a more important time to have the courage of our convictions. We face more than a crisis of resources or opportunity: we face a crisis of conscience. Somewhere along the way, we forgot something essential — <strong>we need each other.</strong> Looking out for one another is not simply a kindness. It is how we survive and flourish together.</p>
+              <p>If the least of us is not cared for, the best of us will not survive. Success, wealth and influence cannot insulate anyone from the consequences of a community left to struggle. When one person is pushed aside, the whole community is made less safe, less just and less whole.</p>
+              <h2>One world. <em>Many ways to belong.</em></h2>
+              <p>This is one world, and it is a small one. Across continents, people speak different languages, practise different faiths and carry different traditions. Yet beneath those differences are shared hopes: safety, belonging, a fair chance and a future for the people we love. We are not as far apart as we have been taught to believe.</p>
+              <p>Our connections are closer than ever. That asks something of us: to meet one another with respect, and to loosen our grip on status, material wealth and superficial pride. Those things matter little when a neighbour is in crisis and we have the chance to help.</p>
+              <p>The greatest mistake is staying silent when we know something is wrong. Looking away can give injustice room to grow. Courage is not reserved for grand gestures; often it is the ordinary decision to speak honestly, stand beside someone and do what is right even when nobody is watching.</p>
+              <h2>Children remind us <em>how it begins.</em></h2>
+              <p>Imagine children from every part of the world sharing one room: different races, colours, languages and traditions. You would see them playing, helping, laughing and learning together. They would not begin with a verdict about who belongs. They would begin with curiosity.</p>
+              <p>Division is learned. Fear and prejudice are passed on when we teach children to see “us” and “them” where there is, in truth, only us. We adults could learn from their openness: our differences need not prevent connection, and community is something we make together.</p>
+              <blockquote className="courage-pullquote">“If the least of us is not cared for, then the best of us <em>will not survive.</em>”</blockquote>
+              <h2>Turn belief into <em>everyday courage.</em></h2>
+              <p>It is easy to be consumed by bills, work and obligations. But we were never meant to live as isolated people chasing private glory. We are made to build community, support one another and lift each other up. When one of us succeeds, the whole community gains; when one of us falls, we all feel the consequences.</p>
+              <p>So this is a call to you: speak up when something is not right. Lend a hand when someone needs it. Love not only those who look or live like you, but also those whose experiences seem unfamiliar. Those differences are smaller than the humanity we share.</p>
+              <p>The world does not need more people chasing wealth, fame or power. It needs people with the courage to care — the courage to say, “This is wrong, and I will not allow it to continue,” and then to act with compassion, fairness and resolve.</p>
+              <p>If you see someone hurting, help them. If you see injustice, call it out. If you see division, be the bridge. And if you are afraid to speak, speak anyway. Your voice matters more than you think.</p>
+              <p>Because if the least of us is not cared for, the best of us will not survive. <strong>The time for courage is now.</strong></p>
             </article>
           </div>
           <div className="courage-endnote">
@@ -1603,7 +1771,7 @@ function JusticePage() {
         kicker="JUSTICE & HUMAN DIGNITY"
         crumb="Standing for Justice"
         title={<>Standing for Justice<br /><em>Fairness. Dignity. Due process.</em></>}
-        description="We believe justice should protect human dignity, uphold fairness and respond proportionately to each person’s circumstances."
+        description="EVFC advocates against unjust incarceration and for a fairer approach that recognises human dignity, individual circumstances and the wider impact on families and communities."
       />
       <section className="page-section justice-section">
         <div className="page-container">
@@ -1621,6 +1789,10 @@ function JusticePage() {
             <span className="justice-opening-rule" />
           </div>
 
+          <figure className="editorial-image justice-editorial-image">
+            <img src="/images/justice-abuja-high-court.jpg" alt="The Federal High Court Complex in Abuja, Nigeria" loading="lazy" />
+            <figcaption>A symbol of our shared hope for justice that is fair, accessible and grounded in dignity. <a href="/image-credits.html">Image credits</a></figcaption>
+          </figure>
           <div className="justice-reading-layout">
             <aside className="justice-rail" aria-label="Justice advocacy principle">
               <span className="justice-rail-kicker">THE PRINCIPLE</span>
@@ -1631,19 +1803,20 @@ function JusticePage() {
 
             <article className="justice-article">
               <p className="justice-article-kicker">EVFC · STANDING FOR JUSTICE</p>
-              <p>We believe justice systems should uphold due process, equality before the law and proportionate responses. A minor offence or inability to pay a fine should never make a person’s dignity invisible.</p>
-              <p>Incarceration can affect far more than the person sentenced. It may interrupt caregiving, education, employment and family stability. These consequences deserve careful consideration, particularly when people are already facing economic hardship.</p>
+              <p>Injustice thrives when good people stay silent. Across the world, people can be incarcerated for minor, nonviolent offences or for circumstances rooted in poverty and survival. A sentence can separate families, interrupt livelihoods and leave communities carrying the consequences long after a person returns home.</p>
+              <p>Justice should protect due process, equality before the law and proportionate responses. A minor offence or inability to pay a fine should never make a person’s dignity invisible. We believe communities need informed advocacy and thoughtful reform that respond to harm without deepening it.</p>
 
-              <h2>Small offences.<br /><em>Consequences that reach far.</em></h2>
+              <h2>Minor offences.<br /><em>Major consequences.</em></h2>
               <div className="justice-case-note" role="note">
-                <span className="justice-case-label">ILLUSTRATIVE SCENARIO · NOT AN EVFC CASE</span>
-                <p>A person who cannot pay a fine after losing income may face deeper debt or separation from dependants if detained. This example is hypothetical and is not a documented case, testimonial or account of legal assistance by EVFC.</p>
-                <p className="justice-case-disclaimer">Every matter requires individual assessment, due process and advice from a qualified legal professional.</p>
+                <span className="justice-case-label">HYPOTHETICAL SCENARIO · NOT AN EVFC CASE</span>
+                <p>Imagine Maria, a single parent, jailed for six months over unpaid parking tickets. A financial setback becomes an unpayable fine; incarceration then separates her from her children and puts her work and housing at risk. This composite illustration is hypothetical, not a verified case or a claim about an actual person or EVFC service.</p>
+                <p className="justice-case-disclaimer">Every matter requires individual assessment, due process and advice from a qualified legal professional. EVFC does not provide legal representation or casework through this website.</p>
               </div>
-              <p>When financial hardship is met only with punishment, a difficult situation can become harder for individuals, families and communities. We support approaches that consider the circumstances, protect rights and seek outcomes that are fair, lawful and humane.</p>
+              <p>Stories like this illustrate how financial hardship can become a cycle: fines grow, options narrow and punishment compounds the original strain. Such systems can disproportionately affect marginalised communities and perpetuate poverty and inequality. Responses should account for circumstances and avoid consequences that far outweigh the harm.</p>
 
-              <h2>Why stand <em>for justice?</em></h2>
-              <p>Fair treatment supports trust in public institutions and helps communities remain safe and resilient. Decisions made in a courtroom can shape family life, livelihoods and a person’s ability to participate in society.</p>
+              <h2>Why we must stand <em>for justice.</em></h2>
+              <p>Unjust incarceration reaches beyond the individual. Children may lose a parent’s daily care, people can lose jobs and housing, and communities lose neighbours and contributors. Public resources are spent on imprisonment where proportionate alternatives may better support safety, accountability and rehabilitation.</p>
+              <p>Advocating for fair treatment is not only about one person; it is a commitment to a society where rights are respected, institutions are trusted and no one is defined only by their worst moment or their inability to pay.</p>
               <div className="justice-impact-grid">
                 <article>
                   <span>01 / PEOPLE &amp; FAMILIES</span>
@@ -1665,31 +1838,31 @@ function JusticePage() {
               <blockquote className="justice-pullquote">“Advocate persistently, knowing that lasting change takes <em>time and dedication.</em>”</blockquote>
 
               <h2>The EVFC framework <em>for advocacy.</em></h2>
-              <p>Our advocacy is guided by four principles: empathy, vision, fairness and commitment. They keep people’s dignity at the centre of how we think about justice and reform.</p>
+              <p>The EVFC framework — Empathy, Vision, Fairness and Commitment — is a practical lens for advocacy. These principles keep lived experience in view while helping us work toward a justice system that is more humane and equitable.</p>
               <div className="justice-framework-grid">
                 <article>
                   <span className="justice-framework-index">01</span>
                   <span className="justice-framework-label">EMPATHY</span>
                   <h3>Understand the human story</h3>
-                  <p>Listen to people affected and consider how decisions shape families and futures.</p>
+                  <p>Understand the human stories behind the statistics, including the pain of family separation and the lasting effects of a minor offence.</p>
                 </article>
                 <article>
                   <span className="justice-framework-index">02</span>
                   <span className="justice-framework-label">VISION</span>
                   <h3>Imagine a fairer system</h3>
-                  <p>Support justice that protects rights and considers rehabilitation alongside public safety.</p>
+                  <p>Envision a system that prioritises rehabilitation over punishment and fairness over bureaucracy, while protecting rights and public safety.</p>
                 </article>
                 <article>
                   <span className="justice-framework-index">03</span>
                   <span className="justice-framework-label">FAIRNESS</span>
                   <h3>Stand for equal treatment</h3>
-                  <p>Promote consistent, proportionate decisions without discrimination.</p>
+                  <p>Advocate for equitable treatment under the law regardless of race, class or background, with decisions that are consistent and proportionate.</p>
                 </article>
                 <article>
                   <span className="justice-framework-index">04</span>
                   <span className="justice-framework-label">COMMITMENT</span>
                   <h3>Stay with the work</h3>
-                  <p>Strengthen awareness and pursue thoughtful, sustained progress.</p>
+                  <p>Keep advocating with care and persistence, recognising that lasting reform takes time, collaboration and dedication.</p>
                 </article>
               </div>
               <p className="justice-editor-note">This statement sets out EVFC’s advocacy position. It does not describe an active legal service or provide guidance on an individual case.</p>
@@ -1699,10 +1872,11 @@ function JusticePage() {
           <div className="justice-endnote">
             <span className="eyebrow eyebrow-light"><span className="eyebrow-line" /> STANDING FOR JUSTICE</span>
             <h2>Empathy, fairness and <em>the courage to act.</em></h2>
-            <p>We stand for a society where every person’s rights and dignity are respected.</p>
+            <p>If you or someone you know in Nigeria is affected by injustice or unjust incarceration, please contact EVFC. We are ready to stand by you, listen with care and explore appropriate ways to support the call for fair treatment and human dignity.</p>
             <div className="justice-end-actions">
-              <a className="button button-gold" href="/a-call-for-courage">Read our call for courage <ArrowUpRight size={15} /></a>
-              <a className="button button-outline-light" href="/mission">Read our mission &amp; vision <ArrowRight size={15} /></a>
+              <a className="button button-gold" href="/contact">Contact us about a justice concern <ArrowRight size={15} /></a>
+              <a className="button button-outline-light" href="/a-call-for-courage">Read our call for courage <ArrowUpRight size={15} /></a>
+              <a className="courage-text-link" href="/mission">Read our mission &amp; vision <ArrowRight size={15} /></a>
             </div>
           </div>
         </div>
@@ -1955,7 +2129,7 @@ function ContactPage() {
             <h2>We are here to <em>listen and respond.</em></h2>
             <p>Connect with our team directly by email, telephone, or visit our office in Gwarinpa Estate, Abuja.</p>
             <div className="contact-detail-pending"><span><Mail size={18} /></span><div><strong>Email</strong><p><a href="mailto:ngo@elegantcharity.org">ngo@elegantcharity.org</a></p></div></div>
-            <div className="contact-detail-pending"><span><Phone size={18} /></span><div><strong>Telephone</strong><p><a href="tel:+2349048839038">0904 883 9038</a></p></div></div>
+            <div className="contact-detail-pending"><span><Phone size={18} /></span><div><strong>Telephone</strong><p><a href="tel:+2349048839038">+234 904 883 9038</a></p></div></div>
             <div className="contact-detail-pending"><span><MapPin size={18} /></span><div><strong>Office</strong><p>4C46+V7X, Tai Solarin Ave, Gwarinpa Estate, Abuja 900108, Federal Capital Territory</p></div></div>
             <StatusNote>Reach out regarding education, health, women and youth empowerment, partnerships, or volunteering.</StatusNote>
           </div>
@@ -1992,7 +2166,7 @@ function ContactPage() {
                 <span>{OFFICE_ADDRESS}</span>
               </div>
               <div className="contact-map-frame-contacts">
-                <a href="tel:+2349048839038">0904 883 9038</a>
+                <a href="tel:+2349048839038">+234 904 883 9038</a>
                 <a href="mailto:ngo@elegantcharity.org">ngo@elegantcharity.org</a>
               </div>
             </div>
@@ -2155,6 +2329,7 @@ function InterestForm({ mode }: { mode: InterestMode }) {
                   <option>Volunteering</option>
                   <option>Partnerships</option>
                   <option>Media &amp; stories</option>
+                  <option>Injustice</option>
                   <option>Other</option>
                 </select></label>
                 <label className="interest-form-wide">Message<textarea name="message" required minLength={10} maxLength={5000} rows={4} placeholder="How can we help?" /></label>
@@ -2163,18 +2338,16 @@ function InterestForm({ mode }: { mode: InterestMode }) {
                 <label>Full name<input name="fullName" required minLength={2} maxLength={160} autoComplete="name" /></label>
                 <label>Email address<input name="email" type="email" required maxLength={254} autoComplete="email" /></label>
                 <label>Phone (optional)<input name="phone" type="tel" maxLength={32} autoComplete="tel" placeholder="+234…" /></label>
-                <label>Location (optional)<input name="location" maxLength={160} autoComplete="address-level2" placeholder="City or region" /></label>
+                <label>City or town<input name="location" required minLength={2} maxLength={160} autoComplete="address-level2" /></label>
+                <label>Country<input name="country" required minLength={2} maxLength={100} autoComplete="country-name" /></label>
                 <label>Area of interest<select name="interestArea" required defaultValue="">
                   <option value="" disabled>Choose an area</option>
-                  <option>Education &amp; child development</option>
-                  <option>Health awareness</option>
-                  <option>Women &amp; youth empowerment</option>
-                  <option>Social support</option>
-                  <option>Events &amp; logistics</option>
-                  <option>Skills &amp; professional support</option>
+                  <option>Community Outreach</option><option>Education Support</option><option>Healthcare Support</option><option>Humanitarian Relief</option><option>Fundraising</option><option>Digital and Technology</option><option>Communications</option><option>Administration</option><option>Youth Development</option>
                 </select></label>
-                <label>Availability (optional)<input name="availability" maxLength={160} placeholder="Weekdays, weekends, project-based…" /></label>
-                <label className="interest-form-wide">Skills or experience (optional)<textarea name="skills" maxLength={4000} rows={3} placeholder="Tell us what you can bring." /></label>
+                <label>Availability<input name="availability" required minLength={2} maxLength={160} placeholder="Weekdays, weekends, project-based…" /></label>
+                <label className="interest-form-wide">Skills<textarea name="skills" required minLength={2} maxLength={4000} rows={2} placeholder="What skills would you like to contribute?" /></label>
+                <label className="interest-form-wide">Relevant experience (optional)<textarea name="experience" maxLength={4000} rows={2} placeholder="Relevant roles, training or community experience" /></label>
+                <label className="interest-form-wide">Why would you like to volunteer with EVFC?<textarea name="motivation" required minLength={10} maxLength={4000} rows={3} placeholder="Tell us what motivates you." /></label>
               </>}
               {mode === 'partner' && <>
                 <label>Organisation<input name="organization" required minLength={2} maxLength={180} autoComplete="organization" /></label>
@@ -2326,6 +2499,7 @@ function App() {
     '/causes': 'What We Do — EVFC',
     '/donate': 'Donate — EVFC',
     '/impact': 'Impact & Accountability — EVFC',
+    '/accountability': 'Our Commitment to Accountability — EVFC',
     '/standing-for-justice': 'Standing for Justice — EVFC',
     '/projects': 'Projects — EVFC',
     '/campaigns': 'Campaigns — EVFC',
@@ -2337,6 +2511,7 @@ function App() {
     '/fundraise': 'Fundraise for EVFC',
     '/events': 'Events — EVFC',
     '/news': 'News & Articles — EVFC',
+    '/voices-for-humanity': 'Our Voices for Humanity — EVFC',
     '/gallery': 'Gallery — EVFC',
     '/newsletter/unsubscribe': 'Unsubscribe — EVFC newsletter',
     '/newsletter/confirm': 'Confirm subscription — EVFC newsletter',
@@ -2359,6 +2534,7 @@ function App() {
     '/causes': 'Explore EVFC’s priorities and learn how programme scope, availability and results will be published when confirmed.',
     '/donate': 'Check current online-giving availability. Hosted checkout is offered through the enabled payment providers only when the required payment configuration is ready.',
     '/impact': 'See EVFC’s reporting commitments and the current publication status of verified impact figures and reports.',
+    '/accountability': 'Review EVFC’s public accountability commitments and the publication status of governance, finance and policy information.',
     '/standing-for-justice': 'Read EVFC’s advocacy position on human dignity, fairness and due process. This page is not legal advice or casework.',
     '/projects': 'Review EVFC’s project directory and publication status. Confirmed project profiles will be added when approved for publication.',
     '/campaigns': 'Review campaign listings published by EVFC, with confirmed targets or closing dates where available.',
@@ -2370,6 +2546,7 @@ function App() {
     '/fundraise': 'Fundraising through this website is not currently open. Read EVFC’s guidance on authorisation and accountability.',
     '/events': 'Find confirmed EVFC event dates and access information when they are published.',
     '/news': 'Read EVFC announcements and verified updates when articles are published.',
+    '/voices-for-humanity': 'Giving a Voice to Humanity. Inspiring a World of Hope. Explore EVFC’s humanitarian topics and values.',
     '/gallery': 'View illustrative stock photography and EVFC’s standards for consent, captions and context.',
     '/newsletter/unsubscribe': 'Unsubscribe from EVFC email updates using your secure personal link.',
     '/newsletter/confirm': 'Confirm your EVFC newsletter subscription with your secure link.',
@@ -2387,9 +2564,11 @@ function App() {
   const causeSlug = pathname.startsWith('/causes/') ? pathname.slice('/causes/'.length) : '';
   const causePage = causeAreas.find((cause) => cause.slug === causeSlug);
   const isProjectProfile = pathname.startsWith('/projects/');
+  const isHumanitarianArticle = pathname.startsWith('/voices-for-humanity/');
+  const isNewsArticle = pathname.startsWith('/news/');
   useEffect(() => {
-    const title = pageTitles[pathname] || (causePage ? `${causePage.title} — EVFC` : isProjectProfile ? 'Project profile — EVFC' : 'Page not found — EVFC');
-    const descriptionText = pageDescriptions[pathname] || causePage?.short || (isProjectProfile ? 'A published EVFC project profile.' : 'This address does not match a page in the EVFC website.');
+    const title = pageTitles[pathname] || (causePage ? `${causePage.title} — EVFC` : isHumanitarianArticle ? 'Humanitarian topic — EVFC' : isNewsArticle ? 'News article — EVFC' : isProjectProfile ? 'Project profile — EVFC' : 'Page not found — EVFC');
+    const descriptionText = pageDescriptions[pathname] || causePage?.short || (isHumanitarianArticle ? 'An EVFC humanitarian topic on dignity, compassion, equality, justice and hope.' : isNewsArticle ? 'A verified update from Elegant Vision Foundation & Charity.' : isProjectProfile ? 'A published EVFC project profile.' : 'This address does not match a page in the EVFC website.');
     applyPageSeo({ title, description: descriptionText, pathname });
   }, [pathname]);
 
@@ -2420,6 +2599,7 @@ function App() {
   if (pathname === '/events') return <SiteShell><EventsPage /></SiteShell>;
   if (pathname.startsWith('/events/')) return <SiteShell><EventDetailLoading /></SiteShell>;
   if (pathname === '/news') return <SiteShell><NewsPage /></SiteShell>;
+  if (pathname === '/voices-for-humanity' || pathname.startsWith('/voices-for-humanity/')) return <SiteShell><VoicesDirectoryPage posts={[]} /></SiteShell>;
   if (pathname === '/gallery') return <SiteShell><GalleryPage /></SiteShell>;
   if (pathname === '/contact') return <SiteShell><ContactPage /></SiteShell>;
   if (pathname === '/faq') return <SiteShell><FaqPage /></SiteShell>;
