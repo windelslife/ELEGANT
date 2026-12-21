@@ -172,6 +172,10 @@ npx tsx scripts/e2e-messages.ts  # 68-check end-to-end acceptance run
 npx tsx scripts/smoke-messages-ui.tsx  # 48-check jsdom UI smoke (no servers needed)
 ```
 
+## Deploy on a VPS
+
+The production build emits `dist/` (browser assets) and `dist-server/` (compiled API). See [DEPLOY.md](DEPLOY.md) for the full Ubuntu + Node.js + PostgreSQL + nginx guide, including the systemd unit (`deploy/evfc.service`) and nginx site (`deploy/nginx-evfc.conf`) kept in this repository. In short: `npm ci`, configure the production `.env`, `npm run build:production`, `npm run prisma:migrate:deploy`, then run `npm start` under systemd and proxy it with nginx. The Express server can also serve `dist/` itself for a single-process setup. A `patch-package` patch (`patches/@prisma+adapter-pg+6.19.3.patch`) fixes the upstream `@prisma/adapter-pg` PostgreSQL `name`-type bug so migrations run on a fresh install.
+
 ## Secure dashboards and private deployment setup
 
 The dashboards are database-backed, but authentication intentionally remains disabled until the required private configuration and migrations exist. No accounts or credentials are seeded.
