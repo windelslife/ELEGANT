@@ -1219,9 +1219,11 @@ function HomepageEventsSection({ events }: { events: PublicEvent[] | null }) {
   const active = (events || [])
     .filter((event) => getEventDisplayStatus(event, now) !== 'ENDED')
     .sort(byStartAsc);
-  // CMS-featured events take priority on the homepage; otherwise show the next upcoming events.
+  // Show four upcoming events on the homepage: CMS-featured events first,
+  // then the soonest other upcoming events to fill the row.
   const featured = active.filter((event) => event.featuredOnHomepage);
-  const upcoming = (featured.length ? featured : active).slice(0, 3);
+  const others = active.filter((event) => !event.featuredOnHomepage);
+  const upcoming = [...featured, ...others].slice(0, 4);
   return (
     <section className="homepage-events-section section-pad" aria-labelledby="homepage-events-title">
       <div className="page-container">
@@ -1234,7 +1236,7 @@ function HomepageEventsSection({ events }: { events: PublicEvent[] | null }) {
           <a className="text-link" href="/events">View all events <ArrowUpRight size={15} /></a>
         </div>
         {upcoming.length
-          ? <div className="event-list">{upcoming.map((event) => <EventCard key={event.slug} event={event} now={now} />)}</div>
+          ? <div className="event-list homepage-events-list">{upcoming.map((event) => <EventCard key={event.slug} event={event} now={now} />)}</div>
           : <div className="homepage-events-empty"><span><CalendarDays size={20} /></span><p>Confirmed event dates and details will be shared here as they are announced.</p><a href="/events">Visit the events page <ArrowRight size={14} /></a></div>}
       </div>
     </section>
