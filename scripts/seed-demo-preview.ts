@@ -7,9 +7,10 @@ import { leadershipShowcasePublicContent, teamMemberPublicContent, type TeamMemb
 /**
  * DEMO PREVIEW DATA ONLY — never run this in production.
  *
- * Publishes clearly-labelled demo Partners, Team (leadership) profiles and
- * Events (one in each countdown status) so the homepage showcases, the
- * /leadership directory and the /events countdowns can be previewed locally.
+ * Publishes clearly-labelled demo Partners, Team (leadership) profiles,
+ * Events (one in each countdown status) and News posts so the homepage
+ * showcases (including "News with purpose."), the /leadership directory
+ * and the /events countdowns can be previewed locally.
  * Re-running is safe: demo records are upserted by slug/name, and the
  * temporary verification events from development are removed.
  */
@@ -226,6 +227,34 @@ const demoEvents = [
   },
 ];
 
+// Demo news posts for the homepage "News with purpose." section and /news.
+const demoPosts = [
+  {
+    slug: 'evfc-volunteers-community-clean-up-kano', title: 'EVFC volunteers lead community clean-up drive in Kano',
+    excerpt: 'Volunteers joined residents for a community clean-up day, clearing shared spaces and encouraging pride in our neighbourhoods.',
+    body: 'EVFC volunteers joined residents of the community for a clean-up drive, clearing shared spaces and talking with neighbours about keeping the area clean and welcoming.\n\nThank you to every volunteer who gave their time. Verified details and photos from the activity will be shared here once confirmed.',
+    imageUrl: '/media/evfc-volunteers-outreach.jpg', imageAlt: 'EVFC volunteers during a community outreach activity',
+    videoUrl: null, sortOrder: 0, showOnHomepage: true, categoryName: 'Community Outreach',
+    metaTitle: null, metaDescription: null, publishedAt: at(-2 * 24 * HOUR),
+  },
+  {
+    slug: 'youth-mentorship-circle-new-sessions', title: 'Youth Mentorship Circle opens new sessions for young people',
+    excerpt: 'Our Youth Mentorship Circle has opened new sessions, pairing young people with mentors for guidance, confidence and practical skills.',
+    body: 'The EVFC Youth Mentorship Circle has opened new sessions for young people, pairing participants with mentors for guidance, confidence-building and practical life skills.\n\nSessions are friendly and supportive, and young people are encouraged to bring their questions, ideas and goals.',
+    imageUrl: 'https://images.unsplash.com/photo-1529156069898-49953e39b3ac?auto=format&fit=crop&w=1200&q=80', imageAlt: 'Young people together at a mentorship session',
+    videoUrl: null, sortOrder: 10, showOnHomepage: true, categoryName: 'Youth Development',
+    metaTitle: null, metaDescription: null, publishedAt: at(-5 * 24 * HOUR),
+  },
+  {
+    slug: 'family-support-home-visits-kano', title: 'Family support home visits reach more households',
+    excerpt: 'Through regular home visits, our family support team listens to households and connects them with practical help and encouragement.',
+    body: 'Our family support team has continued regular home visits in Kano, listening to households, understanding their needs and connecting families with practical help and encouragement.\n\nWe are grateful to the families who welcome us into their homes, and to the volunteers whose kindness makes these visits possible.',
+    imageUrl: 'https://images.unsplash.com/photo-1593113598332-cd288d649433?auto=format&fit=crop&w=1200&q=80', imageAlt: 'Volunteers offering support to a family',
+    videoUrl: null, sortOrder: 20, showOnHomepage: true, categoryName: 'Social Support',
+    metaTitle: null, metaDescription: null, publishedAt: at(-9 * 24 * HOUR),
+  },
+];
+
 async function main() {
   const db = getPrisma();
   if (!db) throw new Error('DATABASE_URL is required to seed demo preview content.');
@@ -281,7 +310,18 @@ async function main() {
     });
   }
 
-  console.log(`Demo preview seeded: ${demoPartners.length} partners, ${demoMembers.length} team profiles, ${demoEvents.length} events.`);
+  // News posts: published demo articles for the homepage "News with purpose." section.
+  for (const post of demoPosts) {
+    const { publishedAt: postPublishedAt, categoryName, ...content } = post;
+    const snapshot = { ...content, categoryName };
+    await db.cmsPost.upsert({
+      where: { slug: post.slug },
+      create: { ...content, status: ContentStatus.PUBLISHED, publishedSlug: post.slug, publishedAt: postPublishedAt, publishedSnapshot: snapshot },
+      update: { ...content, status: ContentStatus.PUBLISHED, publishedSlug: post.slug, publishedAt: postPublishedAt, publishedSnapshot: snapshot },
+    });
+  }
+
+  console.log(`Demo preview seeded: ${demoPartners.length} partners, ${demoMembers.length} team profiles, ${demoEvents.length} events, ${demoPosts.length} news posts.`);
 }
 
 main()
