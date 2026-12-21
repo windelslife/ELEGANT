@@ -342,15 +342,15 @@
 .event-local-time { margin: 4px 0 0; color: #596359; font-size: 10px; line-height: 1.5; }
 .event-card h3 { margin: 8px 0 16px; color: #123c2e; font-family: var(--serif); font-size: 22px; font-weight: 400; line-height: 1.2; }
 .event-card-summary { margin: 8px 0 16px; color: #6d746b; font-size: 11px; line-height: 1.65; }
-.event-card-actions { container-type: inline-size; display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 8px; margin-top: 16px; }
-/* Card actions sized to the card: full-size buttons filling a two-column
-   grid across the card width (four-across cards are too narrow for four
-   full-size buttons on one line). The #main-content prefix outranks the
+.event-card-actions { container-type: inline-size; display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; gap: clamp(4px, 1.7cqw, 7px); margin-top: 16px; }
+/* Card actions on one line, sized to the card: text-only pills (icons are
+   omitted on cards so the full "Join Online Event" label fits) that grow
+   to fill the card width. The #main-content prefix outranks the
    readability layer (readable-type.css), which otherwise forces 16px
-   links. Font sizes scale with the card (cqw) to keep the fit. */
-#main-content .event-card-actions .button { width: 100%; min-height: 46px; padding: 0 12px; padding-inline: .7em; font-size: 12px; font-size: clamp(11px, 4.6cqw, 13px); gap: .3em; letter-spacing: .01em; white-space: nowrap; }
-#main-content .event-card-actions .text-link { font-size: 12px; font-size: clamp(11px, 4.6cqw, 13px); gap: .3em; white-space: nowrap; align-self: center; }
-.event-card-actions svg { width: 1.1em; height: 1.1em; flex: 0 0 auto; }
+   links. Font sizes scale with the card (cqw) so the row stays on one
+   line at any card width. */
+#main-content .event-card-actions .button { flex: 1 1 auto; min-width: 0; min-height: 42px; padding: 0 10px; padding-inline: .55em; font-size: 10px; font-size: clamp(7px, 3.45cqw, 11px); letter-spacing: .01em; white-space: nowrap; }
+#main-content .event-card-actions .text-link { flex: 0 0 auto; font-size: 10px; font-size: clamp(7.5px, 3.6cqw, 11.5px); white-space: nowrap; }
 .event-countdown { border-radius: 10px; text-align: center; }
 .event-card-body .event-countdown { margin-top: auto; }
 .event-countdown-units { display: inline-flex; align-items: flex-start; justify-content: center; gap: 5px; }
@@ -391,7 +391,7 @@
   .event-countdown-unit strong { font-size: 18px; }
   .event-countdown-detail .event-countdown-unit { min-width: 52px; }
   .event-countdown-detail .event-countdown-unit strong { font-size: 26px; }
-  #main-content .event-card-actions .button { min-height: 46px; }
+  #main-content .event-card-actions .button { min-height: 42px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .event-card, .event-card-media img { transition: none; }

@@ -2022,10 +2022,10 @@ function EventCard({ event, now }: { event: PublicEvent; now: number }) {
         {event.summary && <p className="event-card-summary">{event.summary}</p>}
         <EventCountdown event={event} now={now} />
         <div className="event-card-actions">
-          <a className="text-link" href={`/events/${event.slug}`}>Learn More <ArrowUpRight size={14} /></a>
-          {status !== 'ENDED' && event.meetingUrl && <a className="button button-outline" href={event.meetingUrl} aria-label="Join Online Event" {...meetingLinkProps(event.meetingUrl)}><Globe2 size={14} /> Join Online</a>}
-          {status !== 'ENDED' && event.registrationUrl && <a className="button button-dark" href={event.registrationUrl} {...eventActionLinkProps(event.registrationUrl)}>{registerLabel} <ArrowUpRight size={14} /></a>}
-          {status !== 'ENDED' && <a className="button button-gold" href="/donate"><Heart size={14} /> Donate</a>}
+          <a className="text-link" href={`/events/${event.slug}`}>Learn More</a>
+          {status !== 'ENDED' && event.meetingUrl && <a className="button button-outline" href={event.meetingUrl} {...meetingLinkProps(event.meetingUrl)}>Join Online Event</a>}
+          {status !== 'ENDED' && event.registrationUrl && <a className="button button-dark" href={event.registrationUrl} {...eventActionLinkProps(event.registrationUrl)}>{registerLabel}</a>}
+          {status !== 'ENDED' && <a className="button button-gold" href="/donate">Donate</a>}
         </div>
       </div>
     </article>
