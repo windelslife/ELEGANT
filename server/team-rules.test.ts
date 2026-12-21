@@ -55,6 +55,8 @@ test('team profile schema supports configurable categories and does not require 
 test('portrait, LinkedIn and social URLs reject unsafe schemes and credential-bearing URLs', () => {
   assert.equal(isSafeTeamPortraitUrl(portrait), true);
   assert.equal(isSafeTeamPortraitUrl('https://images.example.org/person.jpg'), true);
+  assert.equal(isSafeTeamPortraitUrl('/images/founder-ceo.jpg'), true);
+  assert.equal(isSafeTeamPortraitUrl('//images.example.org/person.jpg'), false);
   assert.equal(isSafeTeamPortraitUrl('/api/content/media/not-a-valid-id'), false);
   assert.equal(isSafeTeamPortraitUrl('http://images.example.org/person.jpg'), false);
   assert.equal(isSafeTeamPortraitUrl('https://name:password@images.example.org/person.jpg'), false);

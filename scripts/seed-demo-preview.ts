@@ -64,6 +64,18 @@ const portrait = (id: string) => `https://images.unsplash.com/${id}?auto=format&
 type DemoMember = Omit<TeamMemberContent, 'category' | 'categoryName' | 'categoryOrder'> & { category: string };
 const demoMembers: DemoMember[] = [
   {
+    slug: 'bright-w-agho', fullName: 'Mr. Bright W Agho', title: 'Founder & CEO', category: 'founders-executive',
+    department: 'Executive Office', summary: 'Founder and Chief Executive Officer of EVFC, leading the foundation’s vision, strategy and charitable work.',
+    biography: 'Mr. Bright W Agho is the Founder and Chief Executive Officer of the Elegant Vision Foundation & Charity (EVFC). He provides strategic leadership for the foundation’s programmes and community outreach, working to advance dignity, hope and practical support for communities.',
+    portraitUrl: '/images/bright-w-agho-founder-ceo.jpg',
+    qualifications: '',
+    experience: '',
+    responsibilities: 'Provides strategic direction for EVFC, oversees executive leadership, and represents the foundation to partners and communities.',
+    expertise: 'Executive leadership, organisational strategy and community-focused charitable programming.',
+    achievements: '',
+    linkedinUrl: null, publicEmail: null, socialLinks: [], sortOrder: 0, isEnabled: true, featuredOnHomepage: true,
+  },
+  {
     slug: 'amina-bello', fullName: 'Dr. Amina Bello', title: 'Executive Director', category: 'founders-executive',
     department: 'Executive Office', summary: 'Leads EVFC’s strategy, partnerships and programmes with a focus on dignity and measurable community impact.',
     biography: 'Dr. Amina Bello is a fictional demo profile created to preview the EVFC leadership directory. In this demonstration she leads the foundation’s strategy and partnerships, working with trustees, staff and community partners so that every programme is planned responsibly and reported honestly.',
@@ -73,7 +85,7 @@ const demoMembers: DemoMember[] = [
     responsibilities: 'Sets strategy with the board, oversees programmes and partnerships, and represents EVFC publicly.',
     expertise: 'Programme leadership, partnerships, governance and community development.',
     achievements: 'Demo profile: led the design of EVFC’s community health outreach model.',
-    linkedinUrl: null, publicEmail: null, socialLinks: [], sortOrder: 0, isEnabled: true, featuredOnHomepage: true,
+    linkedinUrl: null, publicEmail: null, socialLinks: [], sortOrder: 1, isEnabled: true, featuredOnHomepage: true,
   },
   {
     slug: 'ibrahim-musa', fullName: 'Mr. Ibrahim Musa', title: 'Deputy Director, Programmes', category: 'executive-management',
