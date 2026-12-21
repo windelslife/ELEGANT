@@ -31,6 +31,8 @@ export type PublicPartnerRecord = {
 export function isSafePartnerLogoUrl(value: string | null | undefined) {
   if (!value) return true;
   if (/^\/api\/content\/media\/[a-z0-9]{20,32}$/i.test(value)) return true;
+  // Same-origin static image shipped with the site (e.g. /images/partner-logo.png).
+  if (/^\/(?!\/)[a-z0-9\-._~%\/]+\.(jpe?g|png|webp|gif|avif|svg)(\?[a-z0-9\-._~%&=+]*)?$/i.test(value) && !value.includes('..')) return true;
   try {
     const url = new URL(value);
     return url.protocol === 'https:' && !url.username && !url.password;

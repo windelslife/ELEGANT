@@ -35,12 +35,13 @@ const logoUrl = (name: string, background: string, color: string) =>
   `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=${background}&color=${color}&size=256&bold=true`;
 
 const demoPartners: PartnerContent[] = [
-  { name: 'Kano Health Alliance', description: 'Community health outreach and preventive care education.', websiteUrl: null, logoUrl: logoUrl('Kano Health Alliance', '123C2E', 'D6B56D'), sortOrder: 0, isEnabled: true, showOnHomepage: true },
-  { name: 'Bright Futures Education Trust', description: 'Learning materials and scholarships for children.', websiteUrl: null, logoUrl: logoUrl('Bright Futures Education Trust', '1D5741', 'F8F5EE'), sortOrder: 10, isEnabled: true, showOnHomepage: true },
-  { name: 'Safe Water Initiative Nigeria', description: 'Safe water, sanitation and hygiene promotion.', websiteUrl: null, logoUrl: logoUrl('Safe Water Initiative Nigeria', '2563EB', 'FFFFFF'), sortOrder: 20, isEnabled: true, showOnHomepage: true },
-  { name: 'Women Empowerment Collective', description: 'Skills, savings groups and leadership for women and girls.', websiteUrl: null, logoUrl: logoUrl('Women Empowerment Collective', '93305A', 'F8F5EE'), sortOrder: 30, isEnabled: true, showOnHomepage: true },
-  { name: 'Youth Skills Academy', description: 'Vocational training, mentorship and digital skills for young people.', websiteUrl: null, logoUrl: logoUrl('Youth Skills Academy', 'B45309', 'FFFFFF'), sortOrder: 40, isEnabled: true, showOnHomepage: true },
-  { name: 'Community Relief Foundation', description: 'Dignified relief and social support for vulnerable households.', websiteUrl: null, logoUrl: logoUrl('Community Relief Foundation', '49614D', 'F8F5EE'), sortOrder: 50, isEnabled: true, showOnHomepage: true },
+  { name: 'WINDELS GROUP & COMPANY', description: 'Partner organisation supporting EVFC’s charitable programmes and community work.', websiteUrl: null, logoUrl: '/images/windels-group-company-logo.png', sortOrder: 0, isEnabled: true, showOnHomepage: true },
+  { name: 'Kano Health Alliance', description: 'Community health outreach and preventive care education.', websiteUrl: null, logoUrl: logoUrl('Kano Health Alliance', '123C2E', 'D6B56D'), sortOrder: 10, isEnabled: true, showOnHomepage: true },
+  { name: 'Bright Futures Education Trust', description: 'Learning materials and scholarships for children.', websiteUrl: null, logoUrl: logoUrl('Bright Futures Education Trust', '1D5741', 'F8F5EE'), sortOrder: 20, isEnabled: true, showOnHomepage: true },
+  { name: 'Safe Water Initiative Nigeria', description: 'Safe water, sanitation and hygiene promotion.', websiteUrl: null, logoUrl: logoUrl('Safe Water Initiative Nigeria', '2563EB', 'FFFFFF'), sortOrder: 30, isEnabled: true, showOnHomepage: true },
+  { name: 'Women Empowerment Collective', description: 'Skills, savings groups and leadership for women and girls.', websiteUrl: null, logoUrl: logoUrl('Women Empowerment Collective', '93305A', 'F8F5EE'), sortOrder: 40, isEnabled: true, showOnHomepage: true },
+  { name: 'Youth Skills Academy', description: 'Vocational training, mentorship and digital skills for young people.', websiteUrl: null, logoUrl: logoUrl('Youth Skills Academy', 'B45309', 'FFFFFF'), sortOrder: 50, isEnabled: true, showOnHomepage: true },
+  { name: 'Community Relief Foundation', description: 'Dignified relief and social support for vulnerable households.', websiteUrl: null, logoUrl: logoUrl('Community Relief Foundation', '49614D', 'F8F5EE'), sortOrder: 60, isEnabled: true, showOnHomepage: true },
 ];
 
 const demoCategories = [
