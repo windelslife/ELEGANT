@@ -17,6 +17,17 @@ import {
   isExternalAnnouncementLink,
   isSafeAnnouncementLink,
 } from './announcement-bar';
+import { EventCountdown, EventStatusBadge, useNow } from './EventCountdown';
+import {
+  eventDayBadge,
+  eventMonthBadge,
+  eventTimeZone,
+  formatEventStartInZone,
+  formatEventWhen,
+  getEventDisplayStatus,
+  getVisitorTimeZone,
+  timeZoneAbbreviation,
+} from './eventCountdown';
 import {
   ArrowDownRight,
   ArrowLeft,
@@ -57,7 +68,7 @@ type PublicCampaign = { slug: string; title: string; summary: string; descriptio
 type PublicPartner = { id: string; name: string; description: string | null; websiteUrl: string | null; logoUrl: string; sortOrder: number };
 type PublicPartnerShowcase = { eyebrow: string; headline: string; description: string; direction: 'LEFT' | 'RIGHT'; speedSeconds: number; layout: 'CAROUSEL' | 'GRID' };
 type PublicPartnerShowcaseData = { showcase: PublicPartnerShowcase | null; partners: PublicPartner[] };
-type PublicEvent = { slug: string; title: string; summary: string | null; description: string | null; location: string | null; address: string | null; startsAt: string; endsAt: string | null; registrationUrl: string | null; imageUrl: string | null; publishedAt: string | null };
+type PublicEvent = { slug: string; title: string; summary: string | null; description: string | null; location: string | null; address: string | null; startsAt: string; endsAt: string | null; timezone: string; meetingUrl: string | null; registrationUrl: string | null; imageUrl: string | null; featuredOnHomepage: boolean; publishedAt: string | null };
 type PublicGalleryImage = { id: string; imageUrl: string; altText: string; caption: string | null; sortOrder: number };
 type PublicImpactMetric = { key: string; label: string; value: string; unit: string | null; periodStart: string | null; periodEnd: string | null; sourceReference: string; verifiedAt: string | null };
 type PublicImpactReport = { id: string; title: string; reportingYear: number; fileUrl: string; reviewedAt: string | null; publishedAt: string | null };
@@ -1194,19 +1205,27 @@ function HomePage({ partnerShowcase = null, leadership = null, news = [], events
 }
 
 function HomepageEventsSection({ events }: { events: PublicEvent[] | null }) {
-  const upcoming = (events || [])
-    .filter((event) => Date.parse(event.endsAt ?? event.startsAt) >= Date.now())
-    .sort((left, right) => Date.parse(left.startsAt) - Date.parse(right.startsAt))
-    .slice(0, 2);
+  const now = useNow();
+  const byStartAsc = (left: PublicEvent, right: PublicEvent) => Date.parse(left.startsAt) - Date.parse(right.startsAt);
+  const active = (events || [])
+    .filter((event) => getEventDisplayStatus(event, now) !== 'ENDED')
+    .sort(byStartAsc);
+  // CMS-featured events take priority on the homepage; otherwise show the next upcoming events.
+  const featured = active.filter((event) => event.featuredOnHomepage);
+  const upcoming = (featured.length ? featured : active).slice(0, 3);
   return (
     <section className="homepage-events-section section-pad" aria-labelledby="homepage-events-title">
       <div className="page-container">
         <div className="section-heading homepage-events-heading">
-          <div><p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> GATHER WITH EVFC</p><h2 id="homepage-events-title">Upcoming <em>events.</em></h2></div>
+          <div>
+            <p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> GATHER WITH EVFC</p>
+            <h2 id="homepage-events-title">Upcoming <em>Events</em></h2>
+            <p className="homepage-events-subtitle">Join us as we bring hope, compassion, and meaningful change to communities.</p>
+          </div>
           <a className="text-link" href="/events">View all events <ArrowUpRight size={15} /></a>
         </div>
         {upcoming.length
-          ? <div className="event-list">{upcoming.map((event) => <EventCard key={event.slug} event={event} />)}</div>
+          ? <div className="event-list">{upcoming.map((event) => <EventCard key={event.slug} event={event} now={now} />)}</div>
           : <div className="homepage-events-empty"><span><CalendarDays size={20} /></span><p>Confirmed event dates and details will be shared here as they are announced.</p><a href="/events">Visit the events page <ArrowRight size={14} /></a></div>}
       </div>
     </section>
@@ -1958,25 +1977,35 @@ function FundraisePage() {
   );
 }
 
-const eventDayBadge = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-NG', { day: '2-digit', timeZone: 'UTC' });
-const eventMonthBadge = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-NG', { month: 'short', timeZone: 'UTC' });
-const eventDateLabel = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-NG', { dateStyle: 'medium', timeZone: 'UTC' });
-const eventTimeLabel = (iso: string) => new Date(iso).toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
-const eventWhenLabel = (event: PublicEvent) => event.endsAt && event.endsAt.slice(0, 10) !== event.startsAt.slice(0, 10)
-  ? `${eventDateLabel(event.startsAt)} – ${eventDateLabel(event.endsAt)}`
-  : `${eventDateLabel(event.startsAt)}, ${eventTimeLabel(event.startsAt)}${event.endsAt ? ` – ${eventTimeLabel(event.endsAt)}` : ''}`;
-
-function EventCard({ event }: { event: PublicEvent }) {
+function EventCard({ event, now }: { event: PublicEvent; now: number }) {
+  const status = getEventDisplayStatus(event, now);
+  const timeZone = eventTimeZone(event);
+  const visitorZone = getVisitorTimeZone();
+  const registerLabel = status === 'LIVE_NOW' ? 'Join Event' : 'Register';
   return (
-    <article className="event-card">
-      <div className="event-date-badge"><strong>{eventDayBadge(event.startsAt)}</strong><span>{eventMonthBadge(event.startsAt)}</span></div>
+    <article className={`event-card event-card-${status.toLowerCase()}`}>
+      <div className="event-card-media">
+        {event.imageUrl
+          ? <img src={event.imageUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" />
+          : <span className="event-card-media-placeholder" aria-hidden="true"><CalendarDays size={34} /></span>}
+        <span className="event-date-badge" aria-hidden="true"><strong>{eventDayBadge(event.startsAt, timeZone)}</strong><span>{eventMonthBadge(event.startsAt, timeZone)}</span></span>
+        <EventStatusBadge status={status} />
+      </div>
       <div className="event-card-body">
-        <p className="event-card-meta">{eventWhenLabel(event)}{event.location ? ` · ${event.location}` : ''}</p>
+        <p className="event-card-meta">
+          <time dateTime={event.startsAt}>{formatEventWhen(event)}</time>
+          {event.location && <><span aria-hidden="true"> · </span><MapPin size={12} aria-hidden="true" /> {event.location}</>}
+        </p>
+        {visitorZone !== timeZone && (
+          <p className="event-local-time">Your time: {formatEventStartInZone(event.startsAt, visitorZone)}</p>
+        )}
         <h3>{event.title}</h3>
         {event.summary && <p className="event-card-summary">{event.summary}</p>}
+        <EventCountdown event={event} now={now} />
         <div className="event-card-actions">
-          <a className="text-link" href={`/events/${event.slug}`}>Event details <ArrowUpRight size={14} /></a>
-          {event.registrationUrl && <a className="button button-dark" href={event.registrationUrl} target="_blank" rel="noopener noreferrer">Register <ArrowUpRight size={14} /></a>}
+          <a className="text-link" href={`/events/${event.slug}`}>Learn More <ArrowUpRight size={14} /></a>
+          {status !== 'ENDED' && event.meetingUrl && <a className="button button-outline" href={event.meetingUrl} target="_blank" rel="noopener noreferrer"><Globe2 size={14} /> Join Online Event</a>}
+          {status !== 'ENDED' && event.registrationUrl && <a className="button button-dark" href={event.registrationUrl} target="_blank" rel="noopener noreferrer">{registerLabel} <ArrowUpRight size={14} /></a>}
         </div>
       </div>
     </article>
@@ -1985,9 +2014,9 @@ function EventCard({ event }: { event: PublicEvent }) {
 
 function EventsPage({ events = null }: { events?: PublicEvent[] | null }) {
   const list = events || [];
-  const now = Date.now();
-  const upcoming = list.filter((event) => Date.parse(event.endsAt ?? event.startsAt) >= now).sort((left, right) => Date.parse(left.startsAt) - Date.parse(right.startsAt));
-  const past = list.filter((event) => Date.parse(event.endsAt ?? event.startsAt) < now).sort((left, right) => Date.parse(right.startsAt) - Date.parse(left.startsAt));
+  const now = useNow();
+  const upcoming = list.filter((event) => getEventDisplayStatus(event, now) !== 'ENDED').sort((left, right) => Date.parse(left.startsAt) - Date.parse(right.startsAt));
+  const past = list.filter((event) => getEventDisplayStatus(event, now) === 'ENDED').sort((left, right) => Date.parse(right.startsAt) - Date.parse(left.startsAt));
   return (
     <main id="main-content" className="inner-page">
       <PageHero kicker="EVFC EVENTS" crumb="Events" title={<>Come together with <em>purpose.</em></>} description="We aim to create space for learning, connection and practical action in support of stronger communities." />
@@ -2003,8 +2032,8 @@ function EventsPage({ events = null }: { events?: PublicEvent[] | null }) {
             </div>
           ) : (
             <>
-              {upcoming.length > 0 && <div className="event-section"><h2 className="section-subheading">Upcoming events</h2><div className="event-list">{upcoming.map((event) => <EventCard key={event.slug} event={event} />)}</div></div>}
-              {past.length > 0 && <div className="event-section"><h2 className="section-subheading">Past events</h2><div className="event-list event-list-past">{past.map((event) => <EventCard key={event.slug} event={event} />)}</div></div>}
+              {upcoming.length > 0 && <div className="event-section"><h2 className="section-subheading">Upcoming events</h2><div className="event-list">{upcoming.map((event) => <EventCard key={event.slug} event={event} now={now} />)}</div></div>}
+              {past.length > 0 && <div className="event-section"><h2 className="section-subheading">Past events</h2><div className="event-list event-list-past">{past.map((event) => <EventCard key={event.slug} event={event} now={now} />)}</div></div>}
               {!upcoming.length && <div className="event-section"><div className="empty-state-panel"><span className="empty-state-icon"><CalendarDays size={25} /></span><span className="proposal-label proposal-label-green">EVENTS &amp; GATHERINGS</span><h2>No upcoming events are confirmed yet.</h2><p>New dates will be published here once each gathering is confirmed. Past events are listed below.</p><a className="button button-dark" href="/contact">Contact EVFC <ArrowRight size={16} /></a></div></div>}
             </>
           )}
@@ -2016,21 +2045,33 @@ function EventsPage({ events = null }: { events?: PublicEvent[] | null }) {
 }
 
 function EventDetailPage({ event }: { event: PublicEvent }) {
+  const now = useNow();
+  const status = getEventDisplayStatus(event, now);
+  const timeZone = eventTimeZone(event);
+  const visitorZone = getVisitorTimeZone();
+  const registerLabel = status === 'LIVE_NOW' ? 'Join Event' : 'Register';
   return (
     <main id="main-content" className="inner-page">
       <PageHero kicker="EVFC EVENTS" crumb="Events" title={event.title} description={event.summary || 'Confirmed event details from EVFC.'} />
       <section className="page-section">
         <div className="page-container event-detail">
+          {event.imageUrl && <div className="event-detail-banner"><img src={event.imageUrl} alt="" decoding="async" referrerPolicy="no-referrer" /></div>}
           <div className="event-detail-meta">
-            <div><span>DATE &amp; TIME</span><strong>{eventWhenLabel(event)}</strong></div>
+            <div><span>DATE &amp; TIME</span><strong><time dateTime={event.startsAt}>{formatEventWhen(event)}</time></strong></div>
+            <div><span>STATUS</span><strong><EventStatusBadge status={status} /></strong></div>
+            <div><span>EVENT TIMEZONE</span><strong>{timeZone} ({timeZoneAbbreviation(event.startsAt, timeZone)})</strong></div>
+            {visitorZone !== timeZone && <div><span>YOUR LOCAL TIME</span><strong>{formatEventStartInZone(event.startsAt, visitorZone)}</strong></div>}
             <div><span>LOCATION</span><strong>{event.location || 'To be confirmed'}</strong></div>
             {event.address && <div><span>ADDRESS &amp; ACCESS</span><strong>{event.address}</strong></div>}
-            {event.registrationUrl && <div><span>REGISTRATION</span><strong><a href={event.registrationUrl} target="_blank" rel="noopener noreferrer">Register for this event <ArrowUpRight size={13} /></a></strong></div>}
+            {status !== 'ENDED' && event.meetingUrl && <div><span>ONLINE EVENT</span><strong><a href={event.meetingUrl} target="_blank" rel="noopener noreferrer"><Globe2 size={13} /> Join the online event</a></strong></div>}
+            {status !== 'ENDED' && event.registrationUrl && <div><span>REGISTRATION</span><strong><a href={event.registrationUrl} target="_blank" rel="noopener noreferrer">{registerLabel === 'Join Event' ? 'Join this event' : 'Register for this event'} <ArrowUpRight size={13} /></a></strong></div>}
           </div>
+          <EventCountdown event={event} now={now} variant="detail" />
           {event.description && <div className="event-detail-body">{event.description}</div>}
           <div className="event-detail-footer">
             <a className="text-link" href="/events"><ArrowRight size={14} /> Back to all events</a>
-            {event.registrationUrl && <a className="button button-dark" href={event.registrationUrl} target="_blank" rel="noopener noreferrer">Register <ArrowUpRight size={14} /></a>}
+            {status !== 'ENDED' && event.meetingUrl && <a className="button button-outline" href={event.meetingUrl} target="_blank" rel="noopener noreferrer"><Globe2 size={14} /> Join Online Event</a>}
+            {status !== 'ENDED' && event.registrationUrl && <a className="button button-dark" href={event.registrationUrl} target="_blank" rel="noopener noreferrer">{registerLabel} <ArrowUpRight size={14} /></a>}
           </div>
         </div>
       </section>

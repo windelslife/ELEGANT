@@ -640,23 +640,29 @@ model FinancialReport {
 }
 
 model Event {
-  id              String        @id @default(cuid())
-  slug            String        @unique @db.VarChar(120)
-  title           String        @db.VarChar(180)
-  summary         String?       @db.VarChar(400)
-  description     String?       @db.Text
-  location        String?       @db.VarChar(200)
-  address         String?       @db.VarChar(300)
-  startsAt        DateTime
-  endsAt          DateTime?
-  registrationUrl String?       @db.VarChar(1000)
-  imageUrl        String?       @db.VarChar(1000)
-  status          ContentStatus @default(DRAFT)
-  publishedAt     DateTime?
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
+  id                 String        @id @default(cuid())
+  slug               String        @unique @db.VarChar(120)
+  title              String        @db.VarChar(180)
+  summary            String?       @db.VarChar(400)
+  description        String?       @db.Text
+  location           String?       @db.VarChar(200)
+  address            String?       @db.VarChar(300)
+  startsAt           DateTime
+  endsAt             DateTime?
+  timezone           String        @default("Africa/Lagos") @db.VarChar(64)
+  meetingUrl         String?       @db.VarChar(1000)
+  registrationUrl    String?       @db.VarChar(1000)
+  imageUrl           String?       @db.VarChar(1000)
+  featuredOnHomepage Boolean       @default(false)
+  status             ContentStatus @default(DRAFT)
+  scheduledAt        DateTime?
+  publishedAt        DateTime?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
 
   @@index([status, startsAt])
+  @@index([status, scheduledAt])
+  @@index([status, featuredOnHomepage, startsAt])
 }
 
 model GalleryImage {

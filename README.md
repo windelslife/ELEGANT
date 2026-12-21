@@ -54,7 +54,7 @@ The public site has shared navigation and separate page routes:
 - `/partners` — partnership information and opportunity status
 - `/leadership` and `/leadership/:slug` — configured leadership categories and individually approved team profiles
 - `/fundraise` — fundraising information and authorisation status
-- `/events` — confirmed EVFC events, when listed
+- `/events` and `/events/:slug` — confirmed EVFC events, when listed, with a live client-side countdown (`DAYS : HOURS : MINUTES : SECONDS`) and automatic status (**Upcoming**, **Starting Soon** within 24 hours, **Live Now** until the scheduled end, then **Event Ended**). The homepage **Upcoming Events** section shows CMS-featured events first (falling back to the next upcoming events). Event dates are stored as absolute instants converted from the event's official timezone (default `Africa/Lagos`), displayed in that timezone with the visitor's local time shown alongside when it differs; the countdown is always recomputed from the stored instant, so it stays accurate after refresh with no extra requests and no hardcoded values
 - `/news` — news and articles, when published
 - `/gallery` — illustrative stock imagery with consent and context disclosures
 - `/contact` — current contact details and contact-form status

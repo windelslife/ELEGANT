@@ -11,7 +11,7 @@
     "prebuild": "npm run prisma:generate",
     "typecheck:api": "tsc --noEmit -p server/tsconfig.json",
     "pretypecheck:api": "npm run prisma:generate",
-    "test:api": "tsx --test server/*.test.ts",
+    "test:api": "tsx --test server/*.test.ts src/eventCountdown.test.ts",
     "db:up": "docker compose up -d db",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
