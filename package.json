@@ -22,6 +22,8 @@
     "preseed:voices": "npm run prisma:generate",
     "seed:programmes": "tsx scripts/seed-humanitarian-programmes.ts",
     "preseed:programmes": "npm run prisma:generate",
+    "seed:demo": "tsx scripts/seed-demo-preview.ts",
+    "preseed:demo": "npm run prisma:generate",
     "build:api": "tsc -p server/tsconfig.build.json",
     "build:production": "npm run build && npm run build:api",
     "start": "node dist-server/index.js",
