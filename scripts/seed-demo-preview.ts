@@ -169,6 +169,16 @@ const demoEvents = [
     featuredOnHomepage: true,
   },
   {
+    slug: 'family-support-home-visits', title: 'Family Support Home Visits',
+    summary: 'Trained volunteers visit registered families to offer companionship and practical support.',
+    description: 'Our family support volunteers make scheduled home visits to registered families, offering companionship, practical help and a listening ear. New volunteers are welcome — training is provided before your first visit.',
+    location: 'Kano (home visits)', address: 'Visit addresses are shared with registered families after confirmation',
+    startsAt: at(6 * 24 * HOUR + 2 * HOUR), endsAt: at(6 * 24 * HOUR + 5 * HOUR), timezone: 'Africa/Lagos',
+    meetingUrl: null, registrationUrl: 'https://forms.example.org/family-support-visits',
+    imageUrl: 'https://images.unsplash.com/photo-1593113598332-cd288d649433?auto=format&fit=crop&w=1200&q=80',
+    featuredOnHomepage: false,
+  },
+  {
     slug: 'youth-mentorship-circle', title: 'Youth Mentorship Circle',
     summary: 'An online mentoring session for young people, starting soon.',
     description: 'A supportive online session on goal-setting, study habits and building confidence. The meeting link opens shortly before we begin.',
