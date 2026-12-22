@@ -304,6 +304,7 @@
 .studio-status-scheduled { border-color: #e2d5b8; background: #fbf6e8; color: #8a7042; }
 .studio-status-in_review { border-color: #d3ddec; background: #f0f5fb; color: #4b6888; }
 .studio-status-archived { background: #f1efeb; color: #858278; }
+.studio-item-title .event-status-badge { padding: 3px 9px; font-size: 8px; }
 .studio-icon-button { width: 34px; min-width: 34px; height: 34px; display: inline-grid; place-items: center; border: 1px solid #e0dfd6; background: #fffefa; color: #5d6d60; cursor: pointer; }
 .studio-icon-button:hover:not(:disabled) { border-color: #b7c8b2; background: #f4f7f1; color: #345b40; }
 .studio-icon-button:disabled { opacity: .43; cursor: not-allowed; }
@@ -470,6 +471,15 @@
   .studio-schedule-input { flex-wrap: wrap; }
 }
 @media (max-width: 480px) {
+  /* Topbar on phones: keep the current view name and actions, drop the
+     redundant "Administration ›" prefix and the Authenticated pill so the
+     row fits 320–480px without pushing the page into horizontal scroll. */
+  .secure-admin-topbar { padding-inline: 12px; }
+  .secure-admin-topbar .admin-breadcrumb { min-width: 0; }
+  .secure-admin-topbar .admin-breadcrumb > span,
+  .secure-admin-topbar .admin-breadcrumb > svg { display: none; }
+  .secure-admin-topbar .admin-breadcrumb strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .secure-admin-topbar .dashboard-security-pill { display: none; }
   .studio-item-actions .dashboard-button { min-height: 32px; padding-inline: 8px; font-size: 9px; }
   .studio-permission-head { align-items: flex-start; flex-direction: column; }
   .studio-permission-grid { grid-template-columns: 1fr 58px 67px; }
