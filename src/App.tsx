@@ -367,7 +367,7 @@ function SiteFooter({ contactEmail, footerGroups = defaultFooterNavigation, tagl
             <span className="footer-contact-status"><span /> OFFICIAL CONTACT CHANNELS</span>
           </div>
         </div>
-        <div className="footer-bottom page-container"><span>© 2026 ELEGANT VISION FOUNDATION &amp; CHARITY</span><span>Made with care. Built on truth.</span><a href="/admin" className="admin-preview-link">Staff sign-in</a></div>
+        <div className="footer-bottom page-container"><span className="footer-copyright"><span>© 2026 ELEGANT VISION FOUNDATION &amp; CHARITY</span><span className="footer-powered-by">Proudly Powered by WINDELS GROUP &amp; COMPANY{'\u00AE\uFE0E'}</span></span><span>Made with care. Built on truth.</span><a href="/admin" className="admin-preview-link">Staff sign-in</a></div>
       </footer>
     </>
   );
@@ -673,7 +673,7 @@ function VoicesNotFound() {
 }
 
 function HomepageNewsSection({ posts }: { posts: PublicCmsPost[] }) {
-  const latest = posts.filter((post) => post.categoryName !== 'Our Voices for Humanity').slice(0, 3);
+  const latest = posts.filter((post) => post.categoryName !== 'Our Voices for Humanity').slice(0, 4);
   return <section className="home-news-section section-pad" aria-labelledby="home-news-title"><div className="page-container"><div className="home-news-heading"><div><p className="eyebrow eyebrow-green"><span className="eyebrow-line" /> NEWS &amp; UPDATES</p><h2 id="home-news-title">News with <em>purpose.</em></h2><p>Verified updates from Elegant Vision Foundation &amp; Charity.</p></div><a className="text-link" href="/news">All news &amp; articles <ArrowRight size={15} /></a></div>{latest.length ? <div className="home-news-grid">{latest.map((post) => <article className="home-news-card" key={post.slug}>{post.imageUrl && <a className="home-news-image" href={`/news/${encodeURIComponent(post.slug)}`} tabIndex={-1} aria-hidden="true"><img src={post.imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /></a>}<div className="home-news-card-copy"><span className="home-news-kicker">{post.categoryName || 'EVFC UPDATE'}{post.publishedAt ? ` · ${new Intl.DateTimeFormat('en-NG', { dateStyle: 'medium' }).format(new Date(post.publishedAt))}` : ''}</span><h3><a href={`/news/${encodeURIComponent(post.slug)}`}>{post.title}</a></h3><p>{post.excerpt}</p><a className="text-link" href={`/news/${encodeURIComponent(post.slug)}`}>Read update <ArrowRight size={14} /></a></div></article>)}</div> : <div className="home-news-empty" role="status"><span>UPDATES ARE BEING PREPARED</span><p>No approved news articles have been published yet. Verified EVFC updates will appear here once ready.</p><a href="/news">Visit News &amp; Articles <ArrowRight size={14} /></a></div>}</div></section>;
 }
 

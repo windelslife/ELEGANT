@@ -272,7 +272,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .video-channel-card:hover { transform: translateY(-4px); box-shadow: 0 24px 52px rgba(31,45,34,.14); }
 .video-channel-card-pending { cursor: default; }
 .video-channel-card-pending:hover { transform: none; box-shadow: 0 18px 44px rgba(31,45,34,.08); }
-.video-channel-art { position: relative; display: block; aspect-ratio: 16 / 9; min-height: 285px; overflow: hidden; isolation: isolate; color: #fffdf6; background: radial-gradient(circle at 74% 28%, rgba(216,181,114,.19), transparent 24%), linear-gradient(132deg, #112f27 0%, #1e4a39 56%, #355a46 100%); }
+.video-channel-art { position: relative; display: block; width: 100%; aspect-ratio: 16 / 9; min-height: 285px; overflow: hidden; isolation: isolate; color: #fffdf6; background: radial-gradient(circle at 74% 28%, rgba(216,181,114,.19), transparent 24%), linear-gradient(132deg, #112f27 0%, #1e4a39 56%, #355a46 100%); }
 .video-channel-art::before, .video-channel-art::after { position: absolute; z-index: -1; content: ''; border: 1px solid rgba(232,213,169,.24); border-radius: 50%; pointer-events: none; }
 .video-channel-art::before { top: -166px; right: -72px; width: 340px; height: 340px; box-shadow: 0 0 0 24px rgba(232,213,169,.035), 0 0 0 50px rgba(232,213,169,.025); }
 .video-channel-art::after { left: -108px; bottom: -196px; width: 320px; height: 320px; }
@@ -322,6 +322,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .footer-contact-status { display: inline-flex; align-items: center; gap: 7px; margin-top: 17px; color: rgba(255,255,255,.42); font-size: 7px; letter-spacing: .1em; }
 .footer-bottom { display: grid; grid-template-columns: 1fr 1fr auto; gap: 20px; align-items: center; min-height: 51px; border-top: 1px solid rgba(255,255,255,.15); color: rgba(255,255,255,.4); font-size: 7px; letter-spacing: .09em; }
 .footer-bottom > span:nth-child(2) { text-align: center; }
+.footer-copyright { display: flex; flex-direction: column; gap: 6px; }
 .admin-preview-link { color: rgba(255,255,255,.48); }
 .admin-preview-link:hover { color: white; }
 
@@ -532,6 +533,26 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .admin-metric-grid { grid-template-columns: 1fr 1fr; }
   .admin-overview-grid { grid-template-columns: 1fr; }
 }
+/* Laptop band 992–1023: brand + seven-item nav + Donate need ~969px of
+   header space but only get 944–976px at these widths, so trim the header
+   gap to keep the desktop nav inside the viewport (it fits untouched from
+   1024px up). Below 992px the nav collapses into the hamburger panel. */
+@media (min-width: 992px) and (max-width: 1023px) {
+  .site-header-inner { gap: 16px; }
+}
+/* Navigation collapses into the hamburger dropdown from 991px down, so the
+   seven top-level items never crowd or overflow the header on small laptops
+   and tablets (spec: laptop band 992–1199 keeps the desktop nav; tablet and
+   mobile get the dropdown). `top: 100%` pins the panel to the bottom of the
+   sticky header at any header height (84px desktop, 70px on phones). */
+@media (max-width: 991px) {
+  .menu-toggle { display: flex; width: 37px; height: 37px; }
+  .main-nav { position: absolute; top: 100%; left: 0; right: 0; display: flex; flex-direction: column; align-items: stretch; gap: 0; padding: 8px 21px 17px; background: #f8f7f1; border-bottom: 1px solid #e3e1d8; box-shadow: 0 15px 25px rgba(22,41,30,.1); opacity: 0; visibility: hidden; transform: translateY(-7px); transition: all .2s ease; }
+  .main-nav.nav-open { opacity: 1; visibility: visible; transform: translateY(0); }
+  .main-nav a { min-height: 43px; display: flex; align-items: center; border-bottom: 1px solid #e9e6dc; color: #354339; font-size: 11px; }
+  .main-nav a:last-child { border-bottom: 0; }
+  .main-nav .mobile-nav-donate { display: flex !important; justify-content: space-between; color: #947742; font-weight: 700; }
+}
 @media (max-width: 700px) {
   html { scroll-padding-top: 72px; }
   .page-container { width: calc(100% - 42px); }
@@ -542,12 +563,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .header-actions { gap: 12px; }
   .header-donate { min-height: 37px; padding-inline: 14px; font-size: 9px; }
   .header-donate svg { width: 13px; }
-  .menu-toggle { display: flex; width: 37px; height: 37px; }
-  .main-nav { position: absolute; top: 70px; left: 0; right: 0; display: flex; flex-direction: column; align-items: stretch; gap: 0; padding: 8px 21px 17px; background: #f8f7f1; border-bottom: 1px solid #e3e1d8; box-shadow: 0 15px 25px rgba(22,41,30,.1); opacity: 0; visibility: hidden; transform: translateY(-7px); transition: all .2s ease; }
-  .main-nav.nav-open { opacity: 1; visibility: visible; transform: translateY(0); }
-  .main-nav a { min-height: 43px; display: flex; align-items: center; border-bottom: 1px solid #e9e6dc; color: #354339; font-size: 11px; }
-  .main-nav a:last-child { border-bottom: 0; }
-  .main-nav .mobile-nav-donate { display: flex !important; justify-content: space-between; color: #947742; font-weight: 700; }
   .hero { height: 710px; min-height: 620px; max-height: calc(100svh - 102px); }
   .hero-video { object-position: 32% center; }
   .hero-shade { background: linear-gradient(90deg, rgba(13,34,27,.84) 0%, rgba(17,40,31,.62) 57%, rgba(17,40,31,.23) 100%), linear-gradient(0deg, rgba(12,31,25,.62), transparent 36%); }
@@ -600,6 +615,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .focus-grid { grid-template-columns: 1fr; gap: 12px; }
   .focus-card, .focus-card-large { grid-column: auto; height: 390px; }
   .focus-card-large { height: 415px; }
+  .focus-grid .focus-card:nth-child(n+3) { display: none; }
   .focus-card h3 { font-size: 34px; }
   .focus-card-content { left: 23px; bottom: 22px; }
   .focus-disclaimer { margin-top: 16px; padding: 12px; }
@@ -677,6 +693,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .admin-bottom-cards { grid-template-columns: 1fr; }
   .admin-footer-note { gap: 14px; font-size: 5px; }
   .admin-footer-note span:last-child { text-align: right; }
+}
+/* Phone widths: allow inline CTA links (white-space: nowrap by default) to
+   wrap onto a second line instead of forcing their parent grid/track wider
+   than the viewport (e.g. the donate page promise link at 320–480px).
+   Higher-specificity nowrap rules such as the event-card link keep theirs. */
+@media (max-width: 480px) {
+  .text-link { white-space: normal; }
 }
 @media (max-width: 420px) {
   .page-container { width: calc(100% - 34px); }
@@ -1931,7 +1954,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
     right: auto;
   }
 }
-@media (max-width: 700px) {
+@media (max-width: 900px) {
   .site-header .main-nav .nav-group.nav-group-contact {
     position: relative;
   }

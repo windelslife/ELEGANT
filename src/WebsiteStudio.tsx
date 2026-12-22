@@ -10,7 +10,8 @@ import {
   getAnnouncementBarTheme,
   validateAnnouncementBar,
 } from './announcement-bar';
-import { getVisitorTimeZone, isValidTimeZone, wallTimeToDate, wallTimeValueInTimeZone } from './eventCountdown';
+import { getEventDisplayStatus, getVisitorTimeZone, isValidTimeZone, wallTimeToDate, wallTimeValueInTimeZone } from './eventCountdown';
+import { EventStatusBadge } from './EventCountdown';
 
 type CmsArea = 'PAGES' | 'MEDIA' | 'POSTS' | 'BRAND' | 'NAVIGATION' | 'SETTINGS' | 'CAMPAIGNS' | 'PARTNERS' | 'LEADERSHIP' | 'IMPACT' | 'EVENTS' | 'GALLERY';
 type StudioGrant = { area: CmsArea; canEdit: boolean; canPublish: boolean };
@@ -1134,6 +1135,14 @@ function ImpactReportEditor({ report, onClose, mutate, refresh, setFlash }: { re
 
 function EventsTab({ events, user, mutate, refresh, setFlash }: { events: EventRecord[]; user: StudioUser; mutate: Props['mutate']; refresh: () => void; setFlash: (message: string) => void }) {
   const [editor, setEditor] = useState<{ event: EventRecord | null } | null>(null);
+  // Keep the derived Upcoming / Starting Soon / Live Now / Event Ended labels
+  // current while the tab stays open; every badge is recomputed from the
+  // stored instants, never from a cached value.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const interval = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(interval);
+  }, []);
   const publishAccess = canPublish(user, 'EVENTS');
   const remove = async (event: EventRecord) => {
     if (!window.confirm(`Delete “${event.title}”? This removes it from the events page.`)) return;
@@ -1147,32 +1156,50 @@ function EventsTab({ events, user, mutate, refresh, setFlash }: { events: EventR
     else setFlash('The server rejected this change. A published event needs a confirmed location and must not have already ended.');
     refresh();
   };
+  const markEnded = async (event: EventRecord) => {
+    if (!window.confirm(`Mark “${event.title}” as ended? It leaves the public events page and is kept in the archive instead of being deleted.`)) return;
+    const ok = await mutate(`/api/admin/content/studio/events/${event.id}`, { status: 'ARCHIVED' }, 'PATCH');
+    if (ok) setFlash('Event marked as ended and kept in the archive.');
+    else setFlash('The server rejected this change.');
+    refresh();
+  };
+  const restore = async (event: EventRecord) => {
+    const ok = await mutate(`/api/admin/content/studio/events/${event.id}`, { status: 'DRAFT' }, 'PATCH');
+    if (ok) setFlash('Event restored as a draft.');
+    refresh();
+  };
   const dateLabel = (iso: string, timeZone: string) => new Date(iso).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short', timeZone });
   const timeLabel = (iso: string, timeZone: string) => new Date(iso).toLocaleTimeString('en-NG', { timeStyle: 'short', timeZone });
   const endLabel = (event: EventRecord) => !event.endsAt ? '' : wallTimeValueInTimeZone(event.endsAt, event.timezone).slice(0, 10) === wallTimeValueInTimeZone(event.startsAt, event.timezone).slice(0, 10) ? ` → ${timeLabel(event.endsAt, event.timezone)}` : ` → ${dateLabel(event.endsAt, event.timezone)}`;
   return (
     <div className="studio-area-content studio-events-area">
       <div className="studio-area-intro">
-        <div><h3>Events Management</h3><p>Publish confirmed dates, venues and registration details only. Every notice must include a location before it can go live, and the public countdown is calculated from the date, time and timezone you set here.</p></div>
+        <div><h3>Events Management</h3><p>Publish confirmed dates, venues and registration details only. Every notice must include a location before it can go live, and the public countdown is calculated from the date, time and timezone you set here. Each event is labelled Upcoming, Starting Soon, Live Now or Event Ended automatically from its schedule; use Mark as ended to archive a finished event without deleting it.</p></div>
         <button className="dashboard-button dashboard-button-primary" type="button" onClick={() => setEditor({ event: null })}><Plus size={15} /> Add event</button>
       </div>
       <div className="studio-partner-toolbar"><div><strong>Event records</strong><span>{events.length} total · only published events appear on /events</span></div></div>
       <div className="studio-list">
-        {events.map((event) => (
-          <article className="studio-item" key={event.id}>
-            <div className="studio-item-main">
-              <div className="studio-item-title"><strong>{event.title}</strong><StudioStatus status={event.status} /></div>
-              <span>{dateLabel(event.startsAt, event.timezone)}{endLabel(event)} · {event.timezone}{event.location ? ` · ${event.location}` : ' · location TBC'}</span>
-              <small className="studio-draft-note">/events/{event.slug}{event.registrationUrl ? ' · registration link set' : ''}{event.meetingUrl ? ' · online link set' : ''}{event.featuredOnHomepage ? ' · featured on homepage' : ''}{event.scheduledAt ? ` · scheduled ${dateLabel(event.scheduledAt, event.timezone)}` : ''}</small>
-            </div>
-            <div className="studio-item-actions">
-              <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => setEditor({ event })}>Edit</button>
-              {publishAccess && event.status !== 'PUBLISHED' && <button type="button" className="dashboard-button dashboard-button-primary" onClick={() => void setStatus(event, 'PUBLISHED')}><Check size={13} /> Publish</button>}
-              {publishAccess && event.status === 'PUBLISHED' && <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => void setStatus(event, 'DRAFT')}>Unpublish</button>}
-              {publishAccess && <button type="button" className="studio-icon-button studio-danger" title="Delete event" aria-label={`Delete ${event.title}`} onClick={() => void remove(event)}><Trash2 size={14} /></button>}
-            </div>
-          </article>
-        ))}
+        {events.map((event) => {
+          const liveStatus = getEventDisplayStatus(event, now);
+          const hasEnded = liveStatus === 'ENDED';
+          return (
+            <article className="studio-item" key={event.id}>
+              <div className="studio-item-main">
+                <div className="studio-item-title"><strong>{event.title}</strong><StudioStatus status={event.status} /><EventStatusBadge status={liveStatus} /></div>
+                <span>{dateLabel(event.startsAt, event.timezone)}{endLabel(event)} · {event.timezone}{event.location ? ` · ${event.location}` : ' · location TBC'}</span>
+                <small className="studio-draft-note">/events/{event.slug}{event.registrationUrl ? ' · registration link set' : ''}{event.meetingUrl ? ' · online link set' : ''}{event.featuredOnHomepage ? ' · featured on homepage' : ''}{event.scheduledAt ? ` · scheduled ${dateLabel(event.scheduledAt, event.timezone)}` : ''}</small>
+              </div>
+              <div className="studio-item-actions">
+                <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => setEditor({ event })}>Edit</button>
+                {publishAccess && event.status !== 'PUBLISHED' && event.status !== 'ARCHIVED' && <button type="button" className="dashboard-button dashboard-button-primary" onClick={() => void setStatus(event, 'PUBLISHED')}><Check size={13} /> Publish</button>}
+                {publishAccess && event.status === 'PUBLISHED' && <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => void setStatus(event, 'DRAFT')}>Unpublish</button>}
+                {publishAccess && event.status === 'PUBLISHED' && hasEnded && <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => void markEnded(event)}>Mark as ended</button>}
+                {publishAccess && event.status === 'ARCHIVED' && <button type="button" className="dashboard-button dashboard-button-secondary" onClick={() => void restore(event)}><RotateCcw size={13} /> Restore</button>}
+                {publishAccess && <button type="button" className="studio-icon-button studio-danger" title="Delete event" aria-label={`Delete ${event.title}`} onClick={() => void remove(event)}><Trash2 size={14} /></button>}
+              </div>
+            </article>
+          );
+        })}
         {!events.length && <div className="studio-empty"><FileText size={22} /><strong>No event records yet.</strong><span>Add an event only after the date, venue and access details are confirmed.</span></div>}
       </div>
       {editor && <EventEditor event={editor.event} publishAccess={publishAccess} onClose={() => setEditor(null)} mutate={mutate} refresh={refresh} setFlash={setFlash} />}

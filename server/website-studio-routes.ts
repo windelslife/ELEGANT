@@ -949,7 +949,7 @@ adminStudioRouter.patch('/events/:id', requireTrustedMutation, requireCmsAccess(
         },
       });
       await saveRevision(transaction, 'EVENT', id, { slug: updated.slug, title: updated.title, startsAt: updated.startsAt.toISOString(), timezone: updated.timezone, featuredOnHomepage: updated.featuredOnHomepage, status: updated.status, scheduledAt: updated.scheduledAt?.toISOString() ?? null }, actor.id);
-      await recordAudit(transaction, actor.id, parsed.data.status === ContentStatus.PUBLISHED ? 'website.event.published' : parsed.data.status === ContentStatus.SCHEDULED ? 'website.event.scheduled' : parsed.data.status === ContentStatus.DRAFT ? 'website.event.unpublished' : 'website.event.updated', 'Event', id, { slug: updated.slug, status: updated.status, scheduledAt: updated.scheduledAt?.toISOString() ?? null });
+      await recordAudit(transaction, actor.id, parsed.data.status === ContentStatus.PUBLISHED ? 'website.event.published' : parsed.data.status === ContentStatus.SCHEDULED ? 'website.event.scheduled' : parsed.data.status === ContentStatus.DRAFT ? 'website.event.unpublished' : parsed.data.status === ContentStatus.ARCHIVED ? 'website.event.ended' : 'website.event.updated', 'Event', id, { slug: updated.slug, status: updated.status, scheduledAt: updated.scheduledAt?.toISOString() ?? null });
       return updated;
     });
     if (!event) { response.status(404).json({ error: 'EVENT_NOT_FOUND' }); return; }
